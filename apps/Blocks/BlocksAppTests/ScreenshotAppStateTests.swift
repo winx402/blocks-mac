@@ -13164,7 +13164,7 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(frames.status.midX, frames.crop.midX)
     }
 
-    func testEditorChromeReservesSpaceAroundAFullSourceCanvas() {
+    func testEditorChromeNeverResizesAFullSourceCanvas() {
         let frames = ScreenshotEditorCropChromeLayout.resolve(
             availableSize: CGSize(width: 1_200, height: 800),
             sourceRect: .init(x: 0, y: 0, width: 1_200, height: 800),
@@ -13175,21 +13175,47 @@ final class ScreenshotAppStateTests: XCTestCase {
             toolbarWidth: 620
         )
 
-        XCTAssertEqual(frames.canvas.minY, ScreenshotEditorChromeMetrics.canvasTopInset)
-        XCTAssertEqual(
-            frames.canvas.maxY,
-            800 - ScreenshotEditorChromeMetrics.canvasBottomInset
+        XCTAssertEqual(frames.canvas, CGRect(x: 0, y: 0, width: 1200, height: 800))
+        XCTAssertEqual(frames.crop, frames.canvas)
+        XCTAssertTrue(frames.canvas.contains(frames.status))
+        XCTAssertTrue(frames.canvas.contains(frames.toolbar))
+    }
+
+    func testEdgeWindowEditorCanvasMatchesOriginalScreenAfterPresentation() throws {
+        // The fixture's origin is (0, 0), even when another display has focus.
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let width = Int(screen.frame.width)
+        let height = Int(screen.frame.height)
+        let crop = ScreenshotPixelRect(x: 0, y: 0, width: width - 30, height: height - 24)
+        let presenter = ScreenshotEditorPresenter(
+            preferencesStore: ScreenshotPreferencesStore(userDefaults: defaults)
         )
-        XCTAssertEqual(
-            frames.status.maxY + ScreenshotEditorChromeMetrics.cropGap,
-            frames.crop.minY
+        presenter.present(
+            capture: makeExpandableCapture(
+                sourceWidth: width, sourceHeight: height, initialCropRect: crop, kind: .window
+            ),
+            retake: {}, completion: { _ in }
         )
-        XCTAssertEqual(
-            frames.toolbar.minY,
-            frames.crop.maxY + ScreenshotEditorChromeMetrics.cropGap
-        )
-        XCTAssertFalse(frames.status.intersects(frames.crop))
-        XCTAssertFalse(frames.toolbar.intersects(frames.crop))
+        defer { presenter.cancelCurrentSession() }
+        let panel = try XCTUnwrap(presenter.editorPanelForTesting)
+        let host = try XCTUnwrap(panel.contentView)
+        host.layoutSubtreeIfNeeded()
+        func findCanvas(_ view: NSView) -> ScreenshotEditorCanvasView? {
+            if let canvas = view as? ScreenshotEditorCanvasView { return canvas }
+            for child in view.subviews {
+                if let canvas = findCanvas(child) { return canvas }
+            }
+            return nil
+        }
+        let canvas = try XCTUnwrap(findCanvas(host))
+        XCTAssertEqual(canvas.cropRect, crop)
+        XCTAssertEqual(panel.convertToScreen(canvas.convert(canvas.bounds, to: nil)), screen.frame)
+        // The crop is top-aligned in the flipped canvas and in screen space.
+        let rendered = panel.convertToScreen(canvas.convert(canvas.projectedCropRect, to: nil))
+        XCTAssertEqual(rendered.minX, screen.frame.minX, accuracy: 0.001)
+        XCTAssertEqual(rendered.maxY, screen.frame.maxY, accuracy: 0.001)
+        XCTAssertEqual(rendered.width, CGFloat(crop.width), accuracy: 0.001)
+        XCTAssertEqual(rendered.height, CGFloat(crop.height), accuracy: 0.001)
     }
 
     func testStatusBarHugsItsContentUntilOverflowIsRequired() {

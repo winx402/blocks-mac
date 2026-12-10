@@ -139,7 +139,7 @@ def editor_layout_contract_failures(
 
     mode = swift_scope(chrome, "enum ScreenshotEditorCanvasPresentation")
     require("editor_full_display_mode_boundary_missing", EDITOR_CHROME_LAYOUT, mode, [
-        "!isLongImage", "!displayFrames.isEmpty", "sourceFrame.minX - captureFrame.minX",
+        "if isLongImage { return .longImage }", "!displayFrames.isEmpty", "sourceFrame.minX - captureFrame.minX",
         "sourceFrame.minY - captureFrame.minY", "sourceFrame.maxX - captureFrame.maxX",
         "sourceFrame.maxY - captureFrame.maxY", "sourceFrame == displayUnion", "coversSource",
         "? .displayOverlay : .cropSurround",
@@ -147,9 +147,11 @@ def editor_layout_contract_failures(
     crop_layout = swift_scope(chrome, "enum ScreenshotEditorCropChromeLayout")
     require("editor_full_display_canvas_or_safe_chrome_missing", EDITOR_CHROME_LAYOUT, crop_layout, [
         "presentation: ScreenshotEditorCanvasPresentation = .cropSurround",
-        "presentation == .displayOverlay ? fullCanvas : displayCanvas(",
+        "let canvas = presentation == .longImage ? longImageCanvas(", ") : fullCanvas",
         "safeAreaInsets.top", "safeAreaInsets.bottom", "safeAreaInsets.leading", "safeAreaInsets.trailing",
-        ": crop.minY", ": crop.maxY + ScreenshotEditorChromeMetrics.cropGap",
+        ": crop.minY - gap - statusHeight", ": crop.maxY + gap",
+        "if presentation == .cropSurround", "crop.maxY + gap + stackHeight <= bottom",
+        "crop.minY - gap - stackHeight >= top",
     ])
     require("editor_display_mode_not_wired", EDITOR_PRESENTER, presenter, [
         "ScreenshotEditorCanvasPresentation.resolve(", "captureFrame: capture.sourceRect",
@@ -303,8 +305,8 @@ def verify_layout_contract_mutations(
         (0, "pluginOutputContent", "removedOutputSlot", "editor_real_plugin_slot_measurement_missing"),
         (0, ".fixedSize(horizontal: true, vertical: false)", ".frame(maxWidth: .infinity)", "editor_quick_tool_stretch_or_nested_scroll_restored"),
         (0, ".onDeleteCommand(perform: deleteFocusedElement)", ".mask { Color.clear }", "editor_status_async_width_or_fade_restored"),
-        (1, "presentation == .displayOverlay ? fullCanvas : displayCanvas(", "displayCanvas(", "editor_full_display_canvas_or_safe_chrome_missing"),
-        (1, "!isLongImage,", "", "editor_full_display_mode_boundary_missing"),
+        (1, "presentation == .longImage ? longImageCanvas(", "presentation != .displayOverlay ? longImageCanvas(", "editor_full_display_canvas_or_safe_chrome_missing"),
+        (1, "if isLongImage { return .longImage }", "", "editor_full_display_mode_boundary_missing"),
         (1, "safeAreaInsets.top", "0", "editor_full_display_canvas_or_safe_chrome_missing"),
         (1, "zip(subviews, [frames.canvas, frames.status, frames.toolbar])", "zip(subviews, [frames.canvas])", "editor_chrome_measured_frames_not_applied"),
         (0, "Menu {", "Group {", "editor_narrow_primary_actions_or_overflow_missing"),

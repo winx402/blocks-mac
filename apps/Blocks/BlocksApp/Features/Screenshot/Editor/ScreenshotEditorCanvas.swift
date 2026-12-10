@@ -669,6 +669,7 @@ final class ScreenshotEditorCanvasView: NSView, NSTextViewDelegate {
     var showsCropOverlay = false
     var isRoundedOutput = false
     var cropRectForDrawing: ScreenshotPixelRect { draftCropRect ?? cropRect }
+    var projectedCropRect: CGRect { viewRect(from: cropRectForDrawing.cgRect) }
     var onViewportChanged: ((CGFloat, CGSize) -> Void)?
     var onBegin: ((CGPoint, Double, NSEvent.ModifierFlags) -> ScreenshotCanvasGestureDisposition)?
     var onUpdate: ((CGPoint, [CGPoint], NSEvent.ModifierFlags) -> Void)?
@@ -917,7 +918,7 @@ final class ScreenshotEditorCanvasView: NSView, NSTextViewDelegate {
         guard let image else { return false }
         let sourceImageFrame = imageRect(for: image.size)
         guard sourceImageFrame.contains(point) else { return false }
-        return viewRect(from: cropRectForDrawing.cgRect)
+        return projectedCropRect
             .insetBy(dx: -11, dy: -11)
             .contains(point)
     }
@@ -2026,7 +2027,7 @@ final class ScreenshotEditorCanvasView: NSView, NSTextViewDelegate {
 
     private func drawCrop(in imageRect: CGRect) {
         guard showsCropOverlay || draftCropRect != nil else { return }
-        let crop = viewRect(from: cropRectForDrawing.cgRect)
+        let crop = projectedCropRect
         let outputRadius = isRoundedOutput
             ? ScreenshotOutputAppearance(isRounded: true).cornerRadius(
                 for: .init(width: cropRectForDrawing.width, height: cropRectForDrawing.height)

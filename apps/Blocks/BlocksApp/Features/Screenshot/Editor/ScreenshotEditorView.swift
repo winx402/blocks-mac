@@ -315,8 +315,7 @@ struct ScreenshotUnifiedEditorView: View {
             let statusElements = ScreenshotEditorStatusBarModel.visibleElements(
                 in: store.document.presentedSnapshot
             )
-            let horizontalSafeInset = canvasPresentation == .displayOverlay
-                ? chromeSafeAreaInsets.leading + chromeSafeAreaInsets.trailing : 0
+            let horizontalSafeInset = chromeSafeAreaInsets.leading + chromeSafeAreaInsets.trailing
             let maximumChromeWidth = ScreenshotEditorChromeMetrics.maximumWidth(in: proxy.size.width - horizontalSafeInset)
             let maximumPluginInspectorHeight = maximumPluginInspectorHeight(
                 availableHeight: proxy.size.height

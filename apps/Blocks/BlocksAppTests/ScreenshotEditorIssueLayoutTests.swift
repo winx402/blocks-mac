@@ -84,7 +84,7 @@ final class ScreenshotEditorIssueLayoutTests: XCTestCase {
         XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: display, captureFrame: display, displayFrames: [display]), .displayOverlay)
         XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: display, captureFrame: display.insetBy(dx: 120, dy: 75), displayFrames: [display]), .cropSurround)
         XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: display, captureFrame: display, displayFrames: []), .cropSurround)
-        XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: display, captureFrame: display, displayFrames: [display], isLongImage: true), .cropSurround)
+        XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: display, captureFrame: display, displayFrames: [display], isLongImage: true), .longImage)
         let other = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let union = display.union(other)
         XCTAssertEqual(ScreenshotEditorCanvasPresentation.resolve(sourceFrame: union, captureFrame: union, displayFrames: [display, other]), .displayOverlay)
@@ -101,6 +101,57 @@ final class ScreenshotEditorIssueLayoutTests: XCTestCase {
         XCTAssertEqual(frames.crop, CGRect(x: 200, y: 200, width: 600, height: 300))
         XCTAssertFalse(frames.status.intersects(frames.crop))
         XCTAssertFalse(frames.toolbar.intersects(frames.crop))
+    }
+
+    func testEdgeCropsStayInPlaceAcrossScalesAndInspectorHeights() {
+        let bounds = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        for scale in [1, 2] {
+            let source = ScreenshotPixelRect(x: 0, y: 0, width: 1200 * scale, height: 800 * scale)
+            for (x, y) in [(0, 0), (1000, 0), (0, 680), (1000, 680), (450, 32), (450, 598)] {
+                let crop = ScreenshotPixelRect(x: x * scale, y: y * scale, width: 200 * scale, height: 120 * scale)
+                for height: CGFloat in [90, 240] {
+                    let frames = ScreenshotEditorCropChromeLayout.resolve(
+                        availableSize: bounds.size, sourceRect: source, cropRect: crop,
+                        zoomScale: 1, panOffset: .zero, statusWidth: 180, toolbarWidth: 760,
+                        toolbarHeight: height, safeAreaInsets: EdgeInsets(top: 32, leading: 0, bottom: 0, trailing: 0)
+                    )
+                    XCTAssertEqual(frames.canvas, bounds)
+                    XCTAssertEqual(frames.crop, CGRect(x: x, y: y, width: 200, height: 120))
+                    XCTAssertFalse(frames.status.intersects(frames.toolbar))
+                    for strip in [frames.status, frames.toolbar] {
+                        XCTAssertTrue(bounds.contains(strip))
+                        XCTAssertGreaterThanOrEqual(strip.minY, 32)
+                        XCTAssertFalse(strip.intersects(frames.crop))
+                    }
+                }
+            }
+        }
+    }
+
+    func testNearFullWindowKeepsEveryEdgeWhenInspectorExpands() {
+        let source = ScreenshotPixelRect(x: 0, y: 0, width: 2880, height: 1800)
+        let crop = ScreenshotPixelRect(x: 57, y: 49, width: 2823, height: 1751)
+        for height: CGFloat in [90, 320] {
+            let frames = ScreenshotEditorCropChromeLayout.resolve(
+                availableSize: CGSize(width: 1440, height: 900), sourceRect: source, cropRect: crop,
+                zoomScale: 1, panOffset: .zero, statusWidth: 180, toolbarWidth: 760, toolbarHeight: height,
+                safeAreaInsets: EdgeInsets(top: 32, leading: 0, bottom: 0, trailing: 0)
+            )
+            XCTAssertEqual(frames.crop, CGRect(x: 28.5, y: 24.5, width: 1411.5, height: 875.5))
+            XCTAssertGreaterThanOrEqual(frames.status.minY, 32)
+            XCTAssertFalse(frames.status.intersects(frames.toolbar))
+            XCTAssertTrue(frames.canvas.contains(frames.toolbar))
+        }
+    }
+
+    func testLongImageStillReservesRoomForScrollingControls() {
+        let source = ScreenshotPixelRect(x: 0, y: 0, width: 1200, height: 4000)
+        let frames = ScreenshotEditorCropChromeLayout.resolve(
+            availableSize: CGSize(width: 1200, height: 800), sourceRect: source, cropRect: source,
+            zoomScale: 1, panOffset: .zero, statusWidth: 180, toolbarWidth: 620, presentation: .longImage
+        )
+        XCTAssertLessThanOrEqual(frames.status.maxY, frames.canvas.minY)
+        XCTAssertGreaterThanOrEqual(frames.toolbar.minY, frames.canvas.maxY)
     }
 
     func testToolbarWidthIsBoundedByDisplayInsteadOf760PointCeiling() {

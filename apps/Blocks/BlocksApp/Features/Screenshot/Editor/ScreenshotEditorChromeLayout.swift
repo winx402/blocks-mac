@@ -26,7 +26,6 @@ enum ScreenshotEditorChromeMetrics {
         + toolbarDividerHeight
         + ScreenshotDesignTokens.toolbarMainHeight
     static let canvasTopInset = edgeInset + statusBarHeight + cropGap
-    static let canvasBottomInset = cropGap + bottomToolbarHeight + edgeInset
 
     static func maximumWidth(
         in availableWidth: CGFloat,
@@ -46,11 +45,13 @@ struct ScreenshotEditorCropChromeFrames: Equatable {
 enum ScreenshotEditorCanvasPresentation: Equatable {
     case cropSurround
     case displayOverlay
+    case longImage
 
     /// Require captured pixels to cover the complete displayed source, not merely
     /// a similarly shaped crop. Coordinates may be negative on secondary screens.
     static func resolve(sourceFrame: CGRect, captureFrame: CGRect, displayFrames: [CGRect], isLongImage: Bool = false) -> Self {
-        guard !isLongImage, !sourceFrame.isEmpty, !captureFrame.isEmpty, !displayFrames.isEmpty else { return .cropSurround }
+        if isLongImage { return .longImage }
+        guard !sourceFrame.isEmpty, !captureFrame.isEmpty, !displayFrames.isEmpty else { return .cropSurround }
         let coversSource = abs(sourceFrame.minX - captureFrame.minX) <= 1
             && abs(sourceFrame.minY - captureFrame.minY) <= 1
             && abs(sourceFrame.maxX - captureFrame.maxX) <= 1
@@ -185,13 +186,7 @@ struct ScreenshotEditorOverlayLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 3 else { return }
-        let maximumChromeWidth = max(
-            0,
-            bounds.width
-                - (presentation == .displayOverlay
-                    ? safeAreaInsets.leading + safeAreaInsets.trailing
-                    : 0)
-        )
+        let maximumChromeWidth = max(0, bounds.width - (safeAreaInsets.leading + safeAreaInsets.trailing))
         let toolbarSize = subviews[2].sizeThatFits(
             ProposedViewSize(width: maximumChromeWidth, height: nil)
         )
@@ -266,11 +261,13 @@ enum ScreenshotEditorCropChromeLayout {
             zoomScale: zoomScale,
             panOffset: panOffset
         )
-        let canvas = presentation == .displayOverlay ? fullCanvas : displayCanvas(
+        // Screen captures share the selection's coordinate system. Only a
+        // stitched, scrollable document has no fixed on-screen pixel position.
+        let canvas = presentation == .longImage ? longImageCanvas(
             availableSize: availableSize,
             projectedCrop: fullCanvasCrop,
             toolbarHeight: resolvedToolbarHeight
-        )
+        ) : fullCanvas
         let crop = canvas == fullCanvas
             ? fullCanvasCrop
             : projectedCrop(
@@ -285,41 +282,40 @@ enum ScreenshotEditorCropChromeLayout {
             width: statusWidth,
             anchorX: crop.midX,
             availableWidth: availableSize.width,
-            leadingInset: presentation == .displayOverlay ? safeAreaInsets.leading : 0,
-            trailingInset: presentation == .displayOverlay ? safeAreaInsets.trailing : 0
+            leadingInset: safeAreaInsets.leading,
+            trailingInset: safeAreaInsets.trailing
         )
         let toolbarX = centeredClampedX(
             width: toolbarWidth,
             anchorX: crop.midX,
             availableWidth: availableSize.width,
-            leadingInset: presentation == .displayOverlay ? safeAreaInsets.leading : 0,
-            trailingInset: presentation == .displayOverlay ? safeAreaInsets.trailing : 0
+            leadingInset: safeAreaInsets.leading,
+            trailingInset: safeAreaInsets.trailing
         )
-        let statusPreferredY = presentation == .displayOverlay
-            ? ScreenshotEditorChromeMetrics.edgeInset + safeAreaInsets.top
-            : crop.minY
-            - ScreenshotEditorChromeMetrics.cropGap
-            - ScreenshotEditorChromeMetrics.statusBarHeight
-        let statusY = min(
-            max(ScreenshotEditorChromeMetrics.edgeInset, statusPreferredY),
-            max(
-                ScreenshotEditorChromeMetrics.edgeInset,
-                availableSize.height - ScreenshotEditorChromeMetrics.edgeInset
-                    - ScreenshotEditorChromeMetrics.statusBarHeight
-            )
-        )
-        let toolbarPreferredY = presentation == .displayOverlay
-            ? availableSize.height - ScreenshotEditorChromeMetrics.edgeInset
-                - safeAreaInsets.bottom - resolvedToolbarHeight
-            : crop.maxY + ScreenshotEditorChromeMetrics.cropGap
-        let toolbarY = min(
-            max(ScreenshotEditorChromeMetrics.edgeInset, toolbarPreferredY),
-            max(
-                ScreenshotEditorChromeMetrics.edgeInset,
-                availableSize.height - ScreenshotEditorChromeMetrics.edgeInset
-                    - resolvedToolbarHeight
-            )
-        )
+        let top = ScreenshotEditorChromeMetrics.edgeInset + safeAreaInsets.top
+        let bottom = availableSize.height - ScreenshotEditorChromeMetrics.edgeInset - safeAreaInsets.bottom
+        let gap = ScreenshotEditorChromeMetrics.cropGap
+        let statusHeight = ScreenshotEditorChromeMetrics.statusBarHeight
+        var statusPreferredY = presentation == .displayOverlay ? top : crop.minY - gap - statusHeight
+        var toolbarPreferredY = presentation == .displayOverlay ? bottom - resolvedToolbarHeight : crop.maxY + gap
+
+        // Stack both strips on the free side of a small edge selection. For a
+        // large crop, overlay the strips at the screen edges instead of zooming.
+        if presentation == .cropSurround {
+            let stackHeight = statusHeight + gap + resolvedToolbarHeight
+            if statusPreferredY < top, crop.maxY + gap + stackHeight <= bottom {
+                statusPreferredY = crop.maxY + gap
+                toolbarPreferredY = statusPreferredY + statusHeight + gap
+            } else if toolbarPreferredY + resolvedToolbarHeight > bottom, crop.minY - gap - stackHeight >= top {
+                toolbarPreferredY = crop.minY - gap - resolvedToolbarHeight
+                statusPreferredY = toolbarPreferredY - gap - statusHeight
+            } else if statusPreferredY < top || toolbarPreferredY + resolvedToolbarHeight > bottom {
+                statusPreferredY = top
+                toolbarPreferredY = bottom - resolvedToolbarHeight
+            }
+        }
+        let statusY = min(max(top, statusPreferredY), max(top, bottom - statusHeight))
+        let toolbarY = min(max(top, toolbarPreferredY), max(top, bottom - resolvedToolbarHeight))
         return .init(
             canvas: canvas,
             crop: crop,
@@ -354,7 +350,7 @@ enum ScreenshotEditorCropChromeLayout {
         )
     }
 
-    private static func displayCanvas(
+    private static func longImageCanvas(
         availableSize: CGSize,
         projectedCrop: CGRect,
         toolbarHeight: CGFloat
