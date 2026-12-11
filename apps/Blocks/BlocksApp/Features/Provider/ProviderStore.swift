@@ -71,18 +71,21 @@ private final class ProviderKeychainWorker: @unchecked Sendable {
                     permitting: action,
                     alias: alias
                 )
+                if action == .saveOrReplace || action == .deleteStored {
+                    ProviderSettingsPersistence.migrateStoredAccountAliasIfNeeded(
+                        defaults: self.defaults
+                    )
+                }
                 if action == .saveOrReplace,
                    let replacingAlias,
                    ProviderSettingsPersistence.normalizedAccountAlias(
                        replacingAlias
                    ) != ProviderSettingsPersistence.normalizedAccountAlias(
                        self.defaults.string(
-                           forKey: ProviderSettingsPersistence
-                               .storedSecretAccountAliasKey
+                           forKey: ProviderSettingsPersistence.storedSecretAccountAliasKey
                        ) ?? ""
                    ) {
-                    throw ProviderCredentialMutationError
-                        .aliasMigrationRecoveryRequired
+                    throw ProviderCredentialMutationError.aliasMigrationRecoveryRequired
                 }
                 let mutation = try self.performPreparedUserSecretMutation(
                     action: action,
@@ -454,6 +457,36 @@ struct ProviderConnectionConfigurationFingerprint: Equatable {
         self.modelName = modelName
         self.keychainAccountAlias = keychainAccountAlias
         self.credentialRevision = credentialRevision
+    }
+}
+
+/// A confirmation consumed by one connection-test execution. It never grants
+/// permission to the translation runtime or to another request.
+@MainActor
+final class ProviderOneTimeConnectionTestAuthorization {
+    private let target: ProviderExternalTransferTarget
+    private let revocationGeneration: UInt64
+    private var claimed = false
+
+    init?(defaults: UserDefaults = .standard) {
+        guard let scope = ProviderSettingsPersistence.connectionTestScope(
+            defaults: defaults
+        ) else { return nil }
+        target = scope.target
+        revocationGeneration = scope.revocationGeneration
+    }
+
+    func isCurrent(defaults: UserDefaults = .standard) -> Bool {
+        guard let scope = ProviderSettingsPersistence.connectionTestScope(
+            defaults: defaults
+        ) else { return false }
+        return scope.target == target && scope.revocationGeneration == revocationGeneration
+    }
+
+    func claim(for target: ProviderExternalTransferTarget?) -> Bool {
+        guard !claimed else { return false }
+        claimed = true
+        return self.target == target
     }
 }
 
@@ -922,13 +955,15 @@ final class ProviderStore: ObservableObject {
         baseURL: String,
         modelName: String,
         keychainAccountAlias: String,
-        configurationFingerprint: ProviderConnectionConfigurationFingerprint? = nil
+        configurationFingerprint: ProviderConnectionConfigurationFingerprint? = nil,
+        oneTimeAuthorization: ProviderOneTimeConnectionTestAuthorization? = nil
     ) async -> OpenAIConnectionTestResult {
         switch await runOpenAIConnectionTestExecution(
             baseURL: baseURL,
             modelName: modelName,
             keychainAccountAlias: keychainAccountAlias,
-            configurationFingerprint: configurationFingerprint
+            configurationFingerprint: configurationFingerprint,
+            oneTimeAuthorization: oneTimeAuthorization
         ) {
         case let .published(result):
             return result
@@ -949,29 +984,51 @@ final class ProviderStore: ObservableObject {
         baseURL: String,
         modelName: String,
         keychainAccountAlias: String,
-        configurationFingerprint: ProviderConnectionConfigurationFingerprint? = nil
+        configurationFingerprint: ProviderConnectionConfigurationFingerprint? = nil,
+        oneTimeAuthorization: ProviderOneTimeConnectionTestAuthorization? = nil
     ) async -> ProviderConnectionExecutionOutcome {
-        guard let lease = applicationOperationAdmissionGate.begin() else {
-            return .publicationRejected
-        }
-        defer { lease.release() }
-        let auditToken = providerAuditEpochSource.capture()
-        let provider = openAICompatibleLLMProvider()
         let externalTransferTarget = ProviderExternalTransferTarget(
             baseURL: baseURL,
             modelName: modelName,
             keychainAccountAlias: keychainAccountAlias,
             credentialRevision: providerCredentialRevision
         )
-        let externalTransferGrant = ProviderSettingsPersistence
-            .externalTransferGrant(defaults: defaults)
-        let externalTransferAuthorized = externalTransferTarget.map {
-            ProviderSettingsPersistence.isExternalTransferAuthorized(
-                target: $0,
+        let oneTimeAuthorizationClaimed = oneTimeAuthorization?
+            .claim(for: externalTransferTarget) ?? false
+        if Task.isCancelled { return .publicationRejected }
+        guard let lease = applicationOperationAdmissionGate.begin() else {
+            return .publicationRejected
+        }
+        defer { lease.release() }
+        let auditToken = providerAuditEpochSource.capture()
+        let provider = openAICompatibleLLMProvider()
+        let defaults = self.defaults
+        let externalTransferGrant = oneTimeAuthorization == nil
+            ? ProviderSettingsPersistence.externalTransferGrant(defaults: defaults)
+            : nil
+        let isAuthorized: @MainActor @Sendable () -> Bool = {
+            guard let externalTransferTarget else { return false }
+            if let oneTimeAuthorization {
+                return oneTimeAuthorizationClaimed && oneTimeAuthorization.isCurrent(defaults: defaults)
+            }
+            guard let externalTransferGrant else { return false }
+            return ProviderSettingsPersistence.isExternalTransferAuthorized(
+                target: externalTransferTarget,
                 grant: externalTransferGrant,
                 defaults: defaults
             )
-        } ?? false
+        }
+        func publishIfAuthorized(_ result: OpenAIConnectionTestResult) -> Bool {
+            ProviderSettingsPersistence.withExternalTransferAdmission {
+                guard isAuthorized() else { return false }
+                finishOpenAIConnectionTest(
+                    result,
+                    auditToken: auditToken,
+                    configurationFingerprint: configurationFingerprint
+                )
+                return true
+            }
+        }
         let profile = OpenAIConnectionTestProfile(
             providerName: provider.localizedName,
             baseURL: baseURL,
@@ -983,7 +1040,7 @@ final class ProviderStore: ObservableObject {
             baseURL: baseURL,
             modelName: modelName,
             keychainAccountAlias: keychainAccountAlias,
-            externalTransferConfirmed: externalTransferAuthorized
+            externalTransferConfirmed: isAuthorized()
         )
         guard gate.ready else {
             let result = blockedConnectionResult(profile: profile, errorCode: gate.errorCode ?? .missingConfiguration)
@@ -995,90 +1052,38 @@ final class ProviderStore: ObservableObject {
             return .published(result)
         }
 
-        guard let externalTransferTarget,
-              ProviderSettingsPersistence.isExternalTransferAuthorized(
-               target: externalTransferTarget,
-               grant: externalTransferGrant,
-               defaults: defaults
-              ) else {
-            let result = blockedConnectionResult(
-                profile: profile,
-                errorCode: .confirmationRequired
-            )
-            finishOpenAIConnectionTest(
-                result,
-                auditToken: auditToken,
-                configurationFingerprint: configurationFingerprint
-            )
-            return .published(result)
+        guard let externalTransferTarget, !Task.isCancelled else {
+            return .publicationRejected
         }
 
         do {
-            let material = try await providerKeychainWorker.readUserSecret(alias: keychainAccountAlias).get()
-            guard ProviderSettingsPersistence.isExternalTransferAuthorized(
-                   target: externalTransferTarget,
-                  grant: externalTransferGrant,
-                  defaults: defaults
-                  ) else {
-                return .publicationRejected
-            }
+            let material = try await providerKeychainWorker.readUserSecret(
+                alias: keychainAccountAlias
+            ).get()
+            guard !Task.isCancelled, isAuthorized() else { return .publicationRejected }
             guard material.credentialRevision
                     == externalTransferTarget.credentialRevision else {
                 let result = blockedConnectionResult(
                     profile: profile,
                     errorCode: .missingSecret
                 )
-                if ProviderSettingsPersistence.publishExternalTransfer(
-                    target: externalTransferTarget,
-                    grant: externalTransferGrant,
-                    defaults: defaults,
-                    publication: {
-                        self.finishOpenAIConnectionTest(
-                            result,
-                            auditToken: auditToken,
-                            configurationFingerprint: configurationFingerprint
-                        )
-                    }
-                ) {
-                    return .published(result)
-                }
+                if publishIfAuthorized(result) { return .published(result) }
                 return .publicationRejected
             }
             let result = await openAIConnectionService.testConnection(
                 profile: profile,
                 secretMaterial: material,
-                authorizationCheck: {
-                    return ProviderSettingsPersistence
-                        .isExternalTransferAuthorized(
-                            target: externalTransferTarget,
-                            grant: externalTransferGrant,
-                            defaults: defaults
-                        )
-                },
+                authorizationCheck: isAuthorized,
                 admission: { start in
-                    ProviderSettingsPersistence.admitExternalTransfer(
-                        target: externalTransferTarget,
-                        grant: externalTransferGrant,
-                        defaults: self.defaults,
-                        start: start
-                    )
+                    ProviderSettingsPersistence.withExternalTransferAdmission {
+                        !Task.isCancelled && isAuthorized() && start()
+                    }
                 }
             )
             openAIConnectionFinalPublicationHook?()
-            if ProviderSettingsPersistence.publishExternalTransfer(
-                target: externalTransferTarget,
-                grant: externalTransferGrant,
-                defaults: defaults,
-                publication: {
-                    self.finishOpenAIConnectionTest(
-                        result,
-                        auditToken: auditToken,
-                        configurationFingerprint: configurationFingerprint
-                    )
-                }
-            ) {
-                // The redacted read state is only visible after the exact final
-                // grant accepted the request's final publication.
+            if publishIfAuthorized(result) {
+                // Only disclose the redacted read state after publication has
+                // passed the final authorization check.
                 providerUserSecretLastResult = material.redactedResult
                 return .published(result)
             }
@@ -1088,20 +1093,7 @@ final class ProviderStore: ObservableObject {
                 profile: profile,
                 message: error.localizedDescription
             )
-            if ProviderSettingsPersistence.publishExternalTransfer(
-                target: externalTransferTarget,
-                grant: externalTransferGrant,
-                defaults: defaults,
-                publication: {
-                    self.finishOpenAIConnectionTest(
-                        result,
-                        auditToken: auditToken,
-                        configurationFingerprint: configurationFingerprint
-                    )
-                }
-            ) {
-                return .published(result)
-            }
+            if publishIfAuthorized(result) { return .published(result) }
             return .publicationRejected
         }
     }

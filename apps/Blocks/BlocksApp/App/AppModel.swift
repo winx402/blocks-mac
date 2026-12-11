@@ -1640,16 +1640,6 @@ final class AppModel: ObservableObject {
         featureAvailabilityStore.setClipboardEnabled(enabled)
     }
 
-    func openScreenshotTagSettings() {
-        selectedSection = .screenshot
-        mainWindowOpener?()
-        NSApp.activate(ignoringOtherApps: true)
-        applicationOperationGate.task { @MainActor [weak self] in
-            await Task.yield()
-            self?.settingsAttentionRequest = SettingsAttentionRequest(target: .screenshotTag)
-        }
-    }
-
     func clipboardPolicySummary(
         cleanupMode: ClipboardCleanupMode,
         retentionPolicy: ClipboardRetentionPolicy,

@@ -131,10 +131,11 @@ public struct PrivacyAppScanner: PrivacyAppScanning {
     }
 
     private func annotateDuplicateBundleIDs(_ apps: [PrivacyAppInstance]) -> [PrivacyAppInstance] {
-        let counts = Dictionary(grouping: apps.compactMap(\.bundleIdentifier), by: { $0 })
-            .mapValues(\.count)
+        let bundleSubjects = apps.map(PrivacySubjectResolver.subject(from:)).filter { $0.type == .bundleID }
+        let counts = Dictionary(grouping: bundleSubjects, by: \.id).mapValues(\.count)
         return apps.map { app in
-            guard let bundleIdentifier = app.bundleIdentifier, counts[bundleIdentifier, default: 0] > 1 else {
+            let subject = PrivacySubjectResolver.subject(from: app)
+            guard subject.type == .bundleID, counts[subject.id, default: 0] > 1 else {
                 return app
             }
             var duplicate = app

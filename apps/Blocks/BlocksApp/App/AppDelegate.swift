@@ -74,6 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Self.menuBarController.install()
             return
         }
+        // Interactive device verification supplies a separate storage root and
+        // exercises the real settings window with background services disabled.
+        let environment = ProcessInfo.processInfo.environment
+        if environment["BLOCKS_SETTINGS_MODE"] == "devices",
+           let root = environment["BLOCKS_STORAGE_ROOT"], !root.isEmpty {
+            return
+        }
         NSApp.windows
             .filter {
                 $0.isVisible

@@ -67,6 +67,7 @@ enum ClipboardCleanupMutationState: Equatable, Sendable {
 /// exact policy values the user previewed. Callers can retain and return it,
 /// but cannot substitute a different persisted policy at confirmation time.
 struct ClipboardPolicyConfirmationToken: Equatable, Sendable {
+    private let id = UUID()
     fileprivate let repositoryPlanToken: ClipboardRepositoryPrunePlanToken
     let cleanupMode: ClipboardCleanupMode
     let retentionPolicy: ClipboardRetentionPolicy
@@ -107,6 +108,27 @@ struct ClipboardPolicyConfirmationToken: Equatable, Sendable {
             preserveFavorite: preserveFavorite
         )
     }
+}
+
+struct ClipboardCleanupSettings: Equatable {
+    let cleanupMode: ClipboardCleanupMode
+    let retentionPolicy: ClipboardRetentionPolicy
+    let maxItems: Int
+    let preserveFavorite: Bool
+}
+
+struct ClipboardCleanupConfirmation {
+    let token: ClipboardPolicyConfirmationToken
+    let deleteCount: Int
+    let wasRecalculated: Bool
+}
+
+enum ClipboardCleanupFeedback: Equatable {
+    case policyCommitted(deletedCount: Int)
+    case previewFailed(ClipboardCleanupSettings)
+    case applyFailed(ClipboardCleanupSettings)
+    case clearCommitted(deletedCount: Int)
+    case clearFailed
 }
 
 enum ClipboardPolicyConfirmationResult: Equatable {
@@ -343,6 +365,7 @@ struct ClipboardCleanupMutationPipelineHooks: Sendable {
     var beforeMutation: @Sendable (ClipboardCleanupMutationKind) -> Void = { _ in }
     var shouldFailMutation: @Sendable (ClipboardCleanupMutationKind) -> Bool = { _ in false }
     var shouldFailVisibleCountRead: @Sendable () -> Bool = { false }
+    var shouldFailPreview: @Sendable () -> Bool = { false }
 }
 
 private enum ClipboardCleanupMutationOutcome {
@@ -699,7 +722,11 @@ private final class ClipboardCleanupMutationPipeline: @unchecked Sendable {
         defer { applicationLease.release() }
         guard let permit = await commitGate.acquire() else { return .failure(.repository) }
         let outcome: Result<ClipboardRepositoryPrunePlan, ClipboardCleanupMutationFailure> = await withCheckedContinuation { continuation in
-            mutationQueue.enqueue { [repository] in
+            mutationQueue.enqueue { [repository, hooks] in
+                guard !hooks.shouldFailPreview() else {
+                    continuation.resume(returning: .failure(.injected))
+                    return
+                }
                 do {
                     guard let repository else { throw ClipboardRepositoryError.recordNotFound("repository") }
                     continuation.resume(returning: .success(try repository.makePrunePlan(policy)))
@@ -1019,6 +1046,9 @@ final class ClipboardStore: ObservableObject {
     @Published private(set) var repositoryUnavailable = false
     @Published var captureServiceUnavailable = false
     @Published private(set) var cleanupMutationState: ClipboardCleanupMutationState = .idle
+    @Published private(set) var cleanupSettingsDraft: ClipboardCleanupSettings?
+    @Published private(set) var cleanupConfirmation: ClipboardCleanupConfirmation?
+    @Published private(set) var cleanupFeedback: ClipboardCleanupFeedback?
     @Published private(set) var pendingAttachmentCleanupCount = 0
     @Published private(set) var currentSearchResult: ClipboardSearchResultSet = .idle(records: [])
     private(set) var searchRevision: UInt64 = 0
@@ -1032,7 +1062,6 @@ final class ClipboardStore: ObservableObject {
     private var cleanupMutationGeneration: UInt64 = 0
     private var cleanupPolicyRequestTask: Task<Void, Never>?
     private var cleanupClearRequestTask: Task<Void, Never>?
-    private var pendingPolicyConfirmation: ClipboardPolicyConfirmationToken?
     private var isApplyingHistoryReadSnapshot = false
     private var dispatchPluginEvent: @MainActor (
         BlocksPluginEventEnvelope
@@ -1257,6 +1286,16 @@ final class ClipboardStore: ObservableObject {
         } onCancel: {
             cancellation.cancel()
         }
+    }
+
+    var requiresRestartToOpenRepository: Bool {
+        repository == nil
+    }
+
+    func retryRepositoryRead() async -> Bool {
+        guard !requiresRestartToOpenRepository else { return false }
+        await refreshSearchResultAndWait(query: activeSearchQuery, limit: activeSearchLimit)
+        return !repositoryUnavailable
     }
 
     var canLoadMoreHistory: Bool {
@@ -2370,8 +2409,19 @@ final class ClipboardStore: ObservableObject {
         preserveFavorite: Bool,
         completion: @escaping @MainActor (ClipboardPolicyConfirmationResult) -> Void
     ) -> Bool {
-        guard repository != nil, cleanupMutationState == .committed else {
+        guard cleanupMutationState == .committed else {
             completion(.rejectedWhileBusy)
+            return false
+        }
+        let draft = ClipboardCleanupSettings(
+            cleanupMode: cleanupMode,
+            retentionPolicy: retentionPolicy,
+            maxItems: max(1, maxItems),
+            preserveFavorite: preserveFavorite
+        )
+        guard repository != nil else {
+            cleanupFeedback = .previewFailed(draft)
+            completion(.failed)
             return false
         }
         let policy = ClipboardRepositoryPrunePolicy(
@@ -2379,12 +2429,18 @@ final class ClipboardStore: ObservableObject {
             maxItems: cleanupMode == .count ? max(1, maxItems) : nil,
             preserveFavorite: preserveFavorite
         )
+        cleanupMutationGeneration &+= 1
+        let generation = cleanupMutationGeneration
+        cleanupFeedback = nil
+        cleanupSettingsDraft = draft
         cleanupMutationState = .previewing
         Task { @MainActor [weak self] in
             guard let self else { return }
-            switch await self.cleanupMutationPipeline.previewPolicy(policy) {
+            let outcome = await self.cleanupMutationPipeline.previewPolicy(policy)
+            guard self.cleanupMutationGeneration == generation,
+                  self.cleanupMutationState == .previewing else { return }
+            switch outcome {
             case let .success(plan):
-                guard self.cleanupMutationState == .previewing else { return }
                 let token = ClipboardPolicyConfirmationToken(
                     repositoryPlanToken: plan.token,
                     cleanupMode: cleanupMode,
@@ -2392,7 +2448,11 @@ final class ClipboardStore: ObservableObject {
                     maxItems: maxItems,
                     preserveFavorite: preserveFavorite
                 )
-                self.pendingPolicyConfirmation = token
+                self.cleanupConfirmation = ClipboardCleanupConfirmation(
+                    token: token,
+                    deleteCount: plan.deleteCount,
+                    wasRecalculated: false
+                )
                 if plan.deleteCount == 0 {
                     self.confirmPolicyApplication(token: token, completion: completion)
                 } else {
@@ -2400,7 +2460,8 @@ final class ClipboardStore: ObservableObject {
                     completion(.preview(deleteCount: plan.deleteCount, token: token))
                 }
             case .failure:
-                self.pendingPolicyConfirmation = nil
+                self.cleanupSettingsDraft = nil
+                self.cleanupFeedback = .previewFailed(draft)
                 self.cleanupMutationState = .committed
                 completion(.failed)
             }
@@ -2410,7 +2471,9 @@ final class ClipboardStore: ObservableObject {
 
     func cancelPolicyPreview() {
         guard cleanupMutationState == .previewing || cleanupMutationState == .awaitingConfirmation else { return }
-        pendingPolicyConfirmation = nil
+        cleanupMutationGeneration &+= 1
+        cleanupConfirmation = nil
+        cleanupSettingsDraft = nil
         cleanupMutationState = .committed
     }
 
@@ -2419,11 +2482,13 @@ final class ClipboardStore: ObservableObject {
         completion: @escaping @MainActor (ClipboardPolicyConfirmationResult) -> Void
     ) {
         guard cleanupMutationState == .awaitingConfirmation || cleanupMutationState == .previewing,
-              let pending = pendingPolicyConfirmation,
+              let pending = cleanupConfirmation?.token,
+              let draft = cleanupSettingsDraft,
               pending == token else {
             completion(.rejectedWhileBusy)
             return
         }
+        cleanupConfirmation = nil
         cleanupMutationState = .applying
         let visibleLimit = max(1, activeSearchLimit ?? lastLoadLimit)
         Task { @MainActor [weak self] in
@@ -2435,8 +2500,6 @@ final class ClipboardStore: ObservableObject {
             )
             switch outcome {
             case let .policy(result, visibleRecordCount, postMutationFailure):
-                self.pendingPolicyConfirmation = nil
-                self.cleanupMutationState = .committed
                 self.repositoryUnavailable = postMutationFailure == .repository
                 self.refreshPendingAttachmentCleanupCount()
                 await self.dispatchRecordDeletions(
@@ -2445,14 +2508,22 @@ final class ClipboardStore: ObservableObject {
                     causationID: UUID()
                 )
                 self.refreshSearchResult(query: self.activeSearchQuery, limit: self.activeSearchLimit)
+                self.cleanupSettingsDraft = nil
+                self.cleanupFeedback = .policyCommitted(deletedCount: result.deletedRecordIDs.count)
+                self.cleanupMutationState = .committed
                 completion(.committed(visibleRecordCount: visibleRecordCount))
             case let .stale(plan):
                 let staleToken = pending.replacingRepositoryPlanToken(plan.token)
-                self.pendingPolicyConfirmation = staleToken
+                self.cleanupConfirmation = ClipboardCleanupConfirmation(
+                    token: staleToken,
+                    deleteCount: plan.deleteCount,
+                    wasRecalculated: true
+                )
                 self.cleanupMutationState = .awaitingConfirmation
                 completion(.stale(deleteCount: plan.deleteCount, token: staleToken))
             case .clear, .failure:
-                self.pendingPolicyConfirmation = nil
+                self.cleanupSettingsDraft = nil
+                self.cleanupFeedback = .applyFailed(draft)
                 self.cleanupMutationState = .committed
                 completion(.failed)
             }
@@ -2558,19 +2629,23 @@ final class ClipboardStore: ObservableObject {
     func requestClearUnfavorited(
         completion: @escaping @MainActor (ClipboardClearUnfavoritedResult) -> Void
     ) {
+        guard cleanupMutationState == .idle else {
+            completion(.rejectedWhileBusy)
+            return
+        }
+
         guard repository != nil else {
             if let result = clearUnfavorited() {
+                cleanupFeedback = .clearCommitted(deletedCount: result.deletedCount)
                 completion(.success(deletedCount: result.deletedCount, remainingCount: result.remainingCount))
             } else {
+                cleanupFeedback = .clearFailed
                 completion(.failure(.repository))
             }
             return
         }
 
-        guard cleanupMutationState == .idle else {
-            completion(.rejectedWhileBusy)
-            return
-        }
+        cleanupFeedback = nil
 
         cleanupMutationGeneration &+= 1
         let generation = cleanupMutationGeneration
@@ -2596,6 +2671,7 @@ final class ClipboardStore: ObservableObject {
             }
             guard generation == self.cleanupMutationGeneration else { return }
             guard case let .clear(result) = outcome else {
+                self.cleanupFeedback = .clearFailed
                 if case .failure(.repository) = outcome {
                     self.repositoryUnavailable = true
                 }
@@ -2606,6 +2682,7 @@ final class ClipboardStore: ObservableObject {
                 }
                 return
             }
+            self.cleanupFeedback = .clearCommitted(deletedCount: result.deletedCount)
             completion(.success(deletedCount: result.deletedCount, remainingCount: result.remainingCount))
             self.repositoryUnavailable = false
             self.refreshPendingAttachmentCleanupCount()

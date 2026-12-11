@@ -247,12 +247,13 @@ struct PluginInstallationReviewSheet: View {
 
     private func reviewText(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityHeading(.h2)
             Text(text)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .contain)
     }
 
     private func reviewNotice(
@@ -261,17 +262,18 @@ struct PluginInstallationReviewSheet: View {
         title: String?,
         text: String
     ) -> some View {
-        Label {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: symbol)
+                .foregroundStyle(kind.color)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 if let title {
-                    Text(title).font(.headline)
+                    Text(title).font(.headline).accessibilityHeading(.h2)
                 }
                 Text(text).font(.callout)
             }
-        } icon: {
-            Image(systemName: symbol)
-                .foregroundStyle(kind.color)
         }
+        .accessibilityElement(children: .contain)
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .blocksSurface(

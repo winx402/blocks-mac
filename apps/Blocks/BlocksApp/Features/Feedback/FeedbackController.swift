@@ -9,11 +9,16 @@ final class FeedbackController: ObservableObject {
     @Published private(set) var account: String?
     @Published private(set) var isBusy = false
     @Published private(set) var statusCode = "local"
+    @Published private(set) var composerStatusCode: String?
     @Published private(set) var latest: FeedbackReport?
     @Published private(set) var issueURL: String?
-    private let service = FeedbackService()
+    private let service: FeedbackService
     private var started = false
     private var startupTask: Task<Void, Never>?
+
+    init(service: FeedbackService = FeedbackService()) {
+        self.service = service
+    }
 
     /// Permanent for this app run, synchronous and without waiting for I/O.
     func stopForQuit() {
@@ -64,20 +69,45 @@ final class FeedbackController: ObservableObject {
     }
 
     func submitLatest(id: UUID, expectedAccount: String) {
-        perform { try $0.submit(id: id, expectedAccount: expectedAccount) }
+        perform(fromComposer: true) { try $0.submit(id: id, expectedAccount: expectedAccount) }
     }
 
     func create(title: String, body: String, expectedAccount: String) {
-        perform { try $0.create(title: title, body: body, expectedAccount: expectedAccount) }
+        perform(fromComposer: true) { try $0.create(title: title, body: body, expectedAccount: expectedAccount) }
     }
 
-    func prepareComposer() { issueURL = nil }
+    func prepareComposer() {
+        composerStatusCode = nil
+        issueURL = nil
+    }
 
-    private func perform(_ work: @escaping @Sendable (FeedbackService) throws -> String?) {
+    func preview(title: String, body: String) throws -> FeedbackPreview {
+        try service.manualPreview(title: title, body: body)
+    }
+
+    func refreshComposerAccount() async {
         guard !isBusy, !service.stopGate.isStopped else { return }
         isBusy = true
-        statusCode = "working"
-        issueURL = nil
+        composerStatusCode = "checking_account"
+        let service = service
+        let doctor = await Task.detached(priority: .utility) {
+            service.doctor()
+        }.value
+        guard !service.stopGate.isStopped else { return }
+        account = doctor.account
+        composerStatusCode = doctor.code
+        isBusy = false
+    }
+
+    private func perform(fromComposer: Bool = false, _ work: @escaping @Sendable (FeedbackService) throws -> String?) {
+        guard !isBusy, !service.stopGate.isStopped else { return }
+        isBusy = true
+        if fromComposer {
+            composerStatusCode = "working"
+            issueURL = nil
+        } else {
+            statusCode = "working"
+        }
         let service = service
         Task {
             let outcome = await Task.detached(priority: .utility) {
@@ -89,26 +119,51 @@ final class FeedbackController: ObservableObject {
             }.value
             consent = snapshot.0 ?? FeedbackConsent()
             latest = snapshot.1
+            let code: String
             switch outcome {
-            case .success(let url): issueURL = url; statusCode = url == nil ? "saved" : "submitted"
-            case .failure(let error): statusCode = (error as? FeedbackFailure)?.code ?? "feedback_unavailable"
+            case .success(let url):
+                if fromComposer { issueURL = url }
+                code = url == nil ? "saved" : "submitted"
+            case .failure(let error):
+                code = (error as? FeedbackFailure)?.code ?? "feedback_unavailable"
+            }
+            if fromComposer {
+                composerStatusCode = code
+            } else {
+                statusCode = consent.pausedCode ?? code
             }
             isBusy = false
         }
     }
 
     var statusText: String {
-        switch statusCode {
+        Self.statusText(for: statusCode, fromComposer: false)
+    }
+
+    var composerFeedback: SettingsFeedbackDescriptor? {
+        guard let code = composerStatusCode else { return nil }
+        let kind: SettingsInlineFeedbackKind = switch code {
+        case "submitted": .success
+        case "checking_account", "ready", "working": .information
+        default: .warning
+        }
+        return SettingsFeedbackDescriptor(kind: kind, title: L10n.string("feedback.section"),
+                                          detail: Self.statusText(for: code, fromComposer: true))
+    }
+
+    private static func statusText(for code: String, fromComposer: Bool) -> String {
+        switch code {
         case "local": return L10n.string("feedback.status.local")
         case "ready", "saved": return L10n.string("feedback.status.ready")
+        case "checking_account": return L10n.string("feedback.status.checkingAccount")
         case "working": return L10n.string("feedback.status.working")
         case "submitted": return L10n.string("feedback.status.submitted")
         case "gh_missing": return L10n.string("feedback.status.ghMissing")
         case "authentication_required": return L10n.string("feedback.status.authRequired")
-        case "account_changed": return L10n.string("feedback.status.accountChanged")
+        case "account_changed": return L10n.string(fromComposer ? "feedback.status.composerAccountChanged" : "feedback.status.accountChanged")
         case "submission_unknown": return L10n.string("feedback.status.unknown")
         case "credential_detected": return L10n.string("feedback.status.credential")
-        default: return L10n.format("feedback.status.error", statusCode)
+        default: return L10n.format("feedback.status.error", code)
         }
     }
 }

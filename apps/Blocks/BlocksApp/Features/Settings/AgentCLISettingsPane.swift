@@ -1,8 +1,10 @@
 import AppKit
 import BlocksCore
+import Combine
 import CryptoKit
 import Darwin
 import Foundation
+import ServiceManagement
 import SwiftUI
 
 struct AgentCLISettingsPane: View {
@@ -21,8 +23,6 @@ private struct AgentCLISettingsContent: View {
     @ObservedObject var manager: ActionBrokerServiceManager
     @State private var showsUninstallConfirmation = false
     @AppStorage("clipboard.agent.summaryAccess") private var clipboardAgentSummaryAccess = true
-    @AppStorage("clipboard.agent.defaultScope") private var clipboardAgentDefaultScope = "single"
-    @AppStorage("clipboard.agent.defaultDuration") private var clipboardAgentDefaultDuration = "once"
 
     var body: some View {
         content
@@ -56,12 +56,6 @@ private struct AgentCLISettingsContent: View {
         SettingsSection(
             title: L10n.string("settings.agentCLI.access")
         ) {
-            SettingsSectionNote(
-                text: L10n.string("settings.clipboardAgentFullContentGate")
-            )
-
-            SettingsRowDivider()
-
             SettingsToggleRow(
                 title: L10n.string("settings.clipboardAgentSummaryAccess"),
                 isOn: $clipboardAgentSummaryAccess
@@ -69,37 +63,9 @@ private struct AgentCLISettingsContent: View {
 
             SettingsRowDivider()
 
-            SettingsFormRow(
-                title: L10n.string("settings.clipboardAgentDefaultScope")
-            ) {
-                Picker(L10n.string("settings.clipboardAgentDefaultScope"), selection: $clipboardAgentDefaultScope) {
-                    Text(L10n.string("settings.clipboardAgentScope.single")).tag("single")
-                    Text(L10n.string("settings.clipboardAgentScope.filtered")).tag("filtered")
-                    Text(L10n.string("settings.clipboardAgentScope.manual")).tag("manual")
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .disabled(true)
-            }
-
-            SettingsRowDivider()
-
-            SettingsFormRow(
-                title: L10n.string("settings.clipboardAgentDefaultDuration")
-            ) {
-                Picker(L10n.string("settings.clipboardAgentDefaultDuration"), selection: $clipboardAgentDefaultDuration) {
-                    Text(L10n.string("settings.clipboardAgentDuration.once")).tag("once")
-                    Text("5m").tag("5m")
-                    Text("30m").tag("30m")
-                    Text(L10n.string("settings.clipboardAgentDuration.session")).tag("session")
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .disabled(true)
-            }
-
-            SettingsSectionNote(
-                text: L10n.string("settings.clipboardAgentSingleRequestOnly")
+            SettingsReadOnlyRow(
+                title: L10n.string("settings.clipboardAgent.fullContent.title"),
+                detail: L10n.string("settings.clipboardAgent.fullContent.perRequest")
             )
         }
 
@@ -112,10 +78,8 @@ private struct AgentCLISettingsContent: View {
                 status: cliInstaller.statusPresentation
             ) {
                 AgentCLIActionControls(
-                    installButtonTitle: cliInstaller.state == .notInstalled
-                        ? L10n.string("settings.agentCLI.managed.action")
-                        : cliInstaller.installButtonTitle,
-                    canInstall: cliInstaller.canInstall,
+                    installButtonTitle: L10n.string(cliInstaller.primaryAction.titleKey),
+                    canInstall: cliInstaller.canPerformPrimaryAction,
                     showsUninstallAction:
                         cliInstaller.canUninstall
                         || cliInstaller.isUninstalling,
@@ -124,8 +88,9 @@ private struct AgentCLISettingsContent: View {
                     showsRecoveryAction:
                         cliInstaller.recoveryURL != nil
                         || cliInstaller.legacyDisplayURL != nil,
+                    showsRefreshAction: cliInstaller.primaryAction != .refresh,
                     installAction: {
-                        cliInstaller.ensureManagedInstallation(userInitiated: true)
+                        cliInstaller.performPrimaryAction()
                     },
                     uninstallAction: {
                         showsUninstallConfirmation = true
@@ -146,11 +111,16 @@ private struct AgentCLISettingsContent: View {
                     }
                 }
             }
-            SettingsActionRow(title: L10n.string("settings.agentCLI.managed.advanced")) {
-                Button(L10n.string("settings.agentCLI.managed.chooseLocation")) {
-                    cliInstaller.chooseDestinationAndInstall()
+            if cliInstaller.primaryAction != .chooseLocation && cliInstaller.primaryAction != .reinstall {
+                SettingsActionRow(
+                    title: L10n.string("settings.agentCLI.managed.location"),
+                    detail: cliInstaller.isInstalled ? L10n.string("settings.agentCLI.managed.locationCurrent") : nil
+                ) {
+                    Button(L10n.string("settings.agentCLI.managed.chooseLocation")) {
+                        cliInstaller.chooseDestinationAndInstall()
+                    }
+                    .disabled(!cliInstaller.canChooseDestination)
                 }
-                .disabled(cliInstaller.isBusy || cliInstaller.isManagingInstallation)
             }
         }
         .alert(
@@ -182,6 +152,7 @@ struct AgentCLIActionControls: View {
     let canUninstall: Bool
     let isBusy: Bool
     let showsRecoveryAction: Bool
+    var showsRefreshAction = true
     let installAction: () -> Void
     let uninstallAction: () -> Void
     let refreshAction: () -> Void
@@ -193,48 +164,44 @@ struct AgentCLIActionControls: View {
                 .disabled(!canInstall)
                 .settingsGeometryProbe("agentCLI.installAction")
 
-            Menu {
-                if showsUninstallAction {
-                    Button(
-                        L10n.string("settings.agentCLI.uninstall.button"),
-                        action: uninstallAction
-                    )
-                    .disabled(!canUninstall)
-                }
-
-                Button(
-                    L10n.string("settings.agentCLI.install.refresh"),
-                    action: refreshAction
-                )
-                .disabled(isBusy)
-
-                if showsRecoveryAction {
-                    Button(
-                        L10n.string("settings.agentCLI.recovery.reveal"),
-                        action: recoveryAction
-                    )
-                    .accessibilityHint(
-                        L10n.string("settings.agentCLI.recovery.revealHelp")
-                    )
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(
-                        width: BlocksVisualTokens.Control.compactHeight,
-                        height: BlocksVisualTokens.Control.compactHeight
-                    )
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(
-                L10n.string("settings.agentCLI.actions.more")
-            )
-            .help(L10n.string("settings.agentCLI.actions.more"))
-            .settingsGeometryProbe("agentCLI.moreActions")
+            moreActions
         }
+    }
+
+    private var moreActions: some View {
+        let hasActions = showsUninstallAction || showsRefreshAction || showsRecoveryAction
+
+        return Menu {
+            if showsUninstallAction {
+                Button(L10n.string("settings.agentCLI.uninstall.button"), action: uninstallAction)
+                    .disabled(!canUninstall)
+            }
+            if showsRefreshAction {
+                Button(L10n.string("settings.agentCLI.install.refresh"), action: refreshAction)
+                    .disabled(isBusy)
+            }
+            if showsRecoveryAction {
+                Button(L10n.string("settings.agentCLI.recovery.reveal"), action: recoveryAction)
+                    .accessibilityHint(L10n.string("settings.agentCLI.recovery.revealHelp"))
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 12, weight: .medium))
+                .frame(
+                    width: BlocksVisualTokens.Control.compactHeight,
+                    height: BlocksVisualTokens.Control.compactHeight
+                )
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(L10n.string("settings.agentCLI.actions.more"))
+        .help(L10n.string("settings.agentCLI.actions.more"))
+        .settingsGeometryProbe("agentCLI.moreActions")
+        .opacity(hasActions ? 1 : 0)
+        .disabled(!hasActions)
+        .accessibilityHidden(!hasActions)
     }
 }
 
@@ -252,6 +219,24 @@ enum BlocksCLIInstallationState: Equatable {
     case destinationConflict
     case recoveryRequired
     case failed
+}
+
+enum BlocksCLIPrimaryAction: Equatable {
+    case setup, refresh, update, chooseLocation, reinstall, reauthorize
+    case installing, uninstalling, unavailable
+
+    var titleKey: String {
+        switch self {
+        case .setup, .unavailable: "settings.agentCLI.managed.action"
+        case .refresh: "settings.agentCLI.install.refresh"
+        case .update: "settings.agentCLI.install.updateInPlace"
+        case .chooseLocation: "settings.agentCLI.managed.chooseLocation"
+        case .reinstall: "settings.agentCLI.install.reinstall"
+        case .reauthorize: "settings.agentCLI.install.reauthorize"
+        case .installing: "settings.agentCLI.install.installing"
+        case .uninstalling: "settings.agentCLI.uninstall.removing"
+        }
+    }
 }
 
 private final class BlocksCLIJournalDefaultsStore: @unchecked Sendable {
@@ -1301,6 +1286,52 @@ private actor BlocksCLIInstallationWorker {
         return .state(.changed)
     }
 
+    func reauthorizeDirectory(
+        _ directory: URL,
+        sourceURL: URL,
+        expectedRecordData: Data
+    ) -> (state: BlocksCLIInstallationState, recordData: Data?) {
+        guard !Task.isCancelled, let lease = operationLeaseProvider.acquire() else { return (.failed, nil) }
+        defer {
+            lease.release()
+            operationLeaseProvider.didRelease()
+        }
+        guard case .absent = loadOperationJournal() else { return (.recoveryRequired, nil) }
+        guard loadInstallationRecord() == expectedRecordData,
+              let record = try? JSONDecoder().decode(BlocksCLIInstallationRecord.self, from: expectedRecordData) else {
+            return (.failed, nil)
+        }
+        let recordedURL = resolveCLIRecordDestination(record, using: bookmarkAccess)?.destinationURL
+            ?? URL(fileURLWithPath: record.displayPath)
+        let expectedDirectory = recordedURL.deletingLastPathComponent()
+        guard directory.standardizedFileURL.path == expectedDirectory.standardizedFileURL.path,
+              bookmarkAccess.start(directory) else {
+            return (.inaccessible, nil)
+        }
+        defer { bookmarkAccess.stop(directory) }
+        guard BlocksCLIManagedInstallationEnvironment.prepareDirectory(directory, createMissing: false),
+              let directoryBookmark = try? bookmarkAccess.make(directory) else {
+            return (.inaccessible, nil)
+        }
+        guard let sourceDigest = digest(sourceURL) else { return (.unavailable, nil) }
+        let renewedRecord = BlocksCLIInstallationRecord(
+            securityScopedBookmark: record.securityScopedBookmark,
+            directorySecurityScopedBookmark: directoryBookmark,
+            installedSHA256: record.installedSHA256,
+            installedFileIdentity: record.installedFileIdentity,
+            appVersion: record.appVersion,
+            displayPath: recordedURL.path,
+            preservedCleanupArtifacts: record.preservedCleanupArtifacts
+        )
+        let verifiedState = installationState(sourceDigest: sourceDigest, record: renewedRecord)
+        guard verifiedState == .installedCurrent || verifiedState == .updateAvailable || verifiedState == .missing else {
+            return (verifiedState, nil)
+        }
+        guard !Task.isCancelled, let data = try? recordEncoder(renewedRecord),
+              saveInstallationRecord(data) else { return (.failed, nil) }
+        return (verifiedState, data)
+    }
+
     func recover(_ journal: BlocksCLIOperationJournal) -> JournalRecoveryResult {
         let resolvedDestination = resolveCLIJournalDestination(
             journal,
@@ -1983,6 +2014,7 @@ final class BlocksCLIInstallationController: ObservableObject {
     @Published private(set) var isRecovering = false
     @Published private(set) var isManagingInstallation = false
     @Published private(set) var pathGuidanceDetail: String?
+    @Published private var locationSelectionNeedsUninstall = false
 
     private let defaults: UserDefaults
     private let sourceURLProvider: () -> URL?
@@ -1999,7 +2031,7 @@ final class BlocksCLIInstallationController: ObservableObject {
     private let applicationUpdateGate: ApplicationOperationAdmissionGate
     private var managedInstallationTask: Task<Void, Never>?
     private var pendingExplicitManagedInstallation = false
-    private var manualInstallationPanel: NSSavePanel?
+    @Published private var manualInstallationPanel: NSSavePanel?
     private var manualPanelLease: ApplicationOperationAdmissionGate.Lease?
     private var operationGeneration = 0
     private var operationTask: Task<Void, Never>?
@@ -2082,8 +2114,10 @@ final class BlocksCLIInstallationController: ObservableObject {
 
     var canInstall: Bool {
         applicationUpdateGate.isAcceptingOperations && manualInstallationPanel == nil
-            && !isBusy && !isManagingInstallation && state != .recoveryRequired
+            && !isBusy && !isManagingInstallation && state != .recoveryRequired && state != .unavailable
     }
+
+    var canChooseDestination: Bool { canInstall && primaryAction != .reauthorize }
 
     var isInstalled: Bool {
         state == .installedCurrent || state == .updateAvailable
@@ -2130,7 +2164,7 @@ final class BlocksCLIInstallationController: ObservableObject {
             return
         }
         guard !isBusy, let applicationLease = applicationUpdateGate.begin() else { return }
-        pendingExplicitManagedInstallation = userInitiated
+        pendingExplicitManagedInstallation = userInitiated && allowFirstInstallation
         if userInitiated { defaults.removeObject(forKey: Self.automaticInstallationSuppressedKey) }
         isManagingInstallation = true
         managedInstallationTask = Task { [weak self] in
@@ -2235,17 +2269,41 @@ final class BlocksCLIInstallationController: ObservableObject {
         await managedInstallationTask?.value
     }
 
-    var installButtonTitle: String {
+    var primaryAction: BlocksCLIPrimaryAction {
         switch state {
-        case .installedCurrent, .updateAvailable:
-            L10n.string("settings.agentCLI.install.update")
-        case .installing:
-            L10n.string("settings.agentCLI.install.installing")
-        case .uninstalling:
-            L10n.string("settings.agentCLI.install.button")
-        case .unavailable, .notInstalled, .changed, .missing, .inaccessible,
-                .destinationConflict, .recoveryRequired, .failed, .installedOutdated:
-            L10n.string("settings.agentCLI.install.button")
+        case .notInstalled: .setup
+        case .installedCurrent, .recoveryRequired: .refresh
+        case .updateAvailable: .update
+        case .inaccessible: installationRecord() == nil ? .chooseLocation : .reauthorize
+        case .missing, .installedOutdated: .reinstall
+        case .changed, .destinationConflict, .failed: .chooseLocation
+        case .installing: .installing
+        case .uninstalling: .uninstalling
+        case .unavailable: .unavailable
+        }
+    }
+
+    var canPerformPrimaryAction: Bool {
+        switch primaryAction {
+        case .setup, .update, .chooseLocation, .reinstall, .reauthorize:
+            canInstall
+        case .refresh:
+            applicationUpdateGate.isAcceptingOperations
+                && manualInstallationPanel == nil && !isBusy && !isManagingInstallation
+        case .installing, .uninstalling, .unavailable:
+            false
+        }
+    }
+
+    func performPrimaryAction() {
+        guard canPerformPrimaryAction else { return }
+        switch primaryAction {
+        case .setup: ensureManagedInstallation(userInitiated: true)
+        case .refresh: refresh()
+        case .update: beginManagedInstallation(userInitiated: true, allowFirstInstallation: false)
+        case .chooseLocation, .reinstall: chooseDestinationAndInstall()
+        case .reauthorize: reauthorizeCommandDirectory()
+        case .installing, .uninstalling, .unavailable: break
         }
     }
 
@@ -2268,7 +2326,9 @@ final class BlocksCLIInstallationController: ObservableObject {
         case .missing:
             statusWithPath("settings.agentCLI.install.missing")
         case .inaccessible:
-            L10n.string("settings.agentCLI.install.inaccessible")
+            statusWithPath(installationRecord() == nil
+                ? "settings.agentCLI.install.inaccessible"
+                : "settings.agentCLI.install.reauthorizeDetail")
         case .destinationConflict:
             L10n.string("settings.agentCLI.install.destinationConflict")
         case .recoveryRequired:
@@ -2281,7 +2341,10 @@ final class BlocksCLIInstallationController: ObservableObject {
     }
 
     var statusPresentation: SettingsRowStatus? {
-        switch state {
+        if locationSelectionNeedsUninstall && isInstalled {
+            return SettingsRowStatus(kind: .warning, message: L10n.string("settings.agentCLI.managed.locationCurrent"))
+        }
+        return switch state {
         case .notInstalled:
             nil
         case .installing, .uninstalling:
@@ -2308,7 +2371,8 @@ final class BlocksCLIInstallationController: ObservableObject {
     }
 
     func refresh() {
-        guard !isBusy, let applicationLease = applicationUpdateGate.begin() else { return }
+        guard !isBusy, manualInstallationPanel == nil, let applicationLease = applicationUpdateGate.begin() else { return }
+        locationSelectionNeedsUninstall = false
         recoveryURL = nil
         legacyDisplayURL = nil
         let generation = beginOperation()
@@ -2524,21 +2588,9 @@ final class BlocksCLIInstallationController: ObservableObject {
     }
 
     func chooseDestinationAndInstall() {
-        guard canInstall else { return }
+        guard canChooseDestination else { return }
         guard let sourceURL = sourceURLProvider() else {
             state = .unavailable
-            return
-        }
-        if isInstalled {
-            guard let record = installationRecord(),
-                  let resolvedRecord = resolveCLIRecordDestination(
-                    record,
-                    using: bookmarkAccess
-                  ) else {
-                state = .inaccessible
-                return
-            }
-            startInstall(sourceURL: sourceURL, destinationURL: resolvedRecord.destinationURL)
             return
         }
         guard let panelLease = applicationUpdateGate.begin() else { return }
@@ -2546,13 +2598,20 @@ final class BlocksCLIInstallationController: ObservableObject {
         manualInstallationPanel = panel
         manualPanelLease = panelLease
         panel.title = L10n.string("settings.agentCLI.install.panelTitle")
-        panel.prompt = L10n.string("settings.agentCLI.install.button")
-        panel.nameFieldStringValue = commandName
+        panel.prompt = L10n.string("settings.agentCLI.install.confirmLocation")
+        let recordedURL = installationRecord().map { record in
+            resolveCLIRecordDestination(record, using: bookmarkAccess)?.destinationURL
+                ?? URL(fileURLWithPath: record.displayPath)
+        }
+        panel.nameFieldStringValue = recordedURL?.lastPathComponent ?? commandName
         panel.canCreateDirectories = true
         panel.isExtensionHidden = true
         let defaultDirectory = managedHomeDirectoryProvider()?
             .appendingPathComponent(".local/bin", isDirectory: true)
-        panel.directoryURL = defaultDirectory
+        panel.directoryURL = recordedURL?.deletingLastPathComponent() ?? defaultDirectory
+        if isInstalled {
+            panel.message = L10n.string("settings.agentCLI.managed.locationCurrent")
+        }
         panel.begin { [weak self] response in
             guard let self, self.manualInstallationPanel === panel else { return }
             self.manualInstallationPanel = nil
@@ -2561,12 +2620,44 @@ final class BlocksCLIInstallationController: ObservableObject {
             guard response == .OK, let destinationURL = panel.url else {
                 return
             }
+            if self.isInstalled, let recordedURL,
+               recordedURL.standardizedFileURL.path != destinationURL.standardizedFileURL.path {
+                self.locationSelectionNeedsUninstall = true
+                return
+            }
             self.startInstall(sourceURL: sourceURL, destinationURL: destinationURL)
+        }
+    }
+
+    private func reauthorizeCommandDirectory() {
+        guard let recordData = cachedInstallationRecordData,
+              let record = installationRecord(),
+              let sourceURL = sourceURLProvider(),
+              let lease = applicationUpdateGate.begin() else { return }
+        let destination = resolveCLIRecordDestination(record, using: bookmarkAccess)?.destinationURL
+            ?? URL(fileURLWithPath: record.displayPath)
+        let directory = destination.deletingLastPathComponent()
+        isManagingInstallation = true
+        managedInstallationTask = Task { [weak self] in
+            defer { lease.release() }
+            guard let self else { return }
+            defer {
+                pendingExplicitManagedInstallation = false
+                isManagingInstallation = false
+                managedInstallationTask = nil
+            }
+            guard let authorizedDirectory = await authorizeDirectory(directory), !Task.isCancelled else { return }
+            let result = await worker.reauthorizeDirectory(authorizedDirectory, sourceURL: sourceURL, expectedRecordData: recordData)
+            guard !Task.isCancelled else { return }
+            if let recordData = result.recordData { cachedInstallationRecordData = recordData }
+            state = result.state
+            updatePathGuidance()
         }
     }
 
     private func startInstall(sourceURL: URL, destinationURL: URL) {
         guard !isBusy, let applicationLease = applicationUpdateGate.begin() else { return }
+        locationSelectionNeedsUninstall = false
         defaults.removeObject(forKey: Self.automaticInstallationSuppressedKey)
         let generation = beginOperation()
         state = .installing
@@ -2924,6 +3015,10 @@ final class BlocksCLIInstallationController: ObservableObject {
 private struct ActionBrokerSettingsSection: View {
     @ObservedObject var manager: ActionBrokerServiceManager
 
+    private var needsSystemApproval: Bool {
+        !manager.usesAppOwnedService && manager.state == .requiresApproval
+    }
+
     var body: some View {
         SettingsSection(title: L10n.string("settings.agentCLI.actionBroker")) {
             SettingsStatusRow(
@@ -2944,17 +3039,34 @@ private struct ActionBrokerSettingsSection: View {
                         manager.recheckConnection()
                     }
                 }
-                SettingsBooleanSwitch(L10n.string("settings.agentCLI.actionBroker.enable"), isOn: Binding(
-                    get: { manager.isEnabled },
-                    set: manager.setEnabled
-                ))
-                .disabled(manager.isRegisteringService)
+                if needsSystemApproval {
+                    Button(L10n.string("settings.agentCLI.actionBroker.openSystemSettings")) {
+                        SMAppService.openSystemSettingsLoginItems()
+                    }
+                } else {
+                    SettingsBooleanSwitch(L10n.string("settings.agentCLI.actionBroker.enable"), isOn: Binding(
+                        get: { manager.isEnabled },
+                        set: manager.setEnabled
+                    ))
+                    .disabled(manager.isRegisteringService)
+                }
+            }
+            if needsSystemApproval {
+                SettingsRowDivider()
+                SettingsActionRow(title: L10n.string("settings.agentCLI.actionBroker.pendingRegistration")) {
+                    Button(L10n.string("settings.agentCLI.actionBroker.withdraw")) {
+                        manager.setEnabled(false)
+                    }
+                }
             }
             if manager.hasLegacyServiceRegistration {
                 SettingsSectionNote(text: L10n.string("settings.agentCLI.appOwned.legacy"))
             }
         }
         .onAppear { manager.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if needsSystemApproval { manager.refresh() }
+        }
     }
 
 }

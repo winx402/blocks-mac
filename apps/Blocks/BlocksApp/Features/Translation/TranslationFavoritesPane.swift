@@ -7,50 +7,24 @@ enum TranslationFavoritesLayoutMode: Equatable {
     case singlePane
     case columns
     case stacked
+    case compact
 
-    static func resolve(availableWidth: CGFloat) -> Self {
-        availableWidth >= 760 ? .columns : .stacked
-    }
+    static let minimumListHeight: CGFloat = 150
+    static let minimumDetailHeight: CGFloat = 210
 
     static func resolve(
         availableWidth: CGFloat,
-        hasFavorites: Bool
+        availableHeight: CGFloat = .infinity,
+        hasFavorites: Bool = true
     ) -> Self {
         guard hasFavorites else { return .singlePane }
-        return resolve(availableWidth: availableWidth)
-    }
-}
-
-struct TranslationFavoriteLoadMoreFeedbackState: Equatable {
-    private(set) var requestStartCount: Int?
-
-    mutating func begin(currentCount: Int) {
-        requestStartCount = currentCount
-    }
-
-    mutating func reset() {
-        requestStartCount = nil
-    }
-
-    mutating func summariesDidChange(currentCount: Int) {
-        guard let requestStartCount,
-              currentCount > requestStartCount else {
-            return
+        if availableWidth >= 760, availableHeight >= minimumDetailHeight {
+            return .columns
         }
-        reset()
-    }
-
-    func visibleFailure(
-        isLoading: Bool,
-        errorMessage: String?
-    ) -> String? {
-        guard requestStartCount != nil,
-              !isLoading,
-              let errorMessage,
-              !errorMessage.isEmpty else {
-            return nil
+        if availableHeight >= minimumListHeight + minimumDetailHeight + 10 {
+            return .stacked
         }
-        return errorMessage
+        return .compact
     }
 }
 
@@ -80,10 +54,19 @@ struct TranslationFavoritesPane: View {
 
     @SceneStorage("settings.translationFavorites.query") private var query = ""
     @SceneStorage("settings.translationFavorites.selection") private var selectedFavoriteID: String?
+    @SceneStorage("settings.translationFavorites.selectionPosition") private var selectedFavoritePosition = 0
     @State private var pendingDeletion: TranslationFavoriteSummary?
     @State private var searchTask: Task<Void, Never>?
-    @State private var loadMoreFeedback =
-        TranslationFavoriteLoadMoreFeedbackState()
+    @State private var showsCompactDetail = false
+    @State private var restoreRowFocus = false
+    @FocusState private var focusedControl: FocusedControl?
+
+    private enum FocusedControl: Hashable {
+        case search
+        case row(String)
+        case back
+    }
+
     @StateObject private var notificationState = BlocksNotificationPresentationState()
 
     init(onRetranslate: @escaping (TranslationFavorite) -> Void = { _ in }) {
@@ -91,50 +74,42 @@ struct TranslationFavoritesPane: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .topTrailing) {
-                favoriteLayout(availableWidth: proxy.size.width)
-
-                if notificationState.current != nil {
-                    BlocksNotificationHost(state: notificationState)
-                    .padding(12)
-                    .zIndex(10)
+        VStack(spacing: 0) {
+            searchField
+            Divider()
+            GeometryReader { proxy in
+                favoriteLayout(
+                    availableWidth: proxy.size.width,
+                    availableHeight: proxy.size.height
+                )
+                .clipped()
+                .overlay(alignment: .topTrailing) {
+                    if notificationState.current != nil {
+                        BlocksNotificationHost(state: notificationState)
+                            .padding(12)
+                    }
                 }
             }
-            .frame(
-                maxWidth: SettingsContentLayoutProfile.content.maximumWidth,
-                maxHeight: .infinity
-            )
         }
         .task {
-            translationStore.refreshFavorites(query: query)
-            selectFirstFavoriteIfNeeded()
+            reloadFavorites()
         }
         .onDisappear {
             searchTask?.cancel()
             notificationState.shutdown()
         }
         .onChange(of: query) { _, value in
-            loadMoreFeedback.reset()
+            showsCompactDetail = false
             scheduleSearch(value)
         }
-        .onChange(of: translationStore.favoriteSummaries.map(\.id)) { _, _ in
-            loadMoreFeedback.summariesDidChange(
-                currentCount: translationStore.favoriteSummaries.count
-            )
-            selectFirstFavoriteIfNeeded()
+        .onChange(of: translationStore.favoriteQueryRevision) { _, _ in
+            restoreSelection()
         }
-        .onChange(of: translationStore.favoriteHasMore) { _, hasMore in
-            if !hasMore {
-                loadMoreFeedback.reset()
+        .onChange(of: selectedFavoriteID) { _, id in
+            updateSelectionPosition()
+            if translationStore.favoriteDetailID != id {
+                translationStore.loadFavorite(id: id)
             }
-        }
-        .onChange(of: selectedFavoriteID) { _, favoriteID in
-            loadMoreFeedback.reset()
-            guard let favoriteID else {
-                return
-            }
-            translationStore.loadFavorite(id: favoriteID)
         }
         .confirmationDialog(
             L10n.string("translation.favorite.deleteConfirmation"),
@@ -151,83 +126,92 @@ struct TranslationFavoritesPane: View {
             }
         } message: {
             Text(deletionConfirmationSummary)
-                .accessibilityLabel(pendingDeletion?.sourceText ?? "")
         }
     }
 
     @ViewBuilder
-    private func favoriteLayout(availableWidth: CGFloat) -> some View {
+    private func favoriteLayout(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
         switch TranslationFavoritesLayoutMode.resolve(
             availableWidth: availableWidth,
+            availableHeight: availableHeight,
             hasFavorites: !translationStore.favoriteSummaries.isEmpty
         ) {
         case .singlePane:
-            sidebar
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            sidebar(opensDetail: false)
         case .columns:
             HSplitView {
-                sidebar
+                sidebar(opensDetail: false)
                     .frame(minWidth: 260, idealWidth: 310, maxWidth: 380)
                 stableDetail
-                    .frame(
-                        minWidth: 400,
-                        maxWidth: .infinity,
-                        maxHeight: .infinity
-                    )
+                    .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
             }
         case .stacked:
             VSplitView {
-                sidebar
-                    .frame(
-                        minWidth: 0,
-                        maxWidth: .infinity,
-                        minHeight: 210,
-                        idealHeight: 280
-                    )
+                sidebar(opensDetail: false)
+                    .frame(minHeight: TranslationFavoritesLayoutMode.minimumListHeight, idealHeight: 220)
                 stableDetail
-                    .frame(
-                        minWidth: 0,
-                        maxWidth: .infinity,
-                        minHeight: 240,
-                        maxHeight: .infinity
-                    )
+                    .frame(minHeight: TranslationFavoritesLayoutMode.minimumDetailHeight, maxHeight: .infinity)
+            }
+        case .compact:
+            if showsCompactDetail, selectedFavoriteID != nil {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button(action: returnToList) {
+                        Label(L10n.string("common.back"), systemImage: "chevron.backward")
+                    }
+                    .buttonStyle(.bordered)
+                    .keyboardShortcut(.cancelAction)
+                    .focusable()
+                    .focused($focusedControl, equals: .back)
+                    .accessibilityIdentifier("translation.favorites.back")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    Divider()
+                    stableDetail
+                }
+                .task {
+                    await Task.yield()
+                    focusedControl = .back
+                }
+            } else {
+                sidebar(opensDetail: true)
+                    .task {
+                        guard restoreRowFocus, let selectedFavoriteID else { return }
+                        await Task.yield()
+                        focusedControl = .row(selectedFavoriteID)
+                        restoreRowFocus = false
+                    }
             }
         }
     }
 
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField(
-                    L10n.string("translation.favorite.searchPlaceholder"),
-                    text: $query
-                )
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(L10n.string("translation.favorite.searchPlaceholder"), text: $query)
                 .textFieldStyle(.plain)
+                .focused($focusedControl, equals: .search)
                 .accessibilityIdentifier("translation.favorites.search")
-                if !query.isEmpty {
-                    BlocksCompactIconButton(
-                        systemImage: "xmark.circle.fill",
-                        label: L10n.string(
-                            "translation.favorite.clearSearch"
-                        ),
-                        density: .micro
-                    ) {
-                        query = ""
-                    }
+            if !query.isEmpty {
+                BlocksCompactIconButton(
+                    systemImage: "xmark.circle.fill",
+                    label: L10n.string("translation.favorite.clearSearch"),
+                    density: .micro
+                ) {
+                    query = ""
+                    focusedControl = .search
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 36)
-            .blocksSurface(
-                .interactive,
-                cornerRadius: BlocksVisualTokens.CornerRadius.control
-            )
-            .padding(10)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .blocksSurface(.interactive, cornerRadius: BlocksVisualTokens.CornerRadius.control)
+        .padding(10)
+    }
 
-            Divider()
-
+    private func sidebar(opensDetail: Bool) -> some View {
+        VStack(spacing: 0) {
             if translationStore.isLoadingFavorites,
                translationStore.favoriteSummaries.isEmpty {
                 BlocksStateView(
@@ -237,8 +221,7 @@ struct TranslationFavoritesPane: View {
                     )
                 )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = translationStore.favoriteErrorMessage,
-                      translationStore.favoriteSummaries.isEmpty {
+            } else if let error = translationStore.favoriteQueryErrorMessage {
                 BlocksStateView(
                     kind: .error,
                     title: L10n.string(
@@ -246,9 +229,7 @@ struct TranslationFavoritesPane: View {
                     ),
                     detail: error,
                     actionTitle: L10n.string("common.retry"),
-                    action: {
-                        translationStore.refreshFavorites(query: query)
-                    }
+                    action: reloadFavorites
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if translationStore.favoriteSummaries.isEmpty {
@@ -271,41 +252,34 @@ struct TranslationFavoritesPane: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(selection: $selectedFavoriteID) {
+                List(selection: opensDetail ? nil : $selectedFavoriteID) {
                     ForEach(translationStore.favoriteSummaries) { summary in
-                        TranslationFavoriteSummaryRow(summary: summary)
+                        favoriteRow(summary, opensDetail: opensDetail)
                             .tag(summary.id)
                             .contextMenu {
                                 Button {
                                     copy(summary.sourceText)
                                 } label: {
-                                    Label(
-                                        L10n.string("translation.favorite.copySource"),
-                                        systemImage: "doc.on.doc"
-                                    )
+                                    Label(L10n.string("translation.favorite.copySource"), systemImage: "doc.on.doc")
                                 }
                                 Button(role: .destructive) {
                                     pendingDeletion = summary
                                 } label: {
-                                    Label(
-                                        L10n.string("translation.favorite.delete"),
-                                        systemImage: "trash"
-                                    )
+                                    Label(L10n.string("translation.favorite.delete"), systemImage: "trash")
                                 }
                             }
                     }
-                    if let failure = loadMoreFailureMessage {
+                    if let failure = translationStore.favoritePageErrorMessage {
                         TranslationFavoriteLoadMoreFailureRow(
                             message: failure,
-                            retry: loadMoreFavorites
+                            retry: translationStore.loadMoreFavorites
                         )
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier(
                             "translation.favorites.loadMoreFailure"
                         )
-                    }
-                    if translationStore.favoriteHasMore {
-                        Button(action: loadMoreFavorites) {
+                    } else if translationStore.favoriteHasMore {
+                        Button(action: translationStore.loadMoreFavorites) {
                             HStack {
                                 Spacer()
                                 if translationStore.isLoadingMoreFavorites {
@@ -329,6 +303,7 @@ struct TranslationFavoritesPane: View {
                     }
                 }
                 .listStyle(.inset)
+                .disabled(translationStore.isLoadingFavorites)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.hidden)
                 .background {
@@ -363,12 +338,14 @@ struct TranslationFavoritesPane: View {
                     }
                 } label: {
                     Label(
-                        L10n.string("translation.favorite.export"),
+                        L10n.string("translation.favorite.exportAll"),
                         systemImage: "square.and.arrow.up"
                     )
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .help(L10n.string("translation.favorite.exportAllHelp"))
+                .accessibilityHint(L10n.string("translation.favorite.exportAllHelp"))
                 .disabled(translationStore.favoriteTotalCount == 0)
                 .accessibilityIdentifier("translation.favorites.export")
             }
@@ -377,18 +354,37 @@ struct TranslationFavoritesPane: View {
         }
     }
 
-    private var loadMoreFailureMessage: String? {
-        loadMoreFeedback.visibleFailure(
-            isLoading: translationStore.isLoadingMoreFavorites,
-            errorMessage: translationStore.favoriteErrorMessage
-        )
+    @ViewBuilder
+    private func favoriteRow(_ summary: TranslationFavoriteSummary, opensDetail: Bool) -> some View {
+        let row = TranslationFavoriteSummaryRow(summary: summary)
+        if opensDetail {
+            Button {
+                selectedFavoriteID = summary.id
+                showsCompactDetail = true
+            } label: {
+                HStack {
+                    row
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.forward")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(row.accessibilitySummary)
+            .focusable()
+            .focused($focusedControl, equals: .row(summary.id))
+            .accessibilityAddTraits(selectedFavoriteID == summary.id ? .isSelected : [])
+        } else {
+            row
+        }
     }
 
-    private func loadMoreFavorites() {
-        loadMoreFeedback.begin(
-            currentCount: translationStore.favoriteSummaries.count
-        )
-        translationStore.loadMoreFavorites()
+    private func returnToList() {
+        restoreRowFocus = true
+        showsCompactDetail = false
     }
 
     @ViewBuilder
@@ -416,7 +412,8 @@ struct TranslationFavoritesPane: View {
                 title: L10n.string("translation.favorite.loading")
             )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let error = translationStore.favoriteErrorMessage {
+        } else if let error = translationStore.favoriteDetailErrorMessage,
+                  translationStore.favoriteDetailID == selectedFavoriteID {
             BlocksStateView(
                 kind: .error,
                 title: L10n.string(
@@ -460,7 +457,8 @@ struct TranslationFavoritesPane: View {
            let selectedFavoriteID {
             return "loading:\(selectedFavoriteID)"
         }
-        if translationStore.favoriteErrorMessage != nil {
+        if translationStore.favoriteDetailErrorMessage != nil,
+           translationStore.favoriteDetailID == selectedFavoriteID {
             return "error:\(selectedFavoriteID ?? "none")"
         }
         return "empty"
@@ -475,12 +473,30 @@ struct TranslationFavoritesPane: View {
         }
     }
 
-    private func selectFirstFavoriteIfNeeded() {
+    private func reloadFavorites() {
+        translationStore.refreshFavorites(query: query, minimumCount: selectedFavoritePosition)
+    }
+
+    private func restoreSelection() {
+        guard translationStore.favoriteQuery == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
         let ids = translationStore.favoriteSummaries.map(\.id)
-        if let selectedFavoriteID, ids.contains(selectedFavoriteID) {
-            return
+        let id = selectedFavoriteID.flatMap { ids.contains($0) ? $0 : nil } ?? ids.first
+        if selectedFavoriteID != id {
+            showsCompactDetail = false
+            selectedFavoriteID = id
         }
-        selectedFavoriteID = ids.first
+        updateSelectionPosition()
+        if translationStore.favoriteDetailID != id {
+            translationStore.loadFavorite(id: id)
+        }
+    }
+
+    private func updateSelectionPosition() {
+        if let index = translationStore.favoriteSummaries.firstIndex(where: { $0.id == selectedFavoriteID }) {
+            selectedFavoritePosition = index + 1
+        } else {
+            selectedFavoritePosition = 0
+        }
     }
 
     private func copy(_ text: String) {
@@ -524,33 +540,28 @@ struct TranslationFavoritesPane: View {
         let deletingID = pendingDeletion.id
         self.pendingDeletion = nil
         Task {
-            guard await translationStore.deleteFavorite(id: deletingID) else {
+            if !(await translationStore.deleteFavorite(id: deletingID)) {
                 notificationState.present(
                     BlocksNotificationDescriptor(
                         level: .error,
                         title: L10n.string(
                             "translation.favorite.deleteFailed"
                         ),
-                        detail: translationStore.favoriteErrorMessage
+                        detail: TranslationFavoriteErrorPresentation.userMessage
                     )
                 )
-                return
             }
-            selectFirstFavoriteIfNeeded()
         }
     }
 
     private var deletionConfirmationSummary: String {
-        guard let source = pendingDeletion?.sourceText else { return "" }
-        let normalized = source
-            .replacingOccurrences(
-                of: #"\s+"#,
-                with: " ",
-                options: .regularExpression
-            )
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard normalized.count > 160 else { return normalized }
-        return String(normalized.prefix(160)) + "…"
+        guard let pendingDeletion else { return "" }
+        let source = TranslationFavoriteAccessibilitySummary.compact(pendingDeletion.sourceText, maximumCharacterCount: 120)
+        let result = pendingDeletion.firstTranslatedText.map {
+            TranslationFavoriteAccessibilitySummary.compact($0)
+        } ?? L10n.string("translation.favorite.noResultPreview")
+        let date = pendingDeletion.updatedAt.formatted(date: .abbreviated, time: .standard)
+        return L10n.format("translation.favorite.deleteConfirmationDetail", source, result, date)
     }
 
     private func exportFavorites(format: TranslationFavoriteExportFormat) {
@@ -647,7 +658,7 @@ private struct TranslationFavoriteSummaryRow: View {
                     )
                 )
                 Spacer(minLength: 4)
-                Text(summary.updatedAt, style: .date)
+                Text(summary.updatedAt.formatted(.dateTime.year().month(.abbreviated).day().locale(.current)))
             }
             .font(.caption2)
             .foregroundStyle(.tertiary)
@@ -659,15 +670,15 @@ private struct TranslationFavoriteSummaryRow: View {
 
     private var languageDirection: String {
         let source = summary.sourceLanguage.map {
-            TranslationLanguagePreferences.localizedName(for: $0)
+            TranslationLanguagePreferences.localizedName(for: $0, locale: L10n.languageDisplayLocale)
         } ?? L10n.string("translation.language.auto")
         let target = TranslationLanguagePreferences.localizedName(
-            for: summary.targetLanguage
+            for: summary.targetLanguage, locale: L10n.languageDisplayLocale
         )
         return "\(source) → \(target)"
     }
 
-    private var accessibilitySummary: String {
+    var accessibilitySummary: String {
         let source = TranslationFavoriteAccessibilitySummary.compact(
             summary.sourceText
         )
@@ -804,10 +815,10 @@ private struct TranslationFavoriteDetail: View {
 
     private var metadata: String {
         let source = favorite.sourceLanguage.map {
-            TranslationLanguagePreferences.localizedName(for: $0)
+            TranslationLanguagePreferences.localizedName(for: $0, locale: L10n.languageDisplayLocale)
         } ?? L10n.string("translation.language.auto")
         let target = TranslationLanguagePreferences.localizedName(
-            for: favorite.targetLanguage
+            for: favorite.targetLanguage, locale: L10n.languageDisplayLocale
         )
         return "\(source) → \(target) · \(favorite.updatedAt.formatted(date: .abbreviated, time: .shortened))"
     }

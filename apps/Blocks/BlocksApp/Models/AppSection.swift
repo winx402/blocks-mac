@@ -12,6 +12,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     case providers
     case agentCLI
     case hooks
+    case devices
     case dataAudit
     case settings
 
@@ -39,6 +40,8 @@ enum AppSection: String, CaseIterable, Identifiable {
             L10n.string("menu.agentCLI")
         case .hooks:
             L10n.string("menu.hooks")
+        case .devices:
+            L10n.string("devices.section.title")
         case .dataAudit:
             L10n.string("menu.dataAudit")
         case .settings:
@@ -68,6 +71,8 @@ enum AppSection: String, CaseIterable, Identifiable {
             "terminal"
         case .hooks:
             "puzzlepiece.extension"
+        case .devices:
+            "desktopcomputer"
         case .dataAudit:
             "list.bullet.rectangle.portrait"
         case .settings:
@@ -97,6 +102,8 @@ enum AppSection: String, CaseIterable, Identifiable {
             .cyan
         case .hooks:
             .pink
+        case .devices:
+            .teal
         case .dataAudit:
             .blue
         case .settings:
@@ -138,6 +145,7 @@ enum AppSection: String, CaseIterable, Identifiable {
         case .providers: .systemTeal
         case .agentCLI: .systemBlue
         case .hooks: .systemPink
+        case .devices: .systemTeal
         case .dataAudit: .systemBlue
         case .settings: .systemGray
         }

@@ -47,6 +47,28 @@
         }
       }
     },
+    "NSLocalNetworkUsageDescription" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blocks discovers nearby AirPlay and SSH devices and verifies the SSH hosts you select."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "积木工具用于发现附近的 AirPlay 和 SSH 设备，并核对你选定的 SSH 主机。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近くの AirPlay・SSH デバイスを検出し、選択した SSH ホストを確認します。"
+          }
+        }
+      }
+    },
     "NSScreenCaptureUsageDescription" : {
       "comment" : "Explains why the app requests screen capture access.",
       "localizations" : {

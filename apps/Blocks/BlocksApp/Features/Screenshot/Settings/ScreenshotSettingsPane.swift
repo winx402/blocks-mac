@@ -16,10 +16,38 @@ private struct ScreenshotSettingsWorkbench: View {
     @EnvironmentObject private var routeStateStore: SettingsRouteStateStore
     @ObservedObject var store: ScreenshotPreferencesStore
     @State private var showsEditorConfiguration = false
+    @State private var pendingReset: ResetSection?
     @StateObject private var notificationState = BlocksNotificationPresentationState()
 
     private static let rootRouteToken = "root"
     private static let watermarkRouteToken = "watermarks"
+
+    private enum ResetSection {
+        case capture, editor, output
+
+        var title: String {
+            switch self {
+            case .capture: L10n.string("settings.screenshot.restoreCapture")
+            case .editor: L10n.string("settings.screenshot.restoreEditor")
+            case .output: L10n.string("settings.screenshot.restoreOutput")
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .capture: L10n.string("settings.screenshot.restoreCapture.scope")
+            case .editor: L10n.string("settings.screenshot.restoreEditor.scope")
+            case .output: L10n.string("settings.screenshot.restoreOutput.scope")
+            }
+        }
+    }
+
+    private var confirmsReset: Binding<Bool> {
+        Binding(
+            get: { pendingReset != nil },
+            set: { if !$0 { pendingReset = nil } }
+        )
+    }
 
     private var preferences: ScreenshotPreferences { store.preferences }
 
@@ -70,9 +98,7 @@ private struct ScreenshotSettingsWorkbench: View {
                 SettingsSection(
                     title: L10n.string("settings.screenshot.capture"),
                     headerActions: {
-                        resetSectionButton {
-                            performReset(store.resetCaptureDefaults)
-                        }
+                        resetSectionButton(.capture)
                     }
                 ) {
                     ScreenshotCaptureDefaultsRows(
@@ -97,9 +123,7 @@ private struct ScreenshotSettingsWorkbench: View {
                 SettingsSection(
                     title: L10n.string("settings.screenshot.editor"),
                     headerActions: {
-                        resetSectionButton {
-                            performReset(store.resetEditorDefaults)
-                        }
+                        resetSectionButton(.editor)
                     }
                 ) {
                     ScreenshotEditorLayoutPreview(
@@ -133,9 +157,7 @@ private struct ScreenshotSettingsWorkbench: View {
                 SettingsSection(
                     title: L10n.string("settings.screenshot.output"),
                     headerActions: {
-                        resetSectionButton {
-                            performReset(store.resetOutputDefaults)
-                        }
+                        resetSectionButton(.output)
                     }
                 ) {
                     SettingsFormRow(title: L10n.string("settings.screenshot.format")) {
@@ -187,6 +209,13 @@ private struct ScreenshotSettingsWorkbench: View {
                 .frame(width: 640)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .alert(pendingReset?.title ?? "", isPresented: confirmsReset, presenting: pendingReset) { section in
+            Button(L10n.string("common.cancel"), role: .cancel) {}
+                .keyboardShortcut(.cancelAction)
+            Button(section.title, role: .destructive) { performReset(section) }
+        } message: { section in
+            Text(section.message)
+        }
         .navigationTitle(
             showsWatermarkLibrary
                 ? L10n.string("settings.screenshot.watermarks")
@@ -202,24 +231,25 @@ private struct ScreenshotSettingsWorkbench: View {
         )
     }
 
-    private func performReset(_ action: () -> Void) {
-        action()
+    private func performReset(_ section: ResetSection) {
+        switch section {
+        case .capture: store.resetCaptureDefaults()
+        case .editor: store.resetEditorDefaults()
+        case .output: store.resetOutputDefaults()
+        }
         notificationState.present(BlocksNotificationDescriptor(
             level: .success,
-            title: L10n.string("settings.screenshot.restoreSection"),
+            title: L10n.string("settings.screenshot.restoreCompleted"),
             deduplicationKey: "screenshot.settings.reset"
         ))
     }
 
-    private func resetSectionButton(
-        action: @escaping () -> Void
-    ) -> some View {
+    private func resetSectionButton(_ section: ResetSection) -> some View {
         BlocksCompactIconButton(
             systemImage: "arrow.counterclockwise",
-            label: L10n.string("settings.screenshot.restoreSection"),
-            density: .compact,
-            action: action
-        )
+            label: section.title,
+            density: .compact
+        ) { pendingReset = section }
     }
 }
 
@@ -299,7 +329,10 @@ private struct ScreenshotCaptureDefaultsRows: View {
     private static let delays: [Double] = [0, 3, 5, 10]
 
     var body: some View {
-        SettingsFormRow(title: L10n.string("screenshot.selection.constraint")) {
+        SettingsFormRow(
+            title: L10n.string("screenshot.selection.constraint"),
+            detail: L10n.string("settings.screenshot.size.scope")
+        ) {
             Button(sizeTitle) {
                 showsSizePanel.toggle()
             }
@@ -307,6 +340,7 @@ private struct ScreenshotCaptureDefaultsRows: View {
                 ScreenshotAspectRatioCapturePopover(
                     selection: currentSelection,
                     customConstraints: customConstraints,
+                    editsCaptureDefaults: true,
                     onSelect: { selection in
                         defaults.regionConstraint = selection.resolvedConstraint
                     },
@@ -525,6 +559,7 @@ private struct ScreenshotEditorConfigurationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: ScreenshotPreferencesStore
     @State private var focusedTool: ScreenshotToolbarItemID?
+    @State private var confirmsRestore = false
 
     private var preferences: ScreenshotPreferences { store.preferences }
 
@@ -543,7 +578,7 @@ private struct ScreenshotEditorConfigurationSheet: View {
             )
         } actions: {
             Button(L10n.string("settings.screenshot.tools.restore")) {
-                store.resetToolConfiguration()
+                confirmsRestore = true
             }
             Button(L10n.string("settings.screenshot.close")) {
                 dismiss()
@@ -551,6 +586,15 @@ private struct ScreenshotEditorConfigurationSheet: View {
             .keyboardShortcut(.defaultAction)
         }
         .frame(maxHeight: 520)
+        .alert(L10n.string("settings.screenshot.tools.restore"), isPresented: $confirmsRestore) {
+            Button(L10n.string("common.cancel"), role: .cancel) {}
+                .keyboardShortcut(.cancelAction)
+            Button(L10n.string("settings.screenshot.tools.restore"), role: .destructive) {
+                store.resetToolConfiguration()
+            }
+        } message: {
+            Text(L10n.string("settings.screenshot.tools.restore.scope"))
+        }
     }
 
     private func moveTool(

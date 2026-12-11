@@ -7,6 +7,8 @@ struct DataAuditSettingsPane: View {
     @EnvironmentObject private var providerStore: ProviderStore
     @EnvironmentObject private var permissionStore: PermissionStore
     @State private var showsClearAuditConfirmation = false
+    @State private var isRecoveringClipboardStorage = false
+    @State private var clipboardRecoveryStatus: SettingsRowStatus?
     @State private var diagnosticsExportStatus: SettingsRowStatus?
     @State private var diagnosticsExportGeneration = 0
     @State private var diagnosticsExportTask: Task<Void, Never>?
@@ -19,6 +21,13 @@ struct DataAuditSettingsPane: View {
 
     private var repositoryStateSummary: ClipboardRepositoryStateSummary {
         clipboardStore.repositoryStateSummary()
+    }
+
+    private var clipboardStorageDetail: String? {
+        if clipboardStore.requiresRestartToOpenRepository {
+            return L10n.string("settings.dataAudit.clipboardStorage.openFailed")
+        }
+        return repositoryStateSummary.state == .normal ? nil : repositoryStateSummary.detail
     }
 
     @ViewBuilder
@@ -71,10 +80,16 @@ struct DataAuditSettingsPane: View {
 
             SettingsStatusRow(
                 title: L10n.string("settings.clipboardStorage"),
-                detail: repositoryStateSummary.detail,
-                status: nil
+                detail: clipboardStorageDetail,
+                status: clipboardRecoveryStatus
             ) {
-                if repositoryStateSummary.state == .unavailable {
+                if isRecoveringClipboardStorage {
+                    ProgressView().controlSize(.small)
+                } else if clipboardStore.requiresRestartToOpenRepository {
+                    Button(L10n.string("settings.dataAudit.clipboardStorage.reopenAction")) {
+                        reopenClipboardStorage()
+                    }
+                } else if repositoryStateSummary.state == .unavailable {
                     Button(L10n.string("common.retry")) {
                         retryClipboardStorage()
                     }
@@ -184,7 +199,32 @@ struct DataAuditSettingsPane: View {
     }
 
     private func retryClipboardStorage() {
-        _ = clipboardStore.loadRepositoryState(limit: 500)
+        isRecoveringClipboardStorage = true
+        clipboardRecoveryStatus = nil
+        Task { @MainActor in
+            let recovered = await clipboardStore.retryRepositoryRead()
+            isRecoveringClipboardStorage = false
+            clipboardRecoveryStatus = .init(
+                kind: recovered ? .success : .error,
+                message: L10n.string(recovered
+                    ? "settings.dataAudit.clipboardStorage.recovered"
+                    : "settings.dataAudit.clipboardStorage.readFailed")
+            )
+        }
+    }
+
+    private func reopenClipboardStorage() {
+        isRecoveringClipboardStorage = true
+        clipboardRecoveryStatus = nil
+        appModel.restartApplication { result in
+            if case .failed = result {
+                isRecoveringClipboardStorage = false
+                clipboardRecoveryStatus = .init(
+                    kind: .error,
+                    message: L10n.string("settings.dataAudit.clipboardStorage.reopenFailed")
+                )
+            }
+        }
     }
 
     private func cancelDiagnosticsExport() {

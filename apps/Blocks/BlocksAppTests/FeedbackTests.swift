@@ -2,6 +2,7 @@ import BlocksCore
 import Darwin
 import Foundation
 import XCTest
+@testable import Blocks
 
 final class FeedbackTests: XCTestCase {
     private var directory: URL!
@@ -117,6 +118,43 @@ final class FeedbackTests: XCTestCase {
         let data = try String(contentsOf: directory.appendingPathComponent("store/state.json"), encoding: .utf8)
         XCTAssertFalse(data.contains("fixture manual title"))
         XCTAssertFalse(data.contains("private draft"))
+    }
+
+    @MainActor
+    func testManualAccountRefreshPreservesDraftAndRequiresReviewBeforeAnotherSubmission() async throws {
+        let client = FakeFeedbackGitHub()
+        let controller = FeedbackController(service: FeedbackService(store: store(), client: client))
+        var draft = FeedbackComposerDraft()
+        draft.title = "A manual report"
+        draft.body = "The original draft body."
+        await controller.refreshComposerAccount()
+        draft.confirm(try controller.preview(title: draft.title, body: draft.body), account: controller.account)
+        let accountA = try XCTUnwrap(draft.confirmation?.account)
+
+        client.account = "fixture-user-b"
+        controller.create(title: draft.title, body: draft.body, expectedAccount: accountA)
+        for _ in 0..<400 where controller.isBusy {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(controller.composerStatusCode, "account_changed")
+        XCTAssertEqual(controller.statusCode, "local")
+        XCTAssertFalse(controller.consent.enabled)
+        XCTAssertEqual(client.creates, 0)
+
+        draft.invalidatePreview()
+        await controller.refreshComposerAccount()
+        XCTAssertEqual(controller.account, "fixture-user-b")
+        XCTAssertNil(draft.confirmation)
+        XCTAssertEqual(draft.title, "A manual report")
+        XCTAssertEqual(draft.body, "The original draft body.")
+        XCTAssertEqual(client.creates, 0)
+
+        draft.confirm(try controller.preview(title: draft.title, body: draft.body), account: controller.account)
+        let confirmation = try XCTUnwrap(draft.confirmation)
+        XCTAssertEqual(confirmation.account, "fixture-user-b")
+        XCTAssertEqual(confirmation.preview.title, draft.title)
+        XCTAssertTrue(confirmation.preview.body.hasPrefix(draft.body))
+        XCTAssertEqual(client.creates, 0)
     }
 
     func testRejectsSymlinkAndPublicDirectory() throws {
@@ -235,9 +273,10 @@ private final class FakeFeedbackGitHub: FeedbackGitHubServing, @unchecked Sendab
     var finds = 0
     var failCreate = false
     var foundURL: String?
+    var account = "fixture-user"
     func doctor() -> FeedbackDoctor {
         doctors += 1
-        return FeedbackDoctor(ghAvailable: true, account: "fixture-user", code: "ready")
+        return FeedbackDoctor(ghAvailable: true, account: account, code: "ready")
     }
     func create(title: String, body: String) throws -> String {
         creates += 1

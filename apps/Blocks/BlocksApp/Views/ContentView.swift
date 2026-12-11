@@ -195,6 +195,7 @@ enum SettingsSidebarSourceListModel {
                 sections: [
                     .screenshot,
                     .clipboardSettings,
+                    .devices,
                     .translationSettings,
                     .translationFavorites,
                 ]
@@ -841,6 +842,7 @@ private final class SettingsSidebarRouteCell: NSTableCellView {
         textField = titleLabel
         addSubview(iconBadge)
         addSubview(titleLabel)
+        setAccessibilityChildren([titleLabel])
         NSLayoutConstraint.activate([
             iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -890,6 +892,8 @@ extension AppSection {
             .agentCLI
         case .hooks:
             .hooks
+        case .devices:
+            .devices
         case .dataAudit:
             .dataAudit
         case .settings:
@@ -921,6 +925,8 @@ extension SettingsViewMode {
             .agentCLI
         case .hooks:
             .hooks
+        case .devices:
+            .devices
         case .dataAudit:
             .dataAudit
         case .permissions:

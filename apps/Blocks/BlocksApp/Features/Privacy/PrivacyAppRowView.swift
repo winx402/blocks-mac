@@ -4,15 +4,10 @@ import SwiftUI
 
 struct PrivacyAppRowView: View {
     let app: PrivacyAppInstance
-    let duplicateRequiresConfirmation: Bool
-    let mutationState: PrivacyPolicyMutationState
-    let mutationSubjectID: String?
-    let canRetryMutation: Bool
-    let setPolicy: (PrivacyPolicyStatus, Bool) -> Void
-    let retryMutation: () -> Void
-    let cancelPendingMutation: () -> Void
+    let isSaving: Bool
+    let policyMenuEnabled: Bool
+    let setPolicy: (PrivacyPolicyStatus) -> Void
 
-    @State private var pendingDuplicatePolicy: PrivacyPolicyStatus?
     @State private var loadedIcon: NSImage?
     @State private var iconLoadRequestID = UUID()
     @State private var iconWorkItem: DispatchWorkItem?
@@ -25,7 +20,7 @@ struct PrivacyAppRowView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(app.displayName)
                         .font(.subheadline.weight(.medium))
-                    if duplicateRequiresConfirmation || app.identityIssue != .none {
+                    if app.identityIssue != .none {
                         Text(app.bundleIdentifier ?? L10n.string("privacy.noBundleIdentifier"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -53,39 +48,16 @@ struct PrivacyAppRowView: View {
                         .accessibilityLabel(app.identityIssue.localizedTitle)
                 }
 
-                Group {
-                    switch displayedMutationState {
-                    case .saving?:
-                        ProgressView()
-                            .controlSize(.small)
-                    case .failed?, .unsupported?:
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                    default:
-                        Color.clear
-                    }
+                if isSaving {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 14, height: 14)
+                        .accessibilityLabel(L10n.string("privacy.mutation.saving"))
                 }
-                .frame(width: 14, height: 14)
-                .help(displayedMutationState?.localizedTitle ?? "")
-                .accessibilityLabel(displayedMutationState?.localizedTitle ?? "")
 
                 Menu {
-                    if displayedMutationState == .failed,
-                       canRetryMutation {
-                        Button(L10n.string("privacy.retry")) {
-                            retryMutation()
-                        }
-                        Divider()
-                    }
                     ForEach(PrivacyPolicyStatus.allCases) { policy in
-                        Button(policy.localizedTitle) {
-                            if duplicateRequiresConfirmation {
-                                pendingDuplicatePolicy = policy
-                                setPolicy(policy, false)
-                            } else {
-                                setPolicy(policy, false)
-                            }
-                        }
+                        Button(policy.localizedTitle) { setPolicy(policy) }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -98,22 +70,7 @@ struct PrivacyAppRowView: View {
                 .menuStyle(.borderlessButton)
                 .help(L10n.string("privacy.menu.policy"))
                 .accessibilityLabel(L10n.string("privacy.menu.policy"))
-                .confirmationDialog(
-                    L10n.string("privacy.duplicate.confirm"),
-                    isPresented: duplicateConfirmationPresented,
-                    titleVisibility: .visible
-                ) {
-                    if let pendingDuplicatePolicy {
-                        Button(pendingDuplicatePolicy.localizedTitle) {
-                            setPolicy(pendingDuplicatePolicy, true)
-                            self.pendingDuplicatePolicy = nil
-                        }
-                    }
-                    Button(L10n.string("common.cancel"), role: .cancel) {
-                        pendingDuplicatePolicy = nil
-                        cancelPendingMutation()
-                    }
-                }
+                .disabled(!policyMenuEnabled)
             }
         }
         .padding(.vertical, BlocksVisualTokens.Spacing.sm)
@@ -125,18 +82,6 @@ struct PrivacyAppRowView: View {
         .onDisappear {
             iconWorkItem?.cancel()
         }
-    }
-
-    private var duplicateConfirmationPresented: Binding<Bool> {
-        Binding(
-            get: { pendingDuplicatePolicy != nil },
-            set: { isPresented in
-                if !isPresented, pendingDuplicatePolicy != nil {
-                    pendingDuplicatePolicy = nil
-                    cancelPendingMutation()
-                }
-            }
-        )
     }
 
     @ViewBuilder
@@ -180,19 +125,12 @@ struct PrivacyAppRowView: View {
         }
     }
 
-    private var displayedMutationState: PrivacyPolicyMutationState? {
-        mutationSubjectID == app.id ? mutationState : nil
-    }
-
     private var accessibilityLabel: String {
-        "\(app.displayName), \(app.bundleIdentifier ?? L10n.string("privacy.noBundleIdentifier")), \(app.policyStatus.localizedTitle), \(app.identityIssue.localizedTitle)"
+        "\(app.displayName), \(app.bundleIdentifier ?? L10n.string("privacy.noBundleIdentifier"))"
     }
 
     private var accessibilityValue: String {
-        guard let displayedMutationState else {
-            return "\(app.policyStatus.localizedTitle), \(app.identityIssue.localizedTitle)"
-        }
-        return "\(app.policyStatus.localizedTitle), \(app.identityIssue.localizedTitle), \(displayedMutationState.localizedTitle)"
+        "\(app.policyStatus.localizedTitle), \(app.identityIssue.localizedTitle)"
     }
 
     private func loadIcon() {
@@ -252,27 +190,6 @@ private extension PrivacyIdentityIssue {
             return L10n.string("privacy.identity.unreadableApp")
         case .unsupported:
             return L10n.string("privacy.identity.unsupported")
-        }
-    }
-}
-
-private extension PrivacyPolicyMutationState {
-    var localizedTitle: String {
-        switch self {
-        case .pending:
-            return L10n.string("privacy.mutation.pending")
-        case .saving:
-            return L10n.string("privacy.mutation.saving")
-        case .saved:
-            return L10n.string("privacy.mutation.saved")
-        case .failed:
-            return L10n.string("privacy.mutation.failed")
-        case .retry:
-            return L10n.string("privacy.mutation.retry")
-        case .cancel:
-            return L10n.string("privacy.mutation.cancel")
-        case .unsupported:
-            return L10n.string("privacy.mutation.unsupported")
         }
     }
 }

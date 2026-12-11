@@ -79,6 +79,9 @@
 		B908D0000000000000000006 /* BlocksRuntimeIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F908D0000000000000000006; };
 		B90700000000000000000003 /* FloatingPanelGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90700000000000000000003 /* FloatingPanelGeometryTests.swift */; };
 		B90700000000000000000001 /* SettingsNavigationInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90700000000000000000001 /* SettingsNavigationInteractionTests.swift */; };
+		B7788D767D92259809C64433 /* DeviceDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7788D767D92259809C64433 /* DeviceDiscoveryTests.swift */; };
+		B835E3A576CED8E4390984A0 /* DeviceManagementModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F835E3A576CED8E4390984A0 /* DeviceManagementModelTests.swift */; };
+		B6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */; };
 		B90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */; };
 		B15L00000000000000000001 /* TranslationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000001 /* TranslationModels.swift */; };
 		B15L00000000000000000002 /* TranslationFavoriteRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000002 /* TranslationFavoriteRepository.swift */; };
@@ -109,6 +112,7 @@
 		B15L0000000000000000001A /* TranslationServiceRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L0000000000000000001A /* TranslationServiceRuntime.swift */; };
 		B15L0000000000000000001E /* TranslationFavoritesPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L0000000000000000001E /* TranslationFavoritesPane.swift */; };
 		B15L0000000000000000001F /* TranslationLocalizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F15L0000000000000000001F /* TranslationLocalizable.xcstrings */; };
+		BA40BC6119BB4F46652CDAE8 /* Devices.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */; };
 		B15L00000000000000000020 /* AppModel+TranslationPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000020 /* AppModel+TranslationPlugins.swift */; };
 		B15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift */; };
 		B15L00000000000000000030 /* TranslationCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000030 /* TranslationCoreTests.swift */; };
@@ -130,6 +134,7 @@
 		B00100000000000000000005 /* StorageEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000005 /* StorageEnvironment.swift */; };
 		B00100000000000000000006 /* SQLiteConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000006 /* SQLiteConnection.swift */; };
 		B00100000000000000000007 /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000007 /* AppDatabase.swift */; };
+		2121D9757D3F40298BDAD8D3 /* DeviceDirectoryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */; };
 		B00100000000000000000008 /* BlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000008 /* BlobStore.swift */; };
 		B00100000000000000000009 /* ClipboardCapturePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000009 /* ClipboardCapturePolicy.swift */; };
 		B0010000000000000000000A /* ClipboardRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1010000000000000000000A /* ClipboardRepository.swift */; };
@@ -353,6 +358,18 @@
 		B0030000000000000000004A /* HooksSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F30100000000000000000049 /* HooksSettingsPane.swift */; };
 		B0030000000000000000008F /* PluginCenterSettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000008F /* PluginCenterSettingsComponents.swift */; };
 		B0030000000000000000004B /* DataAuditSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000004A /* DataAuditSettingsPane.swift */; };
+		B48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */; };
+		B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */; };
+		B8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */; };
+		B641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */; };
+		B71A0F223DC7C986EC6194EB /* DeviceManagementPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71A0F223DC7C986EC6194EB /* DeviceManagementPane.swift */; };
+		B44C045B923D162100CAE4AF /* DeviceCardStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44C045B923D162100CAE4AF /* DeviceCardStyle.swift */; };
+		BC1B02A4F8F55AD737437414 /* DeviceAddForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC1B02A4F8F55AD737437414 /* DeviceAddForm.swift */; };
+		B059436269C9AC98058DB456 /* DeviceAddHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = F059436269C9AC98058DB456 /* DeviceAddHub.swift */; };
+		BF771AE5CE6083D2A1CCA136 /* DeviceAppearanceEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF771AE5CE6083D2A1CCA136 /* DeviceAppearanceEditor.swift */; };
+		B78DB528BB689F3611B015D6 /* DeviceManagementModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F78DB528BB689F3611B015D6 /* DeviceManagementModel.swift */; };
+		B63279348F7D2E06489CF6B9 /* DeviceDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F63279348F7D2E06489CF6B9 /* DeviceDiscovery.swift */; };
+		B4F2DAF8FEB35029CD2F1EAD /* DeviceDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F2DAF8FEB35029CD2F1EAD /* DeviceDirectory.swift */; };
 		B0030000000000000000004C /* ClipboardPayloadAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000004B /* ClipboardPayloadAccess.swift */; };
 		B0030000000000000000004D /* ClipboardReadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000004C /* ClipboardReadModel.swift */; };
 		B0030000000000000000004E /* Step5OneShotMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000004D /* Step5OneShotMigration.swift */; };
@@ -645,6 +662,9 @@
 		F907D0000000000000000001 /* LocalDevelopment.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LocalDevelopment.xcconfig; sourceTree = "<group>"; };
 		F90700000000000000000003 /* FloatingPanelGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanelGeometryTests.swift; sourceTree = "<group>"; };
 		F90700000000000000000001 /* SettingsNavigationInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigationInteractionTests.swift; sourceTree = "<group>"; };
+		F7788D767D92259809C64433 /* DeviceDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDiscoveryTests.swift; sourceTree = "<group>"; };
+		F835E3A576CED8E4390984A0 /* DeviceManagementModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceManagementModelTests.swift; sourceTree = "<group>"; };
+		F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectoryTests.swift; sourceTree = "<group>"; };
 		F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigationRowSurfaceTests.swift; sourceTree = "<group>"; };
 		F15L00000000000000000001 /* TranslationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationModels.swift; sourceTree = "<group>"; };
 		F15L00000000000000000002 /* TranslationFavoriteRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationFavoriteRepository.swift; sourceTree = "<group>"; };
@@ -676,6 +696,7 @@
 		F15L0000000000000000001A /* TranslationServiceRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Translation/TranslationServiceRuntime.swift; sourceTree = "<group>"; };
 		F15L0000000000000000001E /* TranslationFavoritesPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Translation/TranslationFavoritesPane.swift; sourceTree = "<group>"; };
 		F15L0000000000000000001F /* TranslationLocalizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Features/Translation/Resources/TranslationLocalizable.xcstrings; sourceTree = "<group>"; };
+		FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Features/Devices/Resources/Devices.xcstrings; sourceTree = "<group>"; };
 		F15L00000000000000000020 /* AppModel+TranslationPlugins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppModel+TranslationPlugins.swift"; sourceTree = "<group>"; };
 		F15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Translation/TranslationFavoriteRepositoryWorker.swift; sourceTree = "<group>"; };
 		F15L00000000000000000030 /* TranslationCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationCoreTests.swift; sourceTree = "<group>"; };
@@ -760,6 +781,7 @@
 		F10100000000000000000005 /* StorageEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageEnvironment.swift; sourceTree = "<group>"; };
 		F10100000000000000000006 /* SQLiteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteConnection.swift; sourceTree = "<group>"; };
 		F10100000000000000000007 /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
+		EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectoryRepository.swift; sourceTree = "<group>"; };
 		F10100000000000000000008 /* BlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlobStore.swift; sourceTree = "<group>"; };
 		F10100000000000000000009 /* ClipboardCapturePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardCapturePolicy.swift; sourceTree = "<group>"; };
 		F1010000000000000000000A /* ClipboardRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRepository.swift; sourceTree = "<group>"; };
@@ -945,6 +967,18 @@
 		F30100000000000000000049 /* HooksSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/HooksSettingsPane.swift; sourceTree = "<group>"; };
 		F3010000000000000000008F /* PluginCenterSettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PluginCenterSettingsComponents.swift; sourceTree = "<group>"; };
 		F3010000000000000000004A /* DataAuditSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/DataAuditSettingsPane.swift; sourceTree = "<group>"; };
+		F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHProbe.swift; sourceTree = "<group>"; };
+		F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceObservation.swift; sourceTree = "<group>"; };
+		F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceNearbyResults.swift; sourceTree = "<group>"; };
+		F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceManagementSheets.swift; sourceTree = "<group>"; };
+		F71A0F223DC7C986EC6194EB /* DeviceManagementPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceManagementPane.swift; sourceTree = "<group>"; };
+		F44C045B923D162100CAE4AF /* DeviceCardStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceCardStyle.swift; sourceTree = "<group>"; };
+		FC1B02A4F8F55AD737437414 /* DeviceAddForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceAddForm.swift; sourceTree = "<group>"; };
+		F059436269C9AC98058DB456 /* DeviceAddHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceAddHub.swift; sourceTree = "<group>"; };
+		FF771AE5CE6083D2A1CCA136 /* DeviceAppearanceEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceAppearanceEditor.swift; sourceTree = "<group>"; };
+		F78DB528BB689F3611B015D6 /* DeviceManagementModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceManagementModel.swift; sourceTree = "<group>"; };
+		F63279348F7D2E06489CF6B9 /* DeviceDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceDiscovery.swift; sourceTree = "<group>"; };
+		F4F2DAF8FEB35029CD2F1EAD /* DeviceDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceDirectory.swift; sourceTree = "<group>"; };
 		F3010000000000000000004B /* ClipboardPayloadAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Clipboard/ClipboardPayloadAccess.swift; sourceTree = "<group>"; };
 		F3010000000000000000004C /* ClipboardReadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Clipboard/ClipboardReadModel.swift; sourceTree = "<group>"; };
 		F3010000000000000000004D /* Step5OneShotMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/Step5OneShotMigration.swift; sourceTree = "<group>"; };
@@ -1183,6 +1217,9 @@
 				F908D0000000000000000006 /* BlocksRuntimeIdentityTests.swift */,
 				F90700000000000000000003 /* FloatingPanelGeometryTests.swift */,
 				F90700000000000000000001 /* SettingsNavigationInteractionTests.swift */,
+				F7788D767D92259809C64433 /* DeviceDiscoveryTests.swift */,
+				F835E3A576CED8E4390984A0 /* DeviceManagementModelTests.swift */,
+				F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */,
 				F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */,
 				F16R00000000000000000001 /* Fixtures */,
 				F14G00000000000000000002 /* ScreenshotAppStateTests.swift */,
@@ -1245,6 +1282,7 @@
 				F10100000000000000000005 /* StorageEnvironment.swift */,
 				F10100000000000000000006 /* SQLiteConnection.swift */,
 				F10100000000000000000007 /* AppDatabase.swift */,
+				EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */,
 				F10100000000000000000008 /* BlobStore.swift */,
 				F10100000000000000000009 /* ClipboardCapturePolicy.swift */,
 				F1010000000000000000000A /* ClipboardRepository.swift */,
@@ -1429,6 +1467,7 @@
 				F15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift */,
 				F32S00000000000000000003 /* TranslationSourceManagementService.swift */,
 				F15L0000000000000000001F /* TranslationLocalizable.xcstrings */,
+				FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */,
 					F30100000000000000000059 /* ClipboardFeatureCoordinator.swift */,
 					F8D900000000000000000003 /* ClipboardFeatureCoordinator+CapturePersistence.swift */,
 					F35P00000000000000000001 /* ClipboardFeatureCoordinator+PanelPresentation.swift */,
@@ -1472,6 +1511,18 @@
 					F30100000000000000000049 /* HooksSettingsPane.swift */,
 					F3010000000000000000008F /* PluginCenterSettingsComponents.swift */,
 					F3010000000000000000004A /* DataAuditSettingsPane.swift */,
+					F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */,
+					F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */,
+					F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */,
+					F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */,
+					F71A0F223DC7C986EC6194EB /* DeviceManagementPane.swift */,
+					F44C045B923D162100CAE4AF /* DeviceCardStyle.swift */,
+					FC1B02A4F8F55AD737437414 /* DeviceAddForm.swift */,
+					F059436269C9AC98058DB456 /* DeviceAddHub.swift */,
+					FF771AE5CE6083D2A1CCA136 /* DeviceAppearanceEditor.swift */,
+					F78DB528BB689F3611B015D6 /* DeviceManagementModel.swift */,
+					F63279348F7D2E06489CF6B9 /* DeviceDiscovery.swift */,
+					F4F2DAF8FEB35029CD2F1EAD /* DeviceDirectory.swift */,
 					F3010000000000000000004B /* ClipboardPayloadAccess.swift */,
 					F3010000000000000000004C /* ClipboardReadModel.swift */,
 					F3010000000000000000004F /* ClipboardSearchCoordinator.swift */,
@@ -1922,6 +1973,7 @@
 				B35I00000000000000000001 /* InfoPlist.xcstrings in Resources */,
 				B14E00000000000000000004 /* ScreenshotLocalizable.xcstrings in Resources */,
 				B15L0000000000000000001F /* TranslationLocalizable.xcstrings in Resources */,
+				BA40BC6119BB4F46652CDAE8 /* Devices.xcstrings in Resources */,
 				B31P00000000000000000002 /* BuiltInPlugins in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2024,6 +2076,7 @@
 				B00100000000000000000005 /* StorageEnvironment.swift in Sources */,
 				B00100000000000000000006 /* SQLiteConnection.swift in Sources */,
 				B00100000000000000000007 /* AppDatabase.swift in Sources */,
+				2121D9757D3F40298BDAD8D3 /* DeviceDirectoryRepository.swift in Sources */,
 				B00100000000000000000008 /* BlobStore.swift in Sources */,
 				B00100000000000000000009 /* ClipboardCapturePolicy.swift in Sources */,
 				B0010000000000000000000A /* ClipboardRepository.swift in Sources */,
@@ -2169,6 +2222,18 @@
 					B0030000000000000000004A /* HooksSettingsPane.swift in Sources */,
 					B0030000000000000000008F /* PluginCenterSettingsComponents.swift in Sources */,
 					B0030000000000000000004B /* DataAuditSettingsPane.swift in Sources */,
+					B48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift in Sources */,
+					B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */,
+					B8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift in Sources */,
+					B641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift in Sources */,
+					B71A0F223DC7C986EC6194EB /* DeviceManagementPane.swift in Sources */,
+					B44C045B923D162100CAE4AF /* DeviceCardStyle.swift in Sources */,
+					BC1B02A4F8F55AD737437414 /* DeviceAddForm.swift in Sources */,
+					B059436269C9AC98058DB456 /* DeviceAddHub.swift in Sources */,
+					BF771AE5CE6083D2A1CCA136 /* DeviceAppearanceEditor.swift in Sources */,
+					B78DB528BB689F3611B015D6 /* DeviceManagementModel.swift in Sources */,
+					B63279348F7D2E06489CF6B9 /* DeviceDiscovery.swift in Sources */,
+					B4F2DAF8FEB35029CD2F1EAD /* DeviceDirectory.swift in Sources */,
 					B0030000000000000000004C /* ClipboardPayloadAccess.swift in Sources */,
 					B0030000000000000000004D /* ClipboardReadModel.swift in Sources */,
 					B0030000000000000000004F /* ClipboardSearchCoordinator.swift in Sources */,
@@ -2370,6 +2435,9 @@
 				B908D0000000000000000006 /* BlocksRuntimeIdentityTests.swift in Sources */,
 				B90700000000000000000003 /* FloatingPanelGeometryTests.swift in Sources */,
 				B90700000000000000000001 /* SettingsNavigationInteractionTests.swift in Sources */,
+				B7788D767D92259809C64433 /* DeviceDiscoveryTests.swift in Sources */,
+				B835E3A576CED8E4390984A0 /* DeviceManagementModelTests.swift in Sources */,
+				B6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift in Sources */,
 				B90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift in Sources */,
 				B14G00000000000000000001 /* ScreenshotAppStateTests.swift in Sources */,
 				B28T00000000000000000001 /* ClipboardIOBrokerTests.swift in Sources */,

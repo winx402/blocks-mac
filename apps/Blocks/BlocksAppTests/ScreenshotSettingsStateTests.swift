@@ -24,10 +24,21 @@ final class ScreenshotSettingsStateTests: XCTestCase {
 
     func testResetCaptureDefaultsPreservesEditorAndOutputSettings() {
         let store = makeCustomizedStore()
+        let watermark = ScreenshotWatermarkPreset(name: "Draft", style: .init(text: "Draft"))
+        let size = ScreenshotCustomConstraintPreset(constraint: .fixedPixels(width: 420, height: 180))
+        store.saveWatermarkPreset(watermark)
+        store.saveCustomConstraint(size)
+        store.update {
+            $0.captureDefaults.watermarkPresetID = watermark.id
+            $0.retainsCaptureDefaults = false
+        }
 
         store.resetCaptureDefaults()
 
         XCTAssertEqual(store.preferences.captureDefaults, ScreenshotCaptureDefaults())
+        XCTAssertTrue(store.preferences.retainsCaptureDefaults)
+        XCTAssertEqual(store.preferences.watermarkPresets, [watermark])
+        XCTAssertEqual(store.preferences.customConstraints, [size])
         XCTAssertEqual(store.preferences.quickToolIDs, [.text, .arrow])
         XCTAssertEqual(store.preferences.outputFormat, .jpeg)
         XCTAssertEqual(store.preferences.jpegQuality, 0.72)
@@ -96,12 +107,16 @@ final class ScreenshotSettingsStateTests: XCTestCase {
 
     func testResetEditorDefaultsPreservesCaptureAndOutputSettings() {
         let store = makeCustomizedStore()
+        var customStyle = ScreenshotElementAppearance()
+        customStyle.lineWidth = 7
+        store.update { $0.toolPresets[.arrow] = ScreenshotToolPreset(tool: .arrow, appearance: customStyle) }
 
         store.resetEditorDefaults()
 
         XCTAssertEqual(store.preferences.toolOrder, ScreenshotToolbarItemID.allCases)
         XCTAssertEqual(store.preferences.quickToolIDs, ScreenshotPreferences.defaultQuickTools)
         XCTAssertEqual(store.preferences.hiddenToolIDs, [])
+        XCTAssertEqual(store.preferences.toolPresets, ScreenshotPreferences().toolPresets)
         XCTAssertEqual(store.preferences.captureDefaults.delaySeconds, 5)
         XCTAssertEqual(store.preferences.outputFormat, .jpeg)
         XCTAssertTrue(store.preferences.confirmsDiscardBeforeClosing)
@@ -287,6 +302,7 @@ final class ScreenshotSettingsStateTests: XCTestCase {
 
         XCTAssertEqual(store.preferences.outputFormat, .png)
         XCTAssertEqual(store.preferences.jpegQuality, 0.9)
+        XCTAssertFalse(store.preferences.automaticallyRecognizesHistory)
         XCTAssertEqual(store.preferences.captureDefaults.delaySeconds, 5)
         XCTAssertEqual(store.preferences.quickToolIDs, [.text, .arrow])
     }
@@ -582,6 +598,57 @@ final class ScreenshotSettingsStateTests: XCTestCase {
         ))
         XCTAssertEqual(store.preferences.captureDefaults.delaySeconds, 5)
         XCTAssertEqual(store.preferences.captureDefaults.watermarkPresetID, preset.id)
+    }
+
+    func testFullSizeLibraryIdentifiesDisplacedPresetWithoutChangingCaptureDefault() {
+        let store = makeCustomizedStore()
+        for index in 1...ScreenshotPreferences.customConstraintLimit {
+            store.saveCustomConstraint(.fixedPixels(width: index * 100, height: 80))
+        }
+        let before = store.preferences
+        let model = ScreenshotAspectControlModel(
+            selection: .init(orientation: .landscape, constraint: before.captureDefaults.regionConstraint),
+            customConstraints: before.customConstraints
+        )
+        let newPreset = ScreenshotCustomConstraintPreset(constraint: .fixedPixels(width: 940, height: 80))
+        let oldest = before.customConstraints.last
+
+        XCTAssertEqual(model.presetDisplacedBySaving(newPreset), oldest)
+        XCTAssertNil(model.presetDisplacedBySaving(.init(constraint: .fixedPixels(width: 80, height: 100))))
+        XCTAssertEqual(model.savedConstraints, before.customConstraints)
+        XCTAssertEqual(store.preferences, before)
+
+        model.recordSavedPreset(newPreset)
+        store.saveCustomConstraint(newPreset)
+
+        let reopened = ScreenshotPreferencesStore(userDefaults: defaults)
+        XCTAssertEqual(reopened.preferences.customConstraints, [newPreset] + Array(before.customConstraints.dropLast()))
+        XCTAssertEqual(model.savedConstraints, reopened.preferences.customConstraints)
+        XCTAssertEqual(reopened.preferences.captureDefaults, before.captureDefaults)
+    }
+
+    func testWatermarkPreviewChangesPixelsForColorDensityAndAngle() throws {
+        func pixels(_ style: ScreenshotWatermarkStyle) throws -> Data {
+            let image = try XCTUnwrap(ScreenshotWatermarkPreview.render(style: style))
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+
+        let original = ScreenshotWatermarkStyle(
+            text: "Blocks", color: .init(red: 0, green: 0, blue: 0, alpha: 1), density: 0.2, opacity: 0.8
+        )
+        let originalPixels = try pixels(original)
+        var edited = original
+        edited.color = .accentRed
+        XCTAssertNotEqual(try pixels(edited), originalPixels)
+        edited = original
+        edited.density = 0.9
+        XCTAssertNotEqual(try pixels(edited), originalPixels)
+        edited = original
+        edited.angleDegrees = 25
+        XCTAssertNotEqual(try pixels(edited), originalPixels)
+        edited = original
+        edited.text = "   "
+        XCTAssertNotEqual(try pixels(edited), originalPixels)
     }
 
     func testWatermarkDeletionConfirmationOnlyMutatesAfterConfirm() {

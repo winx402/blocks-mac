@@ -100,13 +100,15 @@ extension AppModel {
         baseURL: String,
         modelName: String,
         keychainAccountAlias: String,
-        configurationFingerprint: ProviderConnectionConfigurationFingerprint
+        configurationFingerprint: ProviderConnectionConfigurationFingerprint,
+        oneTimeAuthorization: ProviderOneTimeConnectionTestAuthorization? = nil
     ) async {
         await providerCoordinator.runOpenAIConnectionTest(
             baseURL: baseURL,
             modelName: modelName,
             keychainAccountAlias: keychainAccountAlias,
-            configurationFingerprint: configurationFingerprint
+            configurationFingerprint: configurationFingerprint,
+            oneTimeAuthorization: oneTimeAuthorization
         )
     }
 
@@ -133,7 +135,7 @@ extension AppModel {
 
     func openScreenRecordingSettings() { permissionCoordinator.openScreenRecordingSettings() }
     func revealCurrentAppInFinder() { permissionCoordinator.revealCurrentAppInFinder() }
-    func restartForPermissionRefresh(
+    func restartApplication(
         completion: @escaping (PermissionRestartResult) -> Void
     ) {
         permissionCoordinator.restartForPermissionRefresh(completion: completion)

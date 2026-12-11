@@ -35,7 +35,8 @@ struct SettingsShellView: View {
                             alignment: .leading,
                             spacing: SettingsLayout.sectionSpacing
                         ) {
-                            if mode.showsRootOverview, !routeStateStore.isSecondaryPage(for: mode) {
+                            // The device directory supplies its own overview with the add action.
+                            if mode != .devices, mode.showsRootOverview, !routeStateStore.isSecondaryPage(for: mode) {
                                 SettingsPageHeader(mode: mode)
                             }
                             settingsRoutesContent
@@ -134,6 +135,8 @@ struct SettingsShellView: View {
             AgentCLISettingsPane()
         case .hooks:
             EmptyView()
+        case .devices:
+            DeviceManagementPane()
         case .dataAudit:
             DataAuditSettingsPane()
         case .permissions:
@@ -151,23 +154,35 @@ extension SettingsViewMode {
 }
 
 /// Root overview only. Navigation belongs to the window toolbar.
-struct SettingsPageHeader: View {
+struct SettingsPageHeader<Trailing: View>: View {
     let mode: SettingsViewMode
     var compact = false
+    @ViewBuilder var trailing: () -> Trailing
+
+    init(mode: SettingsViewMode, compact: Bool = false, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+        self.mode = mode
+        self.compact = compact
+        self.trailing = trailing
+    }
 
     private var summary: String { L10n.string("settings.overview.\(mode.pluginContextID)") }
 
     var body: some View {
         Group {
             if compact {
-                HStack(spacing: 12) {
-                    icon
-                    VStack(alignment: .leading, spacing: 4) {
-                        title
-                        Text(summary).font(.callout).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: BlocksVisualTokens.Spacing.md) {
+                        leadingOverview
+                        Spacer(minLength: BlocksVisualTokens.Spacing.sm)
+                        trailing()
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.md) {
+                        leadingOverview
+                        trailing()
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(spacing: 6) {
                     icon
@@ -184,6 +199,20 @@ struct SettingsPageHeader: View {
         .padding(16)
         .blocksSurface(.section, cornerRadius: BlocksVisualTokens.Layout.settingsGroupCornerRadius)
         .accessibilityElement(children: .contain)
+    }
+
+    private var leadingOverview: some View {
+        HStack(spacing: BlocksVisualTokens.Spacing.md) {
+            icon
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xs) {
+                title
+                    .fixedSize(horizontal: true, vertical: true)
+                Text(summary)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var title: some View {
@@ -209,7 +238,8 @@ struct SettingsNavigationLocation: Equatable {
             case .installed(let id):
                 return appModel.translationPluginManager.plugins.contains { $0.id == id }
             case .builtIn(let id):
-                return SettingsNavigationCatalog.entries.contains { $0.id == id }
+                return !appModel.translationPluginManager.plugins.contains { $0.id == id }
+                    && SettingsNavigationCatalog.entries.contains { $0.id == id }
             }
         case .screenshot: return ["root", "watermarks"].contains(routeToken)
         case .clipboard: return ["root", "tags"].contains(routeToken)
@@ -759,6 +789,7 @@ private extension SettingsViewMode {
         case .providers: "providers"
         case .agentCLI: "agent_cli"
         case .hooks: "plugins"
+        case .devices: "devices"
         case .dataAudit: "data_audit"
         case .permissions: "permissions"
         }
@@ -768,7 +799,7 @@ private extension SettingsViewMode {
 extension SettingsViewMode {
     var layoutProfile: SettingsContentLayoutProfile {
         switch self {
-        case .translationFavorites, .hooks:
+        case .translationFavorites, .hooks, .devices:
             .content
         case .general, .screenshot, .clipboard, .clipboardPrivacy,
                 .translation, .shortcuts, .providers, .agentCLI,
@@ -789,6 +820,7 @@ extension SettingsViewMode {
         case .providers: L10n.string("settings.providerAI")
         case .agentCLI: L10n.string("settings.agentCLI.title")
         case .hooks: L10n.string("settings.hooks.title")
+        case .devices: L10n.string("devices.section.title")
         case .dataAudit: L10n.string("settings.dataAudit.title")
         case .permissions: L10n.string("settings.permissionsPrivacy")
         }

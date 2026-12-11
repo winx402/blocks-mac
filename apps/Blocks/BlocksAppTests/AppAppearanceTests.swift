@@ -2335,14 +2335,16 @@ final class AppAppearanceTests: XCTestCase {
         )
     }
 
-    func testSettingsSourceListHasFiveGroupsAndElevenUniqueRoutes() {
+    func testSettingsSourceListHasFiveGroupsIncludingDeviceManagement() {
         XCTAssertEqual(SettingsSidebarSourceListModel.groups.count, 5)
         XCTAssertEqual(
             SettingsSidebarSourceListModel.groups.map(\.id),
             [.tools, .system, .intelligence, .data, .app]
         )
-        XCTAssertEqual(SettingsSidebarSourceListModel.sections.count, 11)
-        XCTAssertEqual(Set(SettingsSidebarSourceListModel.sections).count, 11)
+        XCTAssertEqual(SettingsSidebarSourceListModel.sections.count, 12)
+        XCTAssertEqual(Set(SettingsSidebarSourceListModel.sections).count, 12)
+        XCTAssertTrue(SettingsSidebarSourceListModel.groups.first(where: { $0.id == .tools })?.sections.contains(.devices) == true)
+        XCTAssertEqual(AppSection.devices.settingsViewMode, .devices)
         XCTAssertFalse(SettingsSidebarSourceListModel.sections.contains(.clipboardPrivacy))
         XCTAssertEqual(
             SettingsSidebarSourceListModel.groups.last?.sections,
@@ -2361,9 +2363,9 @@ final class AppAppearanceTests: XCTestCase {
         sourceList.scrollSelectionToVisible()
 
         XCTAssertEqual(sourceList.groupCount, 5)
-        XCTAssertEqual(sourceList.routeCount, 11)
-        XCTAssertEqual(sourceList.rowCount, 16)
-        XCTAssertEqual((0 ..< sourceList.rowCount).filter(sourceList.isSelectable).count, 11)
+        XCTAssertEqual(sourceList.routeCount, 12)
+        XCTAssertEqual(sourceList.rowCount, 17)
+        XCTAssertEqual((0 ..< sourceList.rowCount).filter(sourceList.isSelectable).count, 12)
         let groupRows = (0 ..< sourceList.rowCount).filter {
             !sourceList.isSelectable(row: $0)
         }

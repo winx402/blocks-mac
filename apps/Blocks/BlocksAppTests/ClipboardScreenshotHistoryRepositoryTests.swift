@@ -1521,6 +1521,9 @@ final class ClipboardScreenshotHistoryRepositoryTests: XCTestCase {
         XCTAssertEqual(disabled.selectedTagTransition, .clear)
         XCTAssertFalse(try tags.ensureScreenshotTag().isEnabled)
         XCTAssertFalse(try tags.loadTags().contains(where: \.isScreenshot))
+        let settingsTag = try XCTUnwrap(tags.loadTags(includingDisabledScreenshot: true).first(where: \.isScreenshot))
+        XCTAssertFalse(settingsTag.isEnabled)
+
         XCTAssertEqual(
             try tags.loadRecordTags(recordIDs: [first.id])[first.id, default: []].map(\.id),
             [ordinaryTagID]

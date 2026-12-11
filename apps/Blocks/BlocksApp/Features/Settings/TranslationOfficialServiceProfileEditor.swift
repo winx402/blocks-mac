@@ -43,8 +43,7 @@ struct TranslationServiceProfileEditorSheet: View {
 
     let existingProfile: TranslationServiceProfile?
     let fixedTemplateID: TranslationServiceTemplateID?
-    let saveAndEnable: Bool
-    let onSaved: (TranslationServiceProfile) -> Void
+    let onSaved: (TranslationServiceProfile, Bool) -> Void
 
     @State private var selectedTemplateID:
         TranslationServiceTemplateID
@@ -61,18 +60,14 @@ struct TranslationServiceProfileEditorSheet: View {
         TranslationOfficialServiceProfileEditorSaveSession()
     @State private var savingTask: Task<Void, Never>?
     @State private var errorMessage: String?
-    @State private var errorTitleLocalizationKey =
-        "translation.services.profile.saveFailed"
 
     init(
         existingProfile: TranslationServiceProfile?,
         fixedTemplateID: TranslationServiceTemplateID? = nil,
-        saveAndEnable: Bool = false,
-        onSaved: @escaping (TranslationServiceProfile) -> Void
+        onSaved: @escaping (TranslationServiceProfile, Bool) -> Void
     ) {
         self.existingProfile = existingProfile
         self.fixedTemplateID = fixedTemplateID
-        self.saveAndEnable = saveAndEnable
         self.onSaved = onSaved
         let templateID =
             existingProfile?.templateID
@@ -110,6 +105,28 @@ struct TranslationServiceProfileEditorSheet: View {
         TranslationServiceTemplateCatalog.descriptor(
             for: selectedTemplateID
         )!
+    }
+
+    private var saveAndEnable: Bool {
+        existingProfile == nil && translationStore.enabledServiceIDs.count < 4
+    }
+
+    private var saveDisclosure: String {
+        if saveAndEnable {
+            return L10n.format(
+                "translation.services.profile.enableDisclosure",
+                template.transmitsDataTo,
+                template.verifiedOn
+            )
+        }
+        if existingProfile == nil {
+            return L10n.string("translation.services.profile.saveDisabledDisclosure")
+        }
+        return L10n.format(
+            "translation.services.profile.editDisclosure",
+            template.transmitsDataTo,
+            template.verifiedOn
+        )
     }
 
     private var canSave: Bool {
@@ -231,19 +248,13 @@ struct TranslationServiceProfileEditorSheet: View {
             SettingsInlineFeedback(
                 kind: .information,
                 title: costTitle,
-                detail: L10n.format(
-                    saveAndEnable
-                        ? "translation.services.profile.enableDisclosure"
-                        : "translation.services.profile.validationDisclosure",
-                    template.transmitsDataTo,
-                    template.verifiedOn
-                )
+                detail: saveDisclosure
             )
             SettingsFeedbackSlot(
                 feedback: errorMessage.map {
                     SettingsFeedbackDescriptor(
                         kind: .error,
-                        title: L10n.string(errorTitleLocalizationKey),
+                        title: L10n.string("translation.services.profile.saveFailed"),
                         detail: $0
                     )
                 }
@@ -254,11 +265,12 @@ struct TranslationServiceProfileEditorSheet: View {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
+            .disabled(isSaving)
             Button(
                 L10n.string(
                     saveAndEnable
                         ? "translation.services.profile.saveAndEnable"
-                        : "translation.services.profile.saveAndValidate"
+                        : "common.save"
                 )
             ) {
                 beginSaving()
@@ -266,6 +278,7 @@ struct TranslationServiceProfileEditorSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!canSave || isSaving)
         }
+        .interactiveDismissDisabled(isSaving)
         .task(id: existingProfile?.id) {
             guard let existingProfile else { return }
             do {
@@ -419,16 +432,23 @@ struct TranslationServiceProfileEditorSheet: View {
         )
         isSaving = true
         errorMessage = nil
-        errorTitleLocalizationKey =
-            "translation.services.profile.saveFailed"
         let sessionID = saveSession.begin()
         let credentials = credentialDrafts
         let fieldsToDelete = credentialFieldIDsToDelete
+        let enablement: TranslationStore.ServiceProfileSaveEnablement =
+            existingProfile != nil ? .preserve : saveAndEnable ? .enable : .leaveDisabled
+        let shouldEnable = saveAndEnable || (
+            existingProfile.map {
+                translationStore.enabledServiceIDs.contains($0.serviceID)
+            } ?? false
+        )
         savingTask = Task { @MainActor in
             await save(
                 profile,
                 credentials: credentials,
                 credentialFieldIDsToDelete: fieldsToDelete,
+                enablement: enablement,
+                shouldEnable: shouldEnable,
                 sessionID: sessionID
             )
             guard saveSession.owns(sessionID) else { return }
@@ -441,6 +461,8 @@ struct TranslationServiceProfileEditorSheet: View {
         _ profile: TranslationServiceProfile,
         credentials: [String: String],
         credentialFieldIDsToDelete: Set<String>,
+        enablement: TranslationStore.ServiceProfileSaveEnablement,
+        shouldEnable: Bool,
         sessionID: UUID
     ) async {
         guard saveSession.isCurrent(sessionID) else { return }
@@ -449,42 +471,18 @@ struct TranslationServiceProfileEditorSheet: View {
             saved = try await translationStore.saveServiceProfile(
                 profile,
                 credentials: credentials,
-                credentialFieldIDsToDelete: credentialFieldIDsToDelete
+                credentialFieldIDsToDelete: credentialFieldIDsToDelete,
+                enablement: enablement
             )
         } catch {
             guard saveSession.isCurrent(sessionID) else { return }
-            errorTitleLocalizationKey =
-                "translation.services.profile.saveFailed"
             errorMessage = String(error.localizedDescription.prefix(512))
             return
         }
 
-        guard saveSession.isCurrent(sessionID) else { return }
-        if saveAndEnable {
-            guard saveSession.finishSuccess(ifCurrent: sessionID) else { return }
-            translationStore.setServiceEnabled(
-                true,
-                serviceID: saved.serviceID
-            )
-            onSaved(saved)
-            dismiss()
-            return
-        }
-
-        do {
-            _ = try await translationStore.connectionTest(profile: saved)
-            guard saveSession.finishSuccess(ifCurrent: sessionID) else { return }
-            onSaved(saved)
-            dismiss()
-        } catch {
-            guard saveSession.isCurrent(sessionID) else { return }
-            errorTitleLocalizationKey =
-                "translation.services.profile.savedValidationFailed"
-            errorMessage = L10n.format(
-                "translation.services.profile.savedValidationFailed.detail",
-                String(error.localizedDescription.prefix(384))
-            )
-        }
+        guard saveSession.finishSuccess(ifCurrent: sessionID) else { return }
+        onSaved(saved, shouldEnable)
+        dismiss()
     }
 
     private func invalidateSavingSession() {

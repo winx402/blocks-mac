@@ -52,7 +52,11 @@ final class TranslationStore: ObservableObject {
     @Published private(set) var favoriteSummaries: [TranslationFavoriteSummary] = []
     @Published private(set) var favoriteTotalCount = 0
     @Published private(set) var selectedFavorite: TranslationFavorite?
-    @Published private(set) var favoriteErrorMessage: String?
+    @Published private(set) var favoriteQueryRevision = 0
+    @Published private(set) var favoriteQueryErrorMessage: String?
+    @Published private(set) var favoritePageErrorMessage: String?
+    @Published private(set) var favoriteDetailErrorMessage: String?
+    @Published private(set) var favoriteDetailID: String?
     @Published private(set) var isLoadingFavorites = false
     @Published private(set) var isLoadingMoreFavorites = false
     @Published private(set) var favoriteHasMore = false
@@ -83,7 +87,8 @@ final class TranslationStore: ObservableObject {
     private var supportedLanguageGeneration: UInt64 = 0
     private var refreshedAppleLanguageGeneration: UInt64?
     private var supportedLanguageConsumerTokens: Set<UUID> = []
-    private var favoriteListTask: Task<Void, Never>?
+    private var favoriteQueryTask: Task<Void, Never>?
+    private var favoritePageTask: Task<Void, Never>?
     private var favoriteDetailTask: Task<Void, Never>?
     private var serviceProfileTask: Task<Void, Never>?
     private var serviceProfileMutationGenerations: [String: UInt64] = [:]
@@ -95,7 +100,8 @@ final class TranslationStore: ObservableObject {
         [String: TranslationOfficialServiceExecutionGate] = [:]
     private var mutatingServiceProfileIDs: Set<String> = []
     private var enabledServiceOrderRevision: UInt64 = 0
-    private var favoriteQuery = ""
+    private(set) var favoriteQuery = ""
+    private var favoritePageOffset = 0
 
     private static let favoritePageSize = 100
 
@@ -194,7 +200,8 @@ final class TranslationStore: ObservableObject {
 
     deinit {
         languageRefreshTask?.cancel()
-        favoriteListTask?.cancel()
+        favoriteQueryTask?.cancel()
+        favoritePageTask?.cancel()
         favoriteDetailTask?.cancel()
         serviceProfileTask?.cancel()
     }
@@ -442,11 +449,18 @@ final class TranslationStore: ObservableObject {
         }
     }
 
+    enum ServiceProfileSaveEnablement {
+        case leaveDisabled
+        case enable
+        case preserve
+    }
+
     @discardableResult
     func saveServiceProfile(
         _ profile: TranslationServiceProfile,
         credentials: [String: String],
-        credentialFieldIDsToDelete: Set<String> = []
+        credentialFieldIDsToDelete: Set<String> = [],
+        enablement: ServiceProfileSaveEnablement = .leaveDisabled
     ) async throws -> TranslationServiceProfile {
         guard let serviceProfileRepository else {
             throw TranslationServiceAdapterError.unavailable(
@@ -596,6 +610,23 @@ final class TranslationStore: ObservableObject {
             )
             removeCachedLibreCapabilities(profileID: profile.id)
             installSavedServiceProfile(saved)
+            switch enablement {
+            case .leaveDisabled:
+                break
+            case .enable:
+                setServiceEnabled(true, serviceID: saved.serviceID)
+            case .preserve:
+                let restoredOrder = enabledServiceIDsByRestoringMutatedService(
+                    from: mutationSnapshot
+                )
+                if restoredOrder.contains(saved.serviceID) {
+                    setOfficialProfileServiceEnabled(
+                        true,
+                        serviceID: saved.serviceID,
+                        restoredOrder: restoredOrder
+                    )
+                }
+            }
             refreshServiceProfiles()
             return saved
         } catch {
@@ -719,11 +750,22 @@ final class TranslationStore: ObservableObject {
             throw TranslationServiceProfileMutationError
                 .mutationInProgress
         }
+        guard let serviceProfileRepository else {
+            throw TranslationServiceAdapterError.unavailable(
+                code: "translation_profile_storage_unavailable",
+                message: L10n.string("translation.error.generic")
+            )
+        }
         let expectedMutationGeneration =
             serviceProfileMutationGenerations[profile.id, default: 0]
         let credentialStore = serviceCredentialStore
-        let credentialState = await Task.detached(priority: .utility) {
-            TranslationOfficialServiceProfilePreparer.credentialState(
+        let credentialState = try await Task.detached(priority: .utility) {
+            let saved = try serviceProfileRepository.profile(id: profile.id)
+            guard saved == profile else {
+                throw TranslationServiceProfileMutationError
+                    .configurationChangedDuringValidation
+            }
+            return TranslationOfficialServiceProfilePreparer.credentialState(
                 for: profile,
                 credentialStore: credentialStore
             )
@@ -795,12 +837,6 @@ final class TranslationStore: ObservableObject {
                 throw TranslationOfficialAdapterError.invalidResponse
             }
             translatedText = completedText
-        }
-        guard let serviceProfileRepository else {
-            throw TranslationServiceAdapterError.unavailable(
-                code: "translation_profile_storage_unavailable",
-                message: L10n.string("translation.error.generic")
-            )
         }
         let currentProfile = try await Task.detached(
             priority: .userInitiated
@@ -944,7 +980,8 @@ final class TranslationStore: ObservableObject {
 
     private func setOfficialProfileServiceEnabled(
         _ enabled: Bool,
-        serviceID: String
+        serviceID: String,
+        restoredOrder: [String]? = nil
     ) {
         guard let profile = serviceProfiles.first(where: {
             $0.serviceID == serviceID
@@ -1043,8 +1080,8 @@ final class TranslationStore: ObservableObject {
         }
         officialProfileAdapters[serviceID] = adapter
         next.append(serviceID)
-        enabledServiceIDs = next
-        defaults.set(next, forKey: Self.enabledServicesDefaultsKey)
+        enabledServiceIDs = restoredOrder ?? next
+        defaults.set(enabledServiceIDs, forKey: Self.enabledServicesDefaultsKey)
         refreshServiceRegistry()
     }
 
@@ -1200,61 +1237,65 @@ final class TranslationStore: ObservableObject {
             )
         }
         let favorite = try await favoriteWorker.save(session: session)
-        refreshFavorites(query: favoriteQuery)
+        refreshFavorites(query: favoriteQuery, minimumCount: favoritePageOffset)
         return favorite
     }
 
-    func refreshFavorites(query: String = "") {
+    func refreshFavorites(query: String = "", minimumCount: Int = 0) {
         guard let favoriteWorker else {
             favoriteSummaries = []
             favoriteTotalCount = 0
-            favoriteErrorMessage = L10n.string("translation.favorite.unavailable")
-            isLoadingFavorites = false
-            isLoadingMoreFavorites = false
+            favoriteQueryErrorMessage = L10n.string("translation.favorite.unavailable")
             favoriteHasMore = false
             return
         }
         guard let admissionLease = applicationOperationAdmissionGate.begin() else {
             return
         }
+
         let normalizedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let count = min(max(Self.favoritePageSize, minimumCount), Int.max - 1)
         favoriteQuery = normalizedQuery
-        favoriteListTask?.cancel()
+        favoriteQueryTask?.cancel()
+        favoritePageTask?.cancel()
         isLoadingFavorites = true
         isLoadingMoreFavorites = false
-        favoriteListTask = Task { [weak self, admissionLease] in
+        favoriteQueryErrorMessage = nil
+        favoritePageErrorMessage = nil
+        favoriteQueryTask = Task { [weak self, admissionLease] in
             defer { admissionLease.release() }
             do {
-                let summaries = try await favoriteWorker.loadSummaries(
-                    query: normalizedQuery,
-                    limit: Self.favoritePageSize + 1
-                )
+                var summaries: [TranslationFavoriteSummary] = []
+                while summaries.count <= count {
+                    let limit = min(Self.favoritePageSize + 1, count + 1 - summaries.count)
+                    let batch = try await favoriteWorker.loadSummaries(
+                        query: normalizedQuery,
+                        limit: limit,
+                        offset: summaries.count
+                    )
+                    summaries.append(contentsOf: batch)
+                    if batch.count < limit { break }
+                }
                 let totalCount = try await favoriteWorker.count()
                 try Task.checkCancellation()
-                guard let self, favoriteQuery == normalizedQuery else {
-                    return
-                }
-                isLoadingFavorites = false
-                favoriteHasMore = summaries.count > Self.favoritePageSize
-                favoriteSummaries = Array(
-                    summaries.prefix(Self.favoritePageSize)
-                )
+                guard let self, favoriteQuery == normalizedQuery else { return }
+                favoriteHasMore = summaries.count > count
+                favoriteSummaries = Array(summaries.prefix(count))
+                favoritePageOffset = favoriteSummaries.count
                 favoriteTotalCount = totalCount
-                favoriteErrorMessage = nil
-            } catch is CancellationError {
-                return
+                isLoadingFavorites = false
+                favoriteQueryRevision &+= 1
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 Self.favoriteLogger.error(
                     "Favorite list load failed: \(String(describing: error), privacy: .private)"
                 )
-                isLoadingFavorites = false
-                isLoadingMoreFavorites = false
                 favoriteHasMore = false
                 favoriteSummaries = []
+                favoritePageOffset = 0
                 favoriteTotalCount = 0
-                favoriteErrorMessage =
-                    TranslationFavoriteErrorPresentation.userMessage
+                favoriteQueryErrorMessage = TranslationFavoriteErrorPresentation.userMessage
+                isLoadingFavorites = false
             }
         }
     }
@@ -1270,10 +1311,10 @@ final class TranslationStore: ObservableObject {
             return
         }
         let query = favoriteQuery
-        let offset = favoriteSummaries.count
-        favoriteListTask?.cancel()
+        let offset = favoritePageOffset
         isLoadingMoreFavorites = true
-        favoriteListTask = Task { [weak self, admissionLease] in
+        favoritePageErrorMessage = nil
+        favoritePageTask = Task { [weak self, admissionLease] in
             defer { admissionLease.release() }
             do {
                 let summaries = try await favoriteWorker.loadSummaries(
@@ -1282,73 +1323,60 @@ final class TranslationStore: ObservableObject {
                     offset: offset
                 )
                 try Task.checkCancellation()
-                guard let self,
-                      favoriteQuery == query,
-                      favoriteSummaries.count == offset else {
-                    return
-                }
+                guard let self, favoriteQuery == query, favoritePageOffset == offset else { return }
                 let page = summaries.prefix(Self.favoritePageSize)
                 let existingIDs = Set(favoriteSummaries.map(\.id))
-                favoriteSummaries.append(
-                    contentsOf: page.filter {
-                        !existingIDs.contains($0.id)
-                    }
-                )
+                favoriteSummaries.append(contentsOf: page.filter { !existingIDs.contains($0.id) })
+                favoritePageOffset += page.count
                 favoriteHasMore = summaries.count > Self.favoritePageSize
                 isLoadingMoreFavorites = false
-                favoriteErrorMessage = nil
-            } catch is CancellationError {
-                return
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 Self.favoriteLogger.error(
                     "Favorite page load failed: \(String(describing: error), privacy: .private)"
                 )
+                favoritePageErrorMessage = TranslationFavoriteErrorPresentation.userMessage
                 isLoadingMoreFavorites = false
-                favoriteErrorMessage =
-                    TranslationFavoriteErrorPresentation.userMessage
             }
         }
     }
 
-    func loadFavorite(id: String) {
+    func loadFavorite(id: String?) {
+        favoriteDetailTask?.cancel()
+        favoriteDetailID = id
+        favoriteDetailErrorMessage = nil
+        selectedFavorite = nil
+        isLoadingFavoriteDetail = false
+        guard let id else { return }
         guard let favoriteWorker else {
-            selectedFavorite = nil
-            isLoadingFavoriteDetail = false
+            favoriteDetailErrorMessage = L10n.string("translation.favorite.unavailable")
             return
         }
         guard let admissionLease = applicationOperationAdmissionGate.begin() else {
+            favoriteDetailErrorMessage = TranslationFavoriteErrorPresentation.userMessage
             return
         }
-        favoriteDetailTask?.cancel()
+
         isLoadingFavoriteDetail = true
         favoriteDetailTask = Task { [weak self, admissionLease] in
             defer { admissionLease.release() }
             do {
                 let favorite = try await favoriteWorker.load(id: id)
                 try Task.checkCancellation()
-                guard let self else { return }
-                isLoadingFavoriteDetail = false
-                guard favorite?.id == id else {
-                    selectedFavorite = nil
-                    favoriteErrorMessage = L10n.string(
-                        "translation.favorite.unavailable"
-                    )
-                    return
+                guard let self, favoriteDetailID == id else { return }
+                if let favorite, favorite.id == id {
+                    selectedFavorite = favorite
+                } else {
+                    favoriteDetailErrorMessage = L10n.string("translation.favorite.unavailable")
                 }
-                selectedFavorite = favorite
-                favoriteErrorMessage = nil
-            } catch is CancellationError {
-                return
+                isLoadingFavoriteDetail = false
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, favoriteDetailID == id else { return }
                 Self.favoriteLogger.error(
                     "Favorite detail load failed: \(String(describing: error), privacy: .private)"
                 )
+                favoriteDetailErrorMessage = TranslationFavoriteErrorPresentation.userMessage
                 isLoadingFavoriteDetail = false
-                selectedFavorite = nil
-                favoriteErrorMessage =
-                    TranslationFavoriteErrorPresentation.userMessage
             }
         }
     }
@@ -1362,17 +1390,15 @@ final class TranslationStore: ObservableObject {
         guard let favoriteWorker else { return false }
         do {
             let deleted = try await favoriteWorker.delete(id: id)
-            if selectedFavorite?.id == id {
-                selectedFavorite = nil
+            if deleted, favoriteDetailID == id {
+                loadFavorite(id: nil)
             }
-            refreshFavorites(query: favoriteQuery)
+            refreshFavorites(query: favoriteQuery, minimumCount: favoritePageOffset)
             return deleted
         } catch {
             Self.favoriteLogger.error(
                 "Favorite delete failed: \(String(describing: error), privacy: .private)"
             )
-            favoriteErrorMessage =
-                TranslationFavoriteErrorPresentation.userMessage
             return false
         }
     }

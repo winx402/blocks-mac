@@ -26,6 +26,116 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(allModifiers.compactDisplayValue, "⌃⌥⇧⌘A")
         XCTAssertEqual(allModifiers.displayValue, "Control + Option + Shift + Command + A")
     }
+    func testPrivacyDuplicateConfirmationAndMutationRetryKeepTheirOwnSubjects() async throws {
+        let appA = privacySettingsApp(id: "A", bundleID: "example.a")
+        let appB = privacySettingsApp(id: "B", bundleID: "example.b")
+        let copyB = privacySettingsApp(id: "B-copy", bundleID: "Example.B")
+        for shouldFail in [false, true] {
+            let mutationStarted = expectation(description: "A save started")
+            let releaseMutation = OneShotDispatchSemaphoreGate()
+            defer { releaseMutation.release() }
+            let repository = PrivacySettingsTestRepository(firstSave: {
+                mutationStarted.fulfill()
+                releaseMutation.wait()
+                if shouldFail { throw PrivacySettingsTestRepository.Failure.injected }
+            })
+            let store = PrivacyStore(
+                repository: repository,
+                scanner: PrivacySettingsTestScanner(apps: [appA, appB, copyB]),
+                iconProvider: FakeAppIconProvider()
+            )
+            let loaded = expectation(description: "policy loaded")
+            let scanned = expectation(description: "apps scanned")
+            let policyObservation = store.$capturePolicyAvailability.filter { $0 == .ready }.first()
+                .sink { _ in loaded.fulfill() }
+            let appsObservation = store.$apps.filter { $0.count == 3 }.first()
+                .sink { _ in scanned.fulfill() }
+            store.loadApps()
+            await fulfillment(of: [loaded, scanned], timeout: 2)
+            policyObservation.cancel()
+            appsObservation.cancel()
+
+            store.setPolicy(for: appA, policy: .restricted)
+            await fulfillment(of: [mutationStarted], timeout: 2)
+            store.setPolicy(for: appB, policy: .allowed)
+            let pending = try XCTUnwrap(store.pendingConfirmation)
+            XCTAssertEqual(Set(pending.affectedApps.map(\.id)), ["B", "B-copy"])
+            XCTAssertFalse(store.canCaptureClipboard)
+            store.confirmPendingMutation(id: pending.id)
+            XCTAssertEqual(repository.attemptedSubjects, ["example.a"])
+
+            let settled = expectation(description: "A save finished")
+            let mutationObservation = store.$inFlightMutation.dropFirst().filter { $0 == nil }.first()
+                .sink { _ in settled.fulfill() }
+            releaseMutation.release()
+            await fulfillment(of: [settled], timeout: 2)
+            mutationObservation.cancel()
+            XCTAssertEqual(store.pendingConfirmation?.id, pending.id)
+            store.cancelPendingMutation(id: pending.id)
+
+            if shouldFail {
+                let failed = try XCTUnwrap(store.failedMutation)
+                XCTAssertEqual(failed.appID, "A")
+                store.retryLastMutation(id: pending.id)
+                XCTAssertEqual(repository.attemptedSubjects, ["example.a"])
+
+                let retried = expectation(description: "A retry saved")
+                let retryObservation = store.$policySnapshot.filter { $0.restrictedBundleIDs.contains("example.a") }
+                    .first().sink { _ in retried.fulfill() }
+                store.retryLastMutation(id: failed.id)
+                await fulfillment(of: [retried], timeout: 2)
+                retryObservation.cancel()
+                XCTAssertEqual(repository.attemptedSubjects, ["example.a", "example.a"])
+            } else {
+                XCTAssertNil(store.failedMutation)
+                XCTAssertEqual(repository.attemptedSubjects, ["example.a"])
+            }
+            XCTAssertEqual(store.policySnapshot.restrictedBundleIDs, ["example.a"])
+            XCTAssertTrue(store.policySnapshot.allowedBundleIDs.isEmpty)
+        }
+    }
+
+    func testPrivacySnapshotRetryRestoresCaptureAfterAppScanSucceeds() async throws {
+        let repository = PrivacySettingsTestRepository(failFirstSnapshot: true)
+        let store = PrivacyStore(
+            repository: repository,
+            scanner: PrivacySettingsTestScanner(apps: [privacySettingsApp(id: "A", bundleID: "example.a")]),
+            iconProvider: FakeAppIconProvider()
+        )
+        let failed = expectation(description: "first rule read failed")
+        let scanned = expectation(description: "app scan independently completed")
+        let failureObservation = store.$capturePolicyAvailability.filter { $0 == .failed }.first()
+            .sink { _ in failed.fulfill() }
+        let appsObservation = store.$apps.filter { $0.count == 1 }.first()
+            .sink { _ in scanned.fulfill() }
+        store.loadApps()
+        await fulfillment(of: [failed, scanned], timeout: 2)
+        failureObservation.cancel()
+        appsObservation.cancel()
+        XCTAssertEqual(store.capturePolicyAvailability, .failed)
+        XCTAssertNil(store.captureAdmissionToken)
+
+        let recovered = expectation(description: "rules reloaded")
+        let recoveryObservation = store.$capturePolicyAvailability.filter { $0 == .ready }.first()
+            .sink { _ in recovered.fulfill() }
+        store.reloadSnapshot()
+        await fulfillment(of: [recovered], timeout: 2)
+        recoveryObservation.cancel()
+        XCTAssertNotNil(store.captureAdmissionToken)
+    }
+
+    private func privacySettingsApp(id: String, bundleID: String) -> PrivacyAppInstance {
+        PrivacyAppInstance(
+            id: id,
+            displayName: id,
+            bundleIdentifier: bundleID,
+            subjectRef: PrivacySubjectResolver.subjectRef(type: .bundleID, identifier: bundleID),
+            pathHash: id,
+            pathSummary: "/Applications/\(id).app",
+            sourceDirectory: .applications
+        )
+    }
+
     func testClipboardPendingAttachmentFeedbackUsesWarningAndLocalizedCount() {
         XCTAssertNil(ClipboardSettingsPane.pendingAttachmentCleanupFeedback(count: 0))
         let feedback = ClipboardSettingsPane.pendingAttachmentCleanupFeedback(count: 2)
@@ -8595,6 +8705,55 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(Set(try repository.loadRecent(limit: 10).map(\.id)), ["old", "new", "newer"])
     }
 
+    func testClipboardPolicyPreviewFailureKeepsDraftForSafeRetry() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipboardPolicyPreviewFailure.\(UUID().uuidString)", isDirectory: true)
+        let database = try AppDatabase.open(environment: StorageEnvironment(rootDirectory: root))
+        defer { database.close(); try? FileManager.default.removeItem(at: root) }
+        let repository = ClipboardRepository(database: database)
+        try insertClipboardCleanupFixture(repository, id: "old", timestamp: 10)
+        try insertClipboardCleanupFixture(repository, id: "new", timestamp: 20)
+        let attempts = ClipboardCleanupInvocationCounter()
+        let store = ClipboardStore(
+            repository: repository,
+            cleanupMutationPipelineHooks: .init(shouldFailPreview: { attempts.increment() == 1 })
+        )
+        let failed = expectation(description: "preview failed")
+        XCTAssertTrue(store.requestPolicyPreview(
+            cleanupMode: .count,
+            retentionPolicy: .days30,
+            maxItems: 1,
+            preserveFavorite: false
+        ) { result in
+            XCTAssertEqual(result, .failed)
+            failed.fulfill()
+        })
+        await fulfillment(of: [failed], timeout: 2)
+        guard case let .previewFailed(draft) = store.cleanupFeedback else {
+            return XCTFail("Expected the failed preview to keep its original policy")
+        }
+        XCTAssertEqual(store.cleanupMutationState, .committed)
+        XCTAssertNil(store.cleanupSettingsDraft)
+
+        let retried = expectation(description: "preview retried")
+        XCTAssertTrue(store.requestPolicyPreview(
+            cleanupMode: draft.cleanupMode,
+            retentionPolicy: draft.retentionPolicy,
+            maxItems: draft.maxItems,
+            preserveFavorite: draft.preserveFavorite
+        ) { result in
+            guard case .preview(deleteCount: 1, token: _) = result else {
+                return XCTFail("Expected a new preview, got \(result)")
+            }
+            retried.fulfill()
+        })
+        await fulfillment(of: [retried], timeout: 2)
+        XCTAssertEqual(store.cleanupConfirmation?.deleteCount, 1)
+        store.cancelPolicyPreview()
+        XCTAssertNil(store.cleanupConfirmation)
+        XCTAssertEqual(try repository.loadRecent(limit: 10).count, 2)
+    }
+
     func testClipboardPolicyPreviewCancelAndBusyRejectionLeaveRepositoryUnchanged() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ClipboardPolicyCancel.\(UUID().uuidString)", isDirectory: true)
@@ -8671,21 +8830,22 @@ final class ScreenshotAppStateTests: XCTestCase {
         await fulfillment(of: [previewed], timeout: 1)
 
         _ = try ClipboardTagRepository(repository: repository).toggleFavorite(recordID: "old")
-        var replacementToken: ClipboardPolicyConfirmationToken?
         let stale = expectation(description: "same-count changed ID set is stale")
         store.confirmPolicyApplication(token: try XCTUnwrap(previewToken)) { result in
-            guard case let .stale(deleteCount, token) = result else {
+            guard case let .stale(deleteCount, _) = result else {
                 return XCTFail("Expected stale plan, got \(result)")
             }
             XCTAssertEqual(deleteCount, 1)
-            replacementToken = token
             stale.fulfill()
         }
         await fulfillment(of: [stale], timeout: 1)
         XCTAssertEqual(Set(try repository.loadRecent(limit: 10).map(\.id)), ["old", "new"])
 
+        let rebuiltConfirmation = try XCTUnwrap(store.cleanupConfirmation)
+        XCTAssertTrue(rebuiltConfirmation.wasRecalculated)
+        XCTAssertEqual(rebuiltConfirmation.deleteCount, 1)
         let committed = expectation(description: "replacement plan commits")
-        store.confirmPolicyApplication(token: try XCTUnwrap(replacementToken)) { result in
+        store.confirmPolicyApplication(token: rebuiltConfirmation.token) { result in
             guard case .committed = result else {
                 return XCTFail("Expected committed plan, got \(result)")
             }
@@ -8693,6 +8853,7 @@ final class ScreenshotAppStateTests: XCTestCase {
         }
         await fulfillment(of: [committed], timeout: 1)
         XCTAssertEqual(try repository.loadRecent(limit: 10).map(\.id), ["old"])
+        XCTAssertEqual(store.cleanupFeedback, .policyCommitted(deletedCount: 1))
     }
 
     func testClipboardPolicyUnrelatedMutationWithSameDeleteIDsStillCommits() async throws {
@@ -27704,6 +27865,62 @@ private actor TestClipboardObservationBroker: ClipboardBrokerServing {
             skipReason: skipReason,
             prefilterDisposition: request.prefilterDisposition
         )
+    }
+}
+
+private struct PrivacySettingsTestScanner: PrivacyAppScanning {
+    let apps: [PrivacyAppInstance]
+
+    func scan(roots: [PrivacyAppScanRoot], maxDepth: Int) throws -> [PrivacyAppInstance] {
+        apps
+    }
+}
+
+private final class PrivacySettingsTestRepository: PrivacyPolicyStoring, @unchecked Sendable {
+    enum Failure: Error { case injected }
+
+    private let lock = NSLock()
+    private let firstSave: (@Sendable () throws -> Void)?
+    private var snapshotFailuresRemaining: Int
+    private var attempts: [String] = []
+    private var currentSnapshot = PrivacyPolicySnapshot()
+
+    init(failFirstSnapshot: Bool = false, firstSave: (@Sendable () throws -> Void)? = nil) {
+        snapshotFailuresRemaining = failFirstSnapshot ? 1 : 0
+        self.firstSave = firstSave
+    }
+
+    var attemptedSubjects: [String] {
+        lock.withLock { attempts }
+    }
+
+    func snapshot() throws -> PrivacyPolicySnapshot {
+        try lock.withLock {
+            if snapshotFailuresRemaining > 0 {
+                snapshotFailuresRemaining -= 1
+                throw Failure.injected
+            }
+            return currentSnapshot
+        }
+    }
+
+    func savePolicy(subject: PrivacyPolicySubject, policy: PrivacyPolicyStatus) throws {
+        let isFirstSave = lock.withLock {
+            attempts.append(subject.identifier)
+            return attempts.count == 1
+        }
+        if isFirstSave { try firstSave?() }
+        lock.withLock {
+            switch policy {
+            case .allowed:
+                currentSnapshot.allowedBundleIDs.insert(subject.identifier)
+            case .restricted:
+                currentSnapshot.restrictedBundleIDs.insert(subject.identifier)
+            case .defaultPolicy:
+                currentSnapshot.allowedBundleIDs.remove(subject.identifier)
+                currentSnapshot.restrictedBundleIDs.remove(subject.identifier)
+            }
+        }
     }
 }
 

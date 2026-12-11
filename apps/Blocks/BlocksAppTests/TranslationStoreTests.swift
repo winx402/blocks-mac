@@ -5107,6 +5107,11 @@ final class TranslationStoreTests: XCTestCase {
         XCTAssertEqual(store.favoriteSummaries.first?.sourceText, "source-500")
         XCTAssertEqual(store.favoriteSummaries.last?.sourceText, "source-0")
 
+        store.refreshFavorites(minimumCount: 501)
+        await waitUntil { !store.isLoadingFavorites }
+        XCTAssertEqual(store.favoriteSummaries.count, 501)
+        XCTAssertFalse(store.favoriteHasMore)
+
         let jsonData = try await store.exportFavoritesJSON()
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -5389,37 +5394,22 @@ final class TranslationStoreTests: XCTestCase {
         XCTAssertTrue(compacted.hasSuffix("…"))
     }
 
-    func testFavoriteLoadMoreFeedbackOnlyAppearsForActiveFailedRequest() {
-        var state = TranslationFavoriteLoadMoreFeedbackState()
-
-        XCTAssertNil(
-            state.visibleFailure(
-                isLoading: false,
-                errorMessage: "failure"
-            )
-        )
-
-        state.begin(currentCount: 50)
-        XCTAssertNil(
-            state.visibleFailure(
-                isLoading: true,
-                errorMessage: "failure"
-            )
+    func testFavoriteLayoutAccountsForShortContentHeight() {
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 590, availableHeight: 320),
+            .compact
         )
         XCTAssertEqual(
-            state.visibleFailure(
-                isLoading: false,
-                errorMessage: "failure"
-            ),
-            "failure"
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 590, availableHeight: 400),
+            .stacked
         )
-
-        state.summariesDidChange(currentCount: 100)
-        XCTAssertNil(
-            state.visibleFailure(
-                isLoading: false,
-                errorMessage: "failure"
-            )
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 900, availableHeight: 320),
+            .columns
+        )
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 900, availableHeight: 180),
+            .compact
         )
     }
 
@@ -5599,6 +5589,57 @@ final class TranslationStoreTests: XCTestCase {
             expectedRequestCount: 0,
             sessionID: "cold-disabled-display"
         )
+    }
+
+    func testOfficialProfileSaveCanEnableOfflineAndPreservesEditedSourceOrder()
+        async throws
+    {
+        let fixture = try TranslationProfileDatabaseFixture()
+        defer { fixture.cleanUp() }
+        let defaults = isolatedDefaults()
+        defaults.set([], forKey: "translation.services.enabledIDs")
+        let transport = TranslationOfficialTransportProbe(responseData: Data())
+        let store = TranslationStore(
+            serviceProfileRepository: fixture.repository,
+            serviceCredentialStore: TranslationServiceCredentialFailpointStore(values: [:]),
+            officialTransport: transport,
+            defaults: defaults
+        )
+
+        var savedProfiles: [TranslationServiceProfile] = []
+        for index in 0..<5 {
+            let profile = TranslationServiceProfile(
+                id: "offline-save-\(index)",
+                templateID: .deepLFree,
+                displayName: "Offline fixture \(index)",
+                createdAt: Date(),
+                updatedAt: Date()
+            )
+            let saved = try await store.saveServiceProfile(
+                profile, credentials: ["auth_key": "fixture-key"], enablement: .enable
+            )
+            savedProfiles.append(saved)
+        }
+        let firstFour = savedProfiles.prefix(4).map(\.serviceID)
+        XCTAssertEqual(store.enabledServiceIDs, firstFour)
+        XCTAssertTrue(store.validatedServiceProfileIDs.isEmpty)
+
+        let original = savedProfiles[1]
+        let update = TranslationServiceProfile(
+            id: original.id,
+            templateID: original.templateID,
+            displayName: "Edited offline fixture",
+            createdAt: original.createdAt,
+            updatedAt: Date()
+        )
+        let edited = try await store.saveServiceProfile(
+            update, credentials: [:], enablement: .preserve
+        )
+        XCTAssertEqual(edited.displayName, update.displayName)
+        XCTAssertEqual(store.enabledServiceIDs, firstFour)
+        XCTAssertTrue(store.validatedServiceProfileIDs.isEmpty)
+        let request = await transport.lastRequest()
+        XCTAssertNil(request)
     }
 
     func testSuccessfulOfficialProfileSaveLeavesOldAndDisplayAdaptersClosedUntilExplicitEnable()
@@ -7435,7 +7476,7 @@ final class TranslationStoreTests: XCTestCase {
             createdAt: profileA.createdAt,
             updatedAt: Date(timeIntervalSince1970: 200)
         )
-        _ = try await store.saveServiceProfile(
+        let savedReplacement = try await store.saveServiceProfile(
             replacement,
             credentials: ["auth_key": "replacement-a"]
         )
@@ -7448,7 +7489,7 @@ final class TranslationStoreTests: XCTestCase {
         }
 
         let replacementValidation = Task {
-            try await store.connectionTest(profile: replacement)
+            try await store.connectionTest(profile: savedReplacement)
         }
         await fulfillment(of: [replacementStarted], timeout: 1)
         let otherProfileValidation = Task {
@@ -11026,6 +11067,97 @@ final class TranslationStoreTests: XCTestCase {
         ))
     }
 
+    func testAmbiguousVersionTwoGrantRequiresNewPersistentConsent() throws {
+        let defaults = isolatedDefaults()
+        _ = providerStoreForConnectionTest(
+            defaults: defaults,
+            transport: CountingOpenAIConnectionTransport(),
+            keychain: ProviderKeychainSecurityFailureProbe(
+                storedSecret: "fixture-secret", updateStatus: errSecSuccess
+            )
+        )
+        let grantKey = ProviderSettingsPersistence.externalTransferGrantKey
+        let currentData = try XCTUnwrap(defaults.data(forKey: grantKey))
+        var legacyRecord = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: currentData) as? [String: Any]
+        )
+        legacyRecord["version"] = 2
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyRecord)
+        defaults.set(legacyData, forKey: grantKey)
+
+        XCTAssertFalse(ProviderSettingsPersistence.hasCurrentExternalTransferGrant(defaults: defaults))
+        XCTAssertEqual(defaults.data(forKey: grantKey), legacyData, "A settings read is read-only.")
+        let target = try XCTUnwrap(
+            ProviderSettingsPersistence.currentExternalTransferTarget(defaults: defaults)
+        )
+        XCTAssertFalse(ProviderSettingsPersistence.isExternalTransferAuthorized(
+            target: target, defaults: defaults
+        ))
+        XCTAssertTrue(ProviderSettingsPersistence.issueExternalTransferGrantForImmediateConfirmation(
+            for: target, defaults: defaults
+        ))
+        XCTAssertTrue(ProviderSettingsPersistence.hasCurrentExternalTransferGrant(defaults: defaults))
+    }
+
+    func testOneTimeConnectionTestNeedsFreshConfirmationAndCannotAuthorizeTranslation()
+        async throws
+    {
+        let defaults = isolatedDefaults()
+        let transport = CountingOpenAIConnectionTransport()
+        let store = providerStoreForConnectionTest(
+            defaults: defaults,
+            transport: transport,
+            keychain: ProviderKeychainSecurityFailureProbe(
+                storedSecret: "fixture-secret", updateStatus: errSecSuccess
+            )
+        )
+        ProviderSettingsPersistence.revokeExternalTransferGrant(defaults: defaults)
+        let target = try XCTUnwrap(
+            ProviderSettingsPersistence.currentExternalTransferTarget(defaults: defaults)
+        )
+        let authorization = try XCTUnwrap(
+            ProviderOneTimeConnectionTestAuthorization(defaults: defaults)
+        )
+        let first = await store.runOpenAIConnectionTest(
+            baseURL: target.normalizedBaseURL,
+            modelName: target.modelName,
+            keychainAccountAlias: target.keychainAccountAlias,
+            oneTimeAuthorization: authorization
+        )
+        XCTAssertTrue(first.ok)
+        let replay = await store.runOpenAIConnectionTest(
+            baseURL: target.normalizedBaseURL,
+            modelName: target.modelName,
+            keychainAccountAlias: target.keychainAccountAlias,
+            oneTimeAuthorization: authorization
+        )
+        XCTAssertEqual(replay.status, .confirmationRequired)
+        XCTAssertFalse(ProviderSettingsPersistence.isExternalTransferAuthorized(
+            target: target,
+            defaults: defaults
+        ))
+        let unconfirmed = await store.runOpenAIConnectionTest(
+            baseURL: target.normalizedBaseURL,
+            modelName: target.modelName,
+            keychainAccountAlias: target.keychainAccountAlias
+        )
+        XCTAssertEqual(unconfirmed.status, .confirmationRequired)
+        let previousDestination = try XCTUnwrap(
+            ProviderOneTimeConnectionTestAuthorization(defaults: defaults)
+        )
+        _ = ProviderSettingsPersistence.saveProviderModelName("different", defaults: defaults)
+        _ = ProviderSettingsPersistence.saveProviderModelName(target.modelName, defaults: defaults)
+        let stale = await store.runOpenAIConnectionTest(
+            baseURL: target.normalizedBaseURL,
+            modelName: target.modelName,
+            keychainAccountAlias: target.keychainAccountAlias,
+            oneTimeAuthorization: previousDestination
+        )
+        XCTAssertEqual(stale.status, .confirmationRequired)
+        let requestCount = await transport.callCount()
+        XCTAssertEqual(requestCount, 1)
+    }
+
     func testExistingExternalTransferGrantWithoutRevocationFenceMigratesAsAuthorized()
     {
         let defaults = isolatedDefaults()
@@ -11056,9 +11188,8 @@ final class TranslationStoreTests: XCTestCase {
             )
         )
 
-        // Builds created before the revocation fence key existed already
-        // persisted v2 grants and their allocator. A missing new key migrates
-        // as zero rather than revoking a still-valid explicit grant.
+        // A missing fence is equivalent to zero for a grant whose version
+        // records explicit ongoing consent.
         defaults.removeObject(
             forKey: ProviderSettingsPersistence
                 .externalTransferRevokedThroughGenerationKey

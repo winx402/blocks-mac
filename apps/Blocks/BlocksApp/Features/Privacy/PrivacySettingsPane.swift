@@ -21,13 +21,30 @@ private struct PrivacySettingsPaneContent: View {
         SettingsSection(title: "") {
             SettingsActionRow(
                 title: L10n.string("privacy.capturePolicy.title"),
-                detail: L10n.string("privacy.capturePolicy.detail")
+                detail: store.capturePolicyAvailability == .failed
+                    ? L10n.string("privacy.capturePolicy.unavailable")
+                    : L10n.string("privacy.capturePolicy.detail")
             ) {
-                BlocksCompactIconButton(
-                    systemImage: "arrow.clockwise",
-                    label: L10n.string("privacy.refresh")
+                switch store.capturePolicyAvailability {
+                case .loading:
+                    ProgressView().controlSize(.small)
+                case .failed:
+                    Button(L10n.string("privacy.rules.retry"), action: store.reloadSnapshot)
+                case .ready:
+                    Text(L10n.string("privacy.rules.ready")).foregroundStyle(.secondary)
+                }
+            }
+
+            if let failed = store.failedMutation {
+                SettingsRowDivider()
+                SettingsActionRow(
+                    title: L10n.string("privacy.rules.saveFailed"),
+                    detail: L10n.format("privacy.rules.saveFailed.detail",
+                                        failed.subject.displayName ?? failed.subject.identifier,
+                                        failed.policy.shortTitle)
                 ) {
-                    store.loadApps()
+                    Button(L10n.string("privacy.retry")) { store.retryLastMutation(id: failed.id) }
+                        .disabled(!store.canCaptureClipboard || store.pendingConfirmation != nil)
                 }
             }
 
@@ -69,46 +86,38 @@ private struct PrivacySettingsPaneContent: View {
         }
 
         SettingsSection(title: L10n.string("privacy.discoveredApps")) {
-            if store.capturePolicyAvailability != .ready {
-                SettingsFormRow(
-                    title: store.capturePolicyAvailability.localizedTitle,
-                    detail: store.localizedErrorMessage ?? L10n.string("privacy.mutation.detail")
-                ) {
-                    if store.capturePolicyAvailability == .loading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .foregroundStyle(.red)
+            SettingsActionRow(
+                title: L10n.string("privacy.scan.title"),
+                detail: store.appScanFailed ? L10n.string("privacy.scan.failed") : nil
+            ) {
+                if store.isScanningApps {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(L10n.string("privacy.refresh"), action: store.loadApps)
+                }
+            }
+
+            if visibleApps.isEmpty {
+                if !store.isScanningApps && !store.appScanFailed {
+                    SettingsRowDivider()
+                    SettingsFormRow(
+                        title: emptyTitle,
+                        detail: L10n.string("privacy.empty.noRows")
+                    ) {
+                        Image(systemName: "rectangle.stack.badge.minus")
+                            .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
                 }
-            } else if visibleApps.isEmpty {
-                SettingsFormRow(
-                    title: emptyTitle,
-                    detail: L10n.string("privacy.empty.noRows")
-                ) {
-                    Image(systemName: "rectangle.stack.badge.minus")
-                        .foregroundStyle(.secondary)
-                }
             } else {
+                SettingsRowDivider()
                 LazyVStack(spacing: 0) {
                     ForEach(visibleApps) { app in
                         PrivacyAppRowView(
                             app: app,
-                            duplicateRequiresConfirmation: app.bundleIdentifier.map { store.duplicateBundleCount($0) > 1 } ?? false,
-                            mutationState: store.mutationState,
-                            mutationSubjectID: store.mutationSubjectID,
-                            canRetryMutation: store.canRetryLastMutation,
-                            setPolicy: { policy, confirmed in
-                                store.setPolicy(for: app, policy: policy, confirmed: confirmed)
-                            },
-                            retryMutation: {
-                                store.retryLastMutation()
-                            },
-                            cancelPendingMutation: {
-                                store.cancelPendingMutation()
-                            }
+                            isSaving: store.inFlightMutation?.appID == app.id,
+                            policyMenuEnabled: store.canChoosePolicy(for: app),
+                            setPolicy: { store.setPolicy(for: app, policy: $0) }
                         )
                         if app.id != visibleApps.last?.id {
                             SettingsRowDivider()
@@ -116,9 +125,18 @@ private struct PrivacySettingsPaneContent: View {
                     }
                 }
             }
-        }
 
+        }
+        .sheet(item: Binding(
+            get: { store.pendingConfirmation },
+            set: { _ in }
+        )) { command in
+            PrivacyDuplicatePolicyConfirmation(store: store, command: command)
+                .interactiveDismissDisabled()
+                .onDisappear { store.cancelPendingMutation(id: command.id) }
+        }
     }
+
 
     private var emptyTitle: String {
         store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -157,36 +175,33 @@ private extension PrivacyIdentityIssue {
     }
 }
 
-private extension PrivacyPolicyMutationState {
-    var localizedTitle: String {
-        switch self {
-        case .pending:
-            return L10n.string("privacy.mutation.pending")
-        case .saving:
-            return L10n.string("privacy.mutation.saving")
-        case .saved:
-            return L10n.string("privacy.mutation.saved")
-        case .failed:
-            return L10n.string("privacy.mutation.failed")
-        case .retry:
-            return L10n.string("privacy.mutation.retry")
-        case .cancel:
-            return L10n.string("privacy.mutation.cancel")
-        case .unsupported:
-            return L10n.string("privacy.mutation.unsupported")
-        }
-    }
-}
 
-private extension PrivacyPolicyAvailability {
-    var localizedTitle: String {
-        switch self {
-        case .loading:
-            return L10n.string("privacy.mutation.pending")
-        case .ready:
-            return L10n.string("privacy.mutation.saved")
-        case .failed:
-            return L10n.string("privacy.mutation.failed")
+private struct PrivacyDuplicatePolicyConfirmation: View {
+    @ObservedObject var store: PrivacyStore
+    let command: PrivacyStore.PolicyCommand
+
+    var body: some View {
+        SettingsSheetScaffold(
+            title: L10n.string("privacy.duplicate.confirm"),
+            detail: L10n.format("privacy.duplicate.scope", command.subject.identifier, command.policy.shortTitle),
+            preferredHeight: 380
+        ) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+                ForEach(command.affectedApps) { app in
+                    VStack(alignment: .leading) {
+                        Text(app.displayName)
+                        Text(app.pathSummary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        } actions: {
+            Button(L10n.string("common.cancel")) { store.cancelPendingMutation(id: command.id) }
+                .keyboardShortcut(.cancelAction)
+            Button(L10n.string("privacy.duplicate.apply")) { store.confirmPendingMutation(id: command.id) }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!store.canCaptureClipboard)
         }
     }
 }

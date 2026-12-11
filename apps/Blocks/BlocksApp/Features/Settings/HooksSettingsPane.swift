@@ -66,7 +66,11 @@ struct HooksSettingsPane: View {
                                 unavailableDetail
                             }
                         case let .builtIn(pluginID):
-                            if let entry = builtInCatalog?.document.entries.first(where: {
+                            if let installed = pluginManager.plugins.first(where: {
+                                $0.id == pluginID
+                            }) {
+                                pluginDetail(installed)
+                            } else if let entry = builtInCatalog?.document.entries.first(where: {
                                 $0.id == pluginID
                             }) {
                                 builtInDetail(entry)
@@ -122,8 +126,7 @@ struct HooksSettingsPane: View {
             TranslationPluginConfigurationEditorSheet(
                 plugin: plugin,
                 sourceManagementService:
-                    appModel.translationSourceManagementService,
-                onSaved: {}
+                    appModel.translationSourceManagementService
             )
         }
         .sheet(item: pendingInstallationBinding) { pending in
@@ -332,7 +335,9 @@ struct HooksSettingsPane: View {
         SettingsSection(
             title: L10n.string("plugin.center.installed.title")
         ) {
-            if filteredInstalledPlugins.isEmpty {
+            if pluginManager.plugins.isEmpty {
+                compactEmptyRow(L10n.string("plugin.center.installed.firstUse"))
+            } else if filteredInstalledPlugins.isEmpty {
                 compactEmptyRow(L10n.string("plugin.center.installed.empty"))
             } else {
                 ForEach(
@@ -804,6 +809,10 @@ struct HooksSettingsPane: View {
 
     private func installBuiltIn(_ entry: BlocksBuiltInPluginCatalogEntry) {
         guard !operationInFlight else { return }
+        if pluginManager.plugins.contains(where: { $0.id == entry.id }) {
+            route = .installed(entry.id)
+            return
+        }
         guard let builtInCatalog else {
             errorMessage = BlocksBuiltInPluginCatalogError.resourceMissing
                 .localizedDescription

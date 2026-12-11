@@ -58,12 +58,79 @@ final class BlocksCLIManagedInstallationTests: XCTestCase {
         controller.reconcileManagedInstallation()
         await controller.waitForManagedInstallationForTesting()
         XCTAssertEqual(controller.state, .missing)
+        XCTAssertEqual(controller.primaryAction, .reinstall)
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
 
         controller.ensureManagedInstallation(userInitiated: true)
         await controller.waitForManagedInstallationForTesting()
         XCTAssertEqual(controller.state, .installedCurrent)
         XCTAssertEqual(try Data(contentsOf: destination), Data("v1".utf8))
+    }
+
+    func testCurrentCommandIsCheckedAndAvailableUpdateInstallsInPlace() async throws {
+        let controller = makeController()
+        XCTAssertEqual(controller.primaryAction, .setup)
+        controller.performPrimaryAction()
+        await controller.waitForManagedInstallationForTesting()
+        XCTAssertEqual(controller.state, .installedCurrent)
+        XCTAssertEqual(controller.primaryAction, .refresh)
+        XCTAssertTrue(controller.canChooseDestination)
+        let identity = try XCTUnwrap(BlocksCLIFileIdentity.resourceIdentifier(of: destination))
+
+        try Data("v2".utf8).write(to: source)
+        controller.performPrimaryAction()
+        for _ in 0..<400 where controller.state != .updateAvailable {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(controller.state, .updateAvailable)
+        XCTAssertEqual(controller.primaryAction, .update)
+        XCTAssertEqual(BlocksCLIFileIdentity.resourceIdentifier(of: destination), identity)
+        XCTAssertEqual(try Data(contentsOf: destination), Data("v1".utf8))
+
+        controller.performPrimaryAction()
+        await controller.waitForManagedInstallationForTesting()
+        XCTAssertEqual(controller.state, .installedCurrent)
+        XCTAssertEqual(controller.primaryAction, .refresh)
+        XCTAssertEqual(try Data(contentsOf: destination), Data("v2".utf8))
+    }
+
+    func testLostAccessCanBeRestoredWithoutReplacingCommandAndCancellationChangesNothing() async throws {
+        var accessGranted = true
+        var shouldAuthorize = false
+        var authorizationRequests = [URL]()
+        let controller = makeController(
+            authorize: { folder in
+                authorizationRequests.append(folder)
+                guard shouldAuthorize else { return nil }
+                accessGranted = true
+                return folder
+            },
+            startBookmarkAccess: { _ in accessGranted }
+        )
+        controller.performPrimaryAction()
+        await controller.waitForManagedInstallationForTesting()
+        let identity = try XCTUnwrap(BlocksCLIFileIdentity.resourceIdentifier(of: destination))
+        let record = defaults.data(forKey: BlocksCLIInstallationController.recordKey)
+
+        accessGranted = false
+        controller.reconcileManagedInstallation()
+        await controller.waitForManagedInstallationForTesting()
+        XCTAssertEqual(controller.state, .inaccessible)
+        XCTAssertEqual(controller.primaryAction, .reauthorize)
+        XCTAssertFalse(controller.canChooseDestination)
+
+        controller.performPrimaryAction()
+        await controller.waitForManagedInstallationForTesting()
+        XCTAssertEqual(controller.state, .inaccessible)
+        XCTAssertEqual(defaults.data(forKey: BlocksCLIInstallationController.recordKey), record)
+        XCTAssertEqual(BlocksCLIFileIdentity.resourceIdentifier(of: destination), identity)
+
+        shouldAuthorize = true
+        controller.performPrimaryAction()
+        await controller.waitForManagedInstallationForTesting()
+        XCTAssertEqual(controller.state, .installedCurrent)
+        XCTAssertEqual(authorizationRequests.map(\.path), Array(repeating: destination.deletingLastPathComponent().path, count: 2))
+        XCTAssertEqual(BlocksCLIFileIdentity.resourceIdentifier(of: destination), identity)
     }
 
     func testAdmissionLeaseCoversQueuedManagementAndPausedUpdateBlocksEveryEntryPoint() async throws {
@@ -194,6 +261,8 @@ final class BlocksCLIManagedInstallationTests: XCTestCase {
         await relaunched.waitForManagedInstallationForTesting()
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         XCTAssertEqual(relaunched.state, .recoveryRequired)
+        XCTAssertEqual(relaunched.primaryAction, .refresh)
+        XCTAssertFalse(relaunched.canChooseDestination)
         XCTAssertTrue(defaults.bool(forKey: BlocksCLIInstallationController.automaticInstallationSuppressedKey))
 
         relaunched.ensureManagedInstallation(userInitiated: true)
@@ -224,6 +293,7 @@ final class BlocksCLIManagedInstallationTests: XCTestCase {
         controller.ensureManagedInstallation(userInitiated: true)
         await controller.waitForManagedInstallationForTesting()
         XCTAssertEqual(controller.state, .destinationConflict)
+        XCTAssertEqual(controller.primaryAction, .chooseLocation)
         XCTAssertEqual(try Data(contentsOf: destination), Data("foreign".utf8))
         XCTAssertNil(defaults.data(forKey: BlocksCLIInstallationController.recordKey))
     }
@@ -271,7 +341,8 @@ final class BlocksCLIManagedInstallationTests: XCTestCase {
         requiresAuthorization: Bool = false,
         command: String = "blocks-dev",
         applicationGate: ApplicationOperationAdmissionGate = ApplicationOperationAdmissionGate(name: "CLI test"),
-        authorize: @escaping @MainActor (URL) async -> URL? = { _ in nil }
+        authorize: @escaping @MainActor (URL) async -> URL? = { _ in nil },
+        startBookmarkAccess: @escaping (URL) -> Bool = { _ in true }
     ) -> BlocksCLIInstallationController {
         let source = source!
         let root = root!
@@ -280,7 +351,7 @@ final class BlocksCLIManagedInstallationTests: XCTestCase {
             bookmarkAccess: BlocksCLIInstallationBookmarkAccess(
                 make: { Data($0.path.utf8) },
                 resolve: { String(data: $0, encoding: .utf8).map(URL.init(fileURLWithPath:)) },
-                start: { _ in true }, stop: { _ in }
+                start: startBookmarkAccess, stop: { _ in }
             ),
             sourceURLProvider: { source },
             installationRecordStore: .defaults(defaults, key: BlocksCLIInstallationController.recordKey),

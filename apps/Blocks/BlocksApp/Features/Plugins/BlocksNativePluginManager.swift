@@ -999,11 +999,16 @@ final class BlocksNativePluginManager: ObservableObject {
         try Task.checkCancellation()
         operation = .installing
         lastErrorMessage = nil
-        invalidateExecutionGeneration(pluginID: pending.package.manifest.id)
-        // Close runtime admission before the first suspension. A replacement
-        // must not start new hooks from the still-enabled persisted snapshot
-        // while the upgrade is inspecting metadata or draining old work.
-        revokeHostOperations(pluginID: pending.package.manifest.id)
+        let pluginID = pending.package.manifest.id
+        func closeRuntimeAdmission() {
+            invalidateExecutionGeneration(pluginID: pluginID)
+            revokeHostOperations(pluginID: pluginID)
+        }
+        // For external installs, close admission before the first suspension.
+        // An unchanged built-in package can return before touching runtime state.
+        if pending.installationOrigin != .builtIn {
+            closeRuntimeAdmission()
+        }
         var createdSnapshotRelativePath: String?
         var upgradeTombstone:
             BlocksNativePluginUpgradeSecretTombstone?
@@ -1026,9 +1031,17 @@ final class BlocksNativePluginManager: ObservableObject {
                 previousMetadata = nil
             }
             try Task.checkCancellation()
-            // A reviewed package is still not trusted to execute. Disable the
-            // previous revision and invalidate its connection-test proof before
-            // any package snapshot is replaced, including same-hash reinstalls.
+            if pending.installationOrigin == .builtIn {
+                if let previousMetadata,
+                   previousMetadata.packageHash == package.packageSHA256 {
+                    pendingInstallation = nil
+                    operation = .idle
+                    return previousMetadata
+                }
+                closeRuntimeAdmission()
+            }
+            // A replacement must discard the previous revision's connection
+            // proof before installing the reviewed package snapshot.
             if previousMetadata != nil {
                 await revokeHostOperationsAndDrain(
                     pluginID: package.manifest.id

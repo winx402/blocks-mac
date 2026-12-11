@@ -131,7 +131,7 @@ private final class ClipboardTagMutationPipeline: @unchecked Sendable {
                     let snapshot: ClipboardTagRepositorySnapshot?
                     do {
                         snapshot = ClipboardTagRepositorySnapshot(
-                            tags: try tagRepository.loadTags(),
+                            tags: try tagRepository.loadTags(includingDisabledScreenshot: true),
                             recordTags: try tagRepository.loadRecordTags(recordIDs: recordIDs)
                         )
                     } catch {
@@ -158,6 +158,7 @@ private final class ClipboardTagMutationPipeline: @unchecked Sendable {
 @MainActor
 final class ClipboardTagStore: ObservableObject {
     @Published private(set) var tags: [ClipboardTag] = []
+    @Published private(set) var screenshotTag: ClipboardTag?
     @Published private(set) var recordTags: [String: [ClipboardTag]] = [:]
     @Published var selectedTagID: String?
     @Published private(set) var operationError: ClipboardTagOperationError?
@@ -245,7 +246,7 @@ final class ClipboardTagStore: ObservableObject {
         lastRecordIDs = recordIDs
         operationError = nil
         if let loadedTags {
-            tags = loadedTags
+            publishTags(loadedTags)
             pruneSelectedTagIfNeeded()
         }
         if replacesRecordTags {
@@ -258,6 +259,11 @@ final class ClipboardTagStore: ObservableObject {
         if repository == nil {
             ensureInMemoryFavorite()
         }
+    }
+
+    private func publishTags(_ loadedTags: [ClipboardTag]) {
+        screenshotTag = loadedTags.first(where: \.isScreenshot)
+        tags = loadedTags.filter(\.isEnabled)
     }
 
     /// Removes a record that has already been durably deleted. This is a
@@ -570,7 +576,7 @@ final class ClipboardTagStore: ObservableObject {
             lastMutationResult = mutation.result
             if let snapshot {
                 operationError = nil
-                tags = snapshot.tags
+                publishTags(snapshot.tags)
                 recordTags = snapshot.recordTags
                 pruneSelectedTagIfNeeded()
             } else {
@@ -841,7 +847,7 @@ final class ClipboardTagStore: ObservableObject {
             applySelectionTransition(mutation.result.selectedTagTransition)
             if let snapshot {
                 operationError = nil
-                tags = snapshot.tags
+                publishTags(snapshot.tags)
                 recordTags = snapshot.recordTags
                 pruneSelectedTagIfNeeded()
             } else {
@@ -939,7 +945,7 @@ final class ClipboardTagStore: ObservableObject {
             applySelectionTransition(mutation.result.selectedTagTransition)
             if let snapshot {
                 operationError = nil
-                tags = snapshot.tags
+                publishTags(snapshot.tags)
                 recordTags = snapshot.recordTags
                 pruneSelectedTagIfNeeded()
             } else {
@@ -981,7 +987,7 @@ final class ClipboardTagStore: ObservableObject {
             lastMutationResult = mutation.result
             if let snapshot {
                 operationError = nil
-                tags = snapshot.tags
+                publishTags(snapshot.tags)
                 recordTags = snapshot.recordTags
                 pruneSelectedTagIfNeeded()
             } else {

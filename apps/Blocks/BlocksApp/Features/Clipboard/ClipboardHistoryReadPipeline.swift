@@ -125,7 +125,7 @@ final class ClipboardHistoryReadPipeline: @unchecked Sendable {
             for (recordID, tags) in loadedRecordTags {
                 mergedRecordTags[recordID] = tags
             }
-            let tags = trimmed.isEmpty ? try tagRepository?.loadTags() : nil
+            let tags = trimmed.isEmpty ? try tagRepository?.loadTags(includingDisabledScreenshot: true) : nil
             let filtered = ClipboardSearchCoordinator.applyFilters(
                 sourceRecords,
                 filterState: request.filterState,

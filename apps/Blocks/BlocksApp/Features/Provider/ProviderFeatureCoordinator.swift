@@ -265,7 +265,8 @@ final class ProviderFeatureCoordinator {
         baseURL: String,
         modelName: String,
         keychainAccountAlias: String,
-        configurationFingerprint: ProviderConnectionConfigurationFingerprint
+        configurationFingerprint: ProviderConnectionConfigurationFingerprint,
+        oneTimeAuthorization: ProviderOneTimeConnectionTestAuthorization? = nil
     ) async {
         let causationID = UUID()
         let willResult = await dispatchPluginEvent(
@@ -307,7 +308,8 @@ final class ProviderFeatureCoordinator {
             baseURL: baseURL,
             modelName: resolvedModel,
             keychainAccountAlias: keychainAccountAlias,
-            configurationFingerprint: resolvedConfigurationFingerprint
+            configurationFingerprint: resolvedConfigurationFingerprint,
+            oneTimeAuthorization: oneTimeAuthorization
         )
         guard case let .published(result) = execution else { return }
         // Publish only if the exact post-hook configuration remains current.

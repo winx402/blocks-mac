@@ -12,6 +12,7 @@ enum SettingsViewMode: Hashable {
     case providers
     case agentCLI
     case hooks
+    case devices
     case dataAudit
     case permissions
 }
@@ -510,32 +511,45 @@ struct SettingsSliderRow: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let valueText: String
+    let step: Double?
 
     init(
         title: String,
         detail: String? = nil,
         value: Binding<Double>,
         range: ClosedRange<Double>,
-        valueText: String
+        valueText: String,
+        step: Double? = nil
     ) {
         self.title = title
         self.detail = detail
         _value = value
         self.range = range
         self.valueText = valueText
+        self.step = step
     }
 
     var body: some View {
         SettingsFormRow(title: title, detail: detail) {
             HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-                Slider(value: $value, in: range)
+                slider
                     .accessibilityLabel(title)
+                    .accessibilityValue(valueText)
                 Text(valueText)
+                    .accessibilityHidden(true)
                     .font(.caption.monospacedDigit())
                     .frame(minWidth: 44, alignment: .trailing)
             }
             .frame(maxWidth: .infinity)
             .settingsGeometryProbe("control.\(title)")
+        }
+    }
+
+    @ViewBuilder private var slider: some View {
+        if let step {
+            Slider(value: $value, in: range, step: step)
+        } else {
+            Slider(value: $value, in: range)
         }
     }
 }
@@ -637,6 +651,7 @@ struct SettingsNavigationRow: View {
             }
         }
         .accessibilityLabel(title)
+        .accessibilityValue(value ?? "")
     }
 }
 
@@ -747,11 +762,13 @@ struct SettingsStateView: View {
     }
 }
 
-struct SettingsSheetScaffold<Content: View, Actions: View>: View {
+struct SettingsSheetScaffold<Navigation: View, Content: View, Actions: View>: View {
     let title: String
     let detail: String?
     let systemImage: String?
     let preferredHeight: CGFloat?
+    let backgroundStyle: AnyShapeStyle?
+    let navigation: Navigation
     @ViewBuilder let content: Content
     @ViewBuilder let actions: Actions
 
@@ -765,17 +782,21 @@ struct SettingsSheetScaffold<Content: View, Actions: View>: View {
     }
 
     init(
+        @ViewBuilder navigation: () -> Navigation = { EmptyView() },
         title: String,
         detail: String? = nil,
         systemImage: String? = nil,
         preferredHeight: CGFloat? = nil,
+        backgroundStyle: AnyShapeStyle? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder actions: () -> Actions
     ) {
+        self.navigation = navigation()
         self.title = title
         self.detail = detail
         self.systemImage = systemImage
         self.preferredHeight = preferredHeight
+        self.backgroundStyle = backgroundStyle
         self.content = content()
         self.actions = actions()
     }
@@ -794,6 +815,7 @@ struct SettingsSheetScaffold<Content: View, Actions: View>: View {
         )
         VStack(spacing: 0) {
             HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                navigation
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.title3.weight(.semibold))
@@ -825,7 +847,7 @@ struct SettingsSheetScaffold<Content: View, Actions: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(BlocksVisualTokens.Spacing.lg)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.automatic)
 
             Divider()
 
@@ -843,6 +865,11 @@ struct SettingsSheetScaffold<Content: View, Actions: View>: View {
             idealHeight: idealHeight,
             maxHeight: maximumHeight
         )
+        .background {
+            if let backgroundStyle {
+                Rectangle().fill(backgroundStyle).allowsHitTesting(false)
+            }
+        }
         .blocksBackground(.content)
     }
 }

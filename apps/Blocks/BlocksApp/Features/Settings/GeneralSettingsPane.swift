@@ -4,7 +4,8 @@ import SwiftUI
 
 struct GeneralSettingsPane: View {
     @EnvironmentObject private var appearanceStore: AppAppearanceStore
-    @AppStorage("app.language") private var selectedLanguageRawValue = AppLanguagePreference.system.rawValue
+    @AppStorage(AppLanguageSessionSnapshot.preferenceKey) private var selectedLanguageRawValue = AppLanguagePreference.system.rawValue
+    @State private var didChangeLanguage = false
     @State private var glassDiagnosticsExpanded = false
     @ObservedObject private var appUpdates = AppUpdateCoordinator.shared
     @ObservedObject private var menuBar = AppDelegate.menuBarController
@@ -13,7 +14,9 @@ struct GeneralSettingsPane: View {
         Binding {
             AppLanguagePreference(rawValue: selectedLanguageRawValue) ?? .system
         } set: { preference in
+            guard preference != (AppLanguagePreference(rawValue: selectedLanguageRawValue) ?? .system) else { return }
             selectedLanguageRawValue = preference.rawValue
+            didChangeLanguage = true
         }
     }
 
@@ -68,7 +71,7 @@ struct GeneralSettingsPane: View {
 
             SettingsFormRow(
                 title: L10n.string("settings.languagePicker"),
-                detail: L10n.string("settings.languageRestartNote")
+                detail: L10n.string(didChangeLanguage ? "settings.languageRestartNote" : "settings.languageChangeNote")
             ) {
                 Picker(L10n.string("settings.languagePicker"), selection: selectedLanguage) {
                     ForEach(AppLanguagePreference.allCases) { preference in

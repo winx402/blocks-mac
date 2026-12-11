@@ -31,52 +31,46 @@ struct SelectionHelperSetupView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(L10n.string("translation.selectionHelper.setup.title"))
-                .font(.title2.weight(.semibold))
-            Text(L10n.string("translation.selectionHelper.setup.detail"))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            GroupBox {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(L10n.string("translation.selectionHelper.setup.step.\(stepKey)"))
-                        .fixedSize(horizontal: false, vertical: true)
-                    stepActions
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-            }
-
-            if let error = controller.lastError {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let failure = controller.lastPairingFailure {
-                        Text(L10n.string("translation.selectionHelper.setup.failure.\(failureStageKey(failure))"))
-                            .font(.callout.weight(.semibold))
-                    }
-                    Text(error)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if controller.lastPairingFailure == .keychainUnavailable {
-                        Text(L10n.string("translation.selectionHelper.setup.partialPairing"))
+        SettingsSheetScaffold(
+            title: L10n.string("translation.selectionHelper.setup.title"),
+            detail: L10n.string("translation.selectionHelper.setup.detail")
+        ) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.md) {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(L10n.string("translation.selectionHelper.setup.step.\(stepKey)"))
                             .fixedSize(horizontal: false, vertical: true)
+                        stepActions
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
                 }
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("selectionHelper.setup.failure")
-            }
 
-            HStack {
-                Button(L10n.string("translation.selectionHelper.recheck")) {
-                    controller.refresh(allowLaunch: false)
+                if let error = controller.lastError {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let failure = controller.lastPairingFailure {
+                            Text(L10n.string("translation.selectionHelper.setup.failure.\(failureStageKey(failure))"))
+                                .font(.callout.weight(.semibold))
+                        }
+                        Text(error)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if controller.lastPairingFailure == .keychainUnavailable {
+                            Text(L10n.string("translation.selectionHelper.setup.partialPairing"))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("selectionHelper.setup.failure")
                 }
-                .disabled(controller.isPairing)
-                Spacer()
-                Button(L10n.string("common.close")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
             }
+        } actions: {
+            Button(L10n.string("translation.selectionHelper.recheck")) {
+                controller.refresh(allowLaunch: false)
+            }
+            .disabled(controller.isPairing)
+            Button(L10n.string("common.close")) { dismiss() }
+                .keyboardShortcut(.cancelAction)
         }
-        .padding(24)
-        .frame(width: 480)
         .task {
             controller.refresh(allowLaunch: false)
             while !Task.isCancelled {

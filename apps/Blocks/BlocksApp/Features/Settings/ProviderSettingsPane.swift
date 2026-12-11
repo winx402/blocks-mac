@@ -19,7 +19,7 @@ struct ProviderSettingsPane: View {
     @Environment(\.accessibilityVoiceOverEnabled)
     private var accessibilityVoiceOverEnabled
     @AppStorage("provider.api.keychainAccountAlias") private var apiKeychainAccountAlias = ""
-    @AppStorage("provider.api.baseURL") private var apiBaseURL = ""
+    @AppStorage("provider.api.baseURL") private var storedBaseURL = ""
     @AppStorage("provider.api.modelName") private var apiModelName = ""
     @AppStorage("provider.api.secretLifecycleState") private var secretLifecycleStateRawValue = ProviderSecretLifecycleState.missing.rawValue
     @AppStorage("provider.api.storedSecretAccountAlias") private var storedSecretAccountAlias = ""
@@ -30,8 +30,10 @@ struct ProviderSettingsPane: View {
     @FocusState private var focusedDetailsField: ProviderDetailsFocusField?
     @State private var secretCandidate = ""
     @State private var providerUserSecretStoreConfirmed = false
+    @State private var confirmedConnectionTestAuthorization: ProviderOneTimeConnectionTestAuthorization?
     @State private var externalTransferGranted = false
-    @State private var externalTransferRevocationPersistenceFailed = false
+    @State private var credentialSaveFailureAlias: String?
+    @State private var externalTransferFeedback: SettingsFeedbackDescriptor?
     @State private var isRunningConnectionTest = false
     @State private var isRunningUserSecretGate = false
     @State private var showsUserSecretDeletionConfirmation = false
@@ -53,8 +55,16 @@ struct ProviderSettingsPane: View {
         return persisted
     }
 
+    private var apiBaseURL: String {
+        ProviderRuntimeGate.normalizedProviderBaseURL(storedBaseURL) ?? ""
+    }
+
     private var normalizedStoredSecretAccountAlias: String {
-        ProviderSettingsPersistence.normalizedAccountAlias(storedSecretAccountAlias)
+        ProviderSettingsPersistence.migratedStoredAccountAlias(
+            lifecycleStateRawValue: secretLifecycleStateRawValue,
+            storedAccountAlias: storedSecretAccountAlias,
+            currentAccountAlias: apiKeychainAccountAlias
+        ) ?? ""
     }
 
     private var hasStoredSecretForCurrentAlias: Bool {
@@ -96,7 +106,13 @@ struct ProviderSettingsPane: View {
     private var credentialFeedback: SettingsFeedbackDescriptor? {
         switch cancelledAliasMigrationRecoveryNoticeState {
         case .absent:
-            return nil
+            return credentialSaveFailureAlias.map { alias in
+                SettingsFeedbackDescriptor(
+                    kind: .error,
+                    title: L10n.string("settings.providerCredentialSaveFailed.title"),
+                    detail: L10n.format("settings.providerCredentialSaveFailed.detail", alias)
+                )
+            }
         case let .valid(notice):
             return SettingsFeedbackDescriptor(
                 kind: .warning,
@@ -120,6 +136,10 @@ struct ProviderSettingsPane: View {
             ?? normalizedStoredSecretAccountAlias
     }
 
+    private var connectionDestination: String {
+        URL(string: apiBaseURL)?.host ?? apiBaseURL
+    }
+
     private var openAITestConnectionReady: Bool {
         !apiKeychainAccountAlias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !apiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -129,8 +149,9 @@ struct ProviderSettingsPane: View {
 
     private var canRunOpenAITestConnection: Bool {
         openAITestConnectionReady
-            && externalTransferGranted
+            && confirmedConnectionTestAuthorization != nil
             && !isRunningConnectionTest
+            && !isRunningUserSecretGate
     }
 
     private var connectionConfigurationFingerprint: ProviderConnectionConfigurationFingerprint {
@@ -148,17 +169,6 @@ struct ProviderSettingsPane: View {
                 kind: .information,
                 title: L10n.string("settings.providerConnectionTesting.title"),
                 detail: L10n.string("settings.providerConnectionTesting.detail")
-            )
-        }
-        if externalTransferRevocationPersistenceFailed {
-            return SettingsFeedbackDescriptor(
-                kind: .error,
-                title: L10n.string(
-                    "settings.providerExternalTransferRevocationFailed.title"
-                ),
-                detail: L10n.string(
-                    "settings.providerExternalTransferRevocationFailed.detail"
-                )
             )
         }
         guard let result = providerStore.openAIConnectionLastResult else {
@@ -223,22 +233,11 @@ struct ProviderSettingsPane: View {
                 )
             }
             .onChange(of: connectionConfigurationFingerprint) { _, fingerprint in
-                connectionTestTask?.cancel()
-                activeConnectionTestID = nil
-                isRunningConnectionTest = false
+                cleanupConnectionTestForRouteExit()
                 providerStore.activateOpenAIConnectionConfiguration(fingerprint)
                 synchronizeExternalTransferGrant()
             }
             .onAppear {
-                apiBaseURL = ProviderSettingsPersistence.storedProviderBaseURL()
-                if let migratedAlias = ProviderSettingsPersistence
-                    .migratedStoredAccountAlias(
-                        lifecycleStateRawValue: secretLifecycleStateRawValue,
-                        storedAccountAlias: storedSecretAccountAlias,
-                        currentAccountAlias: apiKeychainAccountAlias
-                    ) {
-                    storedSecretAccountAlias = migratedAlias
-                }
                 restoreProviderDetailsDraftIfNeeded()
                 synchronizeExternalTransferGrant()
                 restoreDetailsFocusIfRequested()
@@ -315,6 +314,7 @@ struct ProviderSettingsPane: View {
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedDetailsField, equals: .accountAlias)
                     .accessibilityIdentifier(ProviderDetailsFocusField.accountAlias.rawValue)
+                    .disabled(isRunningUserSecretGate)
             }
 
             SettingsRowDivider()
@@ -361,6 +361,7 @@ struct ProviderSettingsPane: View {
             ) {
                 SecureField(L10n.string("settings.providerSecretCandidatePlaceholder"), text: $secretCandidate)
                     .textFieldStyle(.roundedBorder)
+                    .disabled(isRunningUserSecretGate)
             }
 
             SettingsRowDivider()
@@ -374,6 +375,7 @@ struct ProviderSettingsPane: View {
                     isOn: $providerUserSecretStoreConfirmed
                 )
                 .labelsHidden()
+                .disabled(isRunningUserSecretGate)
             }
 
             SettingsRowDivider()
@@ -383,22 +385,32 @@ struct ProviderSettingsPane: View {
                 detail: secretLifecycleState.localizedTitle
             ) {
                 Button {
+                    guard canStoreProviderUserSecret, !isRunningUserSecretGate else { return }
+                    let alias = ProviderSettingsPersistence.normalizedAccountAlias(
+                        apiKeychainAccountAliasDraft
+                    )
                     let secret = secretCandidate
                     let previousAlias = normalizedStoredSecretAccountAlias
                     isRunningUserSecretGate = true
+                    credentialSaveFailureAlias = nil
+                    cleanupConnectionTestForRouteExit()
                     Task { @MainActor in
                         let outcome = await appModel.performProviderUserSecretGate(
                             action: .saveOrReplace,
-                            accountAlias: apiKeychainAccountAliasDraft,
+                            accountAlias: alias,
                             secretCandidate: secret,
                             replacingAccountAlias: previousAlias.isEmpty ? nil : previousAlias
                         )
                         if outcome.operationSucceeded,
                            outcome.lifecycleRawValue == ProviderSecretLifecycleState.userSecretStored.rawValue {
-                            commitStoredProviderAccountAlias(apiKeychainAccountAliasDraft, lifecycleRawValue: outcome.lifecycleRawValue)
+                            apiKeychainAccountAliasDraft = alias
+                            synchronizeExternalTransferGrant()
+                            cacheProviderDetailsDraft()
+                            secretCandidate = ""
+                            providerUserSecretStoreConfirmed = false
+                        } else {
+                            credentialSaveFailureAlias = alias
                         }
-                        secretCandidate = ""
-                        providerUserSecretStoreConfirmed = false
                         isRunningUserSecretGate = false
                     }
                 } label: {
@@ -413,6 +425,7 @@ struct ProviderSettingsPane: View {
                     } label: {
                         Label(L10n.string("settings.providerUserSecretDelete"), systemImage: "trash")
                     }
+                    .disabled(isRunningUserSecretGate)
                 }
             }
 
@@ -423,17 +436,26 @@ struct ProviderSettingsPane: View {
         }
 
         SettingsSection(title: L10n.string("settings.providerConnection")) {
-            SettingsToggleRow(
+            SettingsFormRow(
                 title: L10n.string("settings.openAITestConnectionConfirmExternalTransfer"),
-                detail: L10n.string(
-                    "translation.services.profile.externalDataNotice"
-                ),
-                isOn: Binding(
-                    get: { externalTransferGranted },
-                    set: setExternalTransferGranted
+                detail: openAITestConnectionReady
+                    ? L10n.format("settings.providerOneTimeTest.detail", connectionDestination)
+                    : nil
+            ) {
+                SettingsCheckbox(
+                    L10n.string("settings.openAITestConnectionConfirmExternalTransfer"),
+                    isOn: Binding(
+                        get: { confirmedConnectionTestAuthorization != nil },
+                        set: { confirmed in
+                            confirmedConnectionTestAuthorization = confirmed
+                                ? ProviderOneTimeConnectionTestAuthorization()
+                                : nil
+                        }
+                    )
                 )
-            )
-            .disabled(!openAITestConnectionReady && !externalTransferGranted)
+                .labelsHidden()
+            }
+            .disabled(!openAITestConnectionReady || isRunningConnectionTest || isRunningUserSecretGate)
 
             SettingsRowDivider()
 
@@ -442,6 +464,10 @@ struct ProviderSettingsPane: View {
                 detail: openAITestConnectionReady ? L10n.string("settings.openAITestConnectionLastResult") : L10n.string("settings.openAITestConnectionUnavailable")
             ) {
                 Button {
+                    guard canRunOpenAITestConnection,
+                          let authorization = confirmedConnectionTestAuthorization else { return }
+                    confirmedConnectionTestAuthorization = nil
+                    guard authorization.isCurrent() else { return }
                     let fingerprint = connectionConfigurationFingerprint
                     let testID = UUID()
                     connectionTestTask?.cancel()
@@ -450,15 +476,18 @@ struct ProviderSettingsPane: View {
                     isRunningConnectionTest = true
                     connectionTestTask = Task { @MainActor in
                         await appModel.runOpenAIConnectionTest(
-                            baseURL: apiBaseURL,
-                            modelName: apiModelName,
-                            keychainAccountAlias: apiKeychainAccountAlias,
-                            configurationFingerprint: fingerprint
+                            baseURL: fingerprint.baseURL,
+                            modelName: fingerprint.modelName,
+                            keychainAccountAlias: fingerprint.keychainAccountAlias,
+                            configurationFingerprint: fingerprint,
+                            oneTimeAuthorization: authorization
                         )
                         guard !Task.isCancelled, activeConnectionTestID == testID else {
                             return
                         }
                         isRunningConnectionTest = false
+                        activeConnectionTestID = nil
+                        connectionTestTask = nil
                     }
                 } label: {
                     Label(L10n.string("settings.openAITestConnectionRun"), systemImage: "network")
@@ -469,6 +498,27 @@ struct ProviderSettingsPane: View {
             SettingsRowDivider()
 
             SettingsFeedbackSlot(feedback: connectionFeedback)
+        }
+
+        SettingsSection(title: L10n.string("settings.providerTranslationTransfer.title")) {
+            SettingsToggleRow(
+                title: L10n.string("settings.providerTranslationTransfer.toggle"),
+                detail: openAITestConnectionReady
+                    ? L10n.format("settings.providerTranslationTransfer.detail", connectionDestination)
+                    : L10n.string("settings.providerTranslationTransfer.noDestination"),
+                isOn: Binding(
+                    get: { externalTransferGranted },
+                    set: setExternalTransferGranted
+                )
+            )
+            .disabled((!openAITestConnectionReady && !externalTransferGranted)
+                || isRunningUserSecretGate)
+            if openAITestConnectionReady, !externalTransferGranted {
+                SettingsSectionNote(text: L10n.string(
+                    "settings.providerTranslationTransfer.reauthorization"
+                ))
+            }
+            SettingsFeedbackSlot(feedback: externalTransferFeedback)
         }
 
         BlocksPluginUISlotHost(
@@ -517,21 +567,13 @@ struct ProviderSettingsPane: View {
             secretCandidate: secretCandidate
         )
         if outcome.operationSucceeded {
-            secretLifecycleStateRawValue = outcome.lifecycleRawValue
-        }
-        if outcome.operationSucceeded,
-           action == .deleteStored,
-           outcome.lifecycleRawValue
-            == ProviderSecretLifecycleState.userSecretDeletedVerified.rawValue {
-            storedSecretAccountAlias = ""
-        }
-        if outcome.operationSucceeded {
             synchronizeExternalTransferGrant()
         }
         isRunningUserSecretGate = false
     }
 
     private func saveProviderBaseURLDraft() {
+        guard apiBaseURLDraft != apiBaseURL else { return }
         guard let savedBaseURL = ProviderSettingsPersistence.saveProviderBaseURL(
             apiBaseURLDraft
         ) else {
@@ -540,17 +582,16 @@ struct ProviderSettingsPane: View {
             return
         }
         baseURLValidationFailed = false
-        apiBaseURL = savedBaseURL
         apiBaseURLDraft = savedBaseURL
         cacheProviderDetailsDraft()
     }
 
     private func saveProviderModelNameDraft() {
+        guard apiModelNameDraft != apiModelName else { return }
         guard let savedModelName = ProviderSettingsPersistence
             .saveProviderModelName(apiModelNameDraft) else {
             return
         }
-        apiModelName = savedModelName
         apiModelNameDraft = savedModelName
         synchronizeExternalTransferGrant()
         cacheProviderDetailsDraft()
@@ -654,36 +695,28 @@ struct ProviderSettingsPane: View {
         apiKeychainAccountAliasDraft = apiKeychainAccountAlias
     }
 
-    private func commitStoredProviderAccountAlias(
-        _ alias: String,
-        lifecycleRawValue: String
-    ) {
-        guard let savedAlias = ProviderSettingsPersistence.saveProviderAccountAlias(alias) else {
-            return
-        }
-        apiKeychainAccountAlias = savedAlias
-        apiKeychainAccountAliasDraft = savedAlias
-        storedSecretAccountAlias = savedAlias
-        secretLifecycleStateRawValue = lifecycleRawValue
-        synchronizeExternalTransferGrant()
-        cacheProviderDetailsDraft()
-    }
-
     private func cleanupConnectionTestForRouteExit() {
         connectionTestTask?.cancel()
         connectionTestTask = nil
         activeConnectionTestID = nil
         isRunningConnectionTest = false
+        confirmedConnectionTestAuthorization = nil
         providerStore.deactivateOpenAIConnectionConfiguration()
     }
 
     private func setExternalTransferGranted(_ isGranted: Bool) {
+        externalTransferFeedback = nil
         guard isGranted else {
             let durablyRevoked = ProviderSettingsPersistence
                 .revokeExternalTransferGrant()
             externalTransferGranted = false
-            externalTransferRevocationPersistenceFailed = !durablyRevoked
-            cleanupConnectionTestForRouteExit()
+            if !durablyRevoked {
+                externalTransferFeedback = SettingsFeedbackDescriptor(
+                    kind: .error,
+                    title: L10n.string("settings.providerExternalTransferRevocationFailed.title"),
+                    detail: L10n.string("settings.providerExternalTransferRevocationFailed.detail")
+                )
+            }
             return
         }
         let authorizationIntent = ProviderSettingsPersistence
@@ -696,25 +729,18 @@ struct ProviderSettingsPane: View {
                   authorizationIntent: authorizationIntent
               ) else {
             externalTransferGranted = false
+            externalTransferFeedback = SettingsFeedbackDescriptor(
+                kind: .error,
+                title: L10n.string("settings.providerTranslationTransfer.saveFailed"),
+                detail: L10n.string("settings.providerTranslationTransfer.saveFailed.detail")
+            )
             return
         }
-        externalTransferRevocationPersistenceFailed = false
         externalTransferGranted = true
     }
 
     private func synchronizeExternalTransferGrant() {
-        let target = ProviderSettingsPersistence
-            .currentExternalTransferTarget()
-        if let grant = ProviderSettingsPersistence.externalTransferGrant(),
-           grant.target != target {
-            externalTransferRevocationPersistenceFailed =
-                !ProviderSettingsPersistence.revokeExternalTransferGrant()
-        }
-        externalTransferGranted = target.map {
-            ProviderSettingsPersistence.isExternalTransferAuthorized(
-                target: $0
-            )
-        } ?? false
+        externalTransferGranted = ProviderSettingsPersistence.hasCurrentExternalTransferGrant()
     }
 
 }

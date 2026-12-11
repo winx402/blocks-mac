@@ -77,19 +77,20 @@ public final class ClipboardTagRepository {
         return tag
     }
 
-    public func loadTags() throws -> [ClipboardTag] {
+    public func loadTags(includingDisabledScreenshot: Bool = false) throws -> [ClipboardTag] {
         try ensureFavoriteTag()
         try ensureScreenshotTag()
         return try database.connection.withStatement(
             """
             SELECT id, display_name, normalized_name, color_token, sort_order, built_in_kind, is_enabled, content_revision, created_at, updated_at
             FROM clipboard_tags
-            WHERE is_enabled = 1
+            WHERE is_enabled = 1 OR (id = ? AND ?)
             ORDER BY
                 CASE WHEN built_in_kind = 'favorite' THEN 0 ELSE 1 END,
                 sort_order ASC,
                 display_name ASC
-            """
+            """,
+            bindings: [.string(Self.screenshotTagID), .bool(includingDisabledScreenshot)]
         ) { statement in
             var tags: [ClipboardTag] = []
             while try statement.step() {

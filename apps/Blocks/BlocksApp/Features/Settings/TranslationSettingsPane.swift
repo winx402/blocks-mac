@@ -405,16 +405,13 @@ private struct TranslationServiceProfileEditorRequest: Identifiable {
     let id = UUID()
     let profile: TranslationServiceProfile?
     let fixedTemplateID: TranslationServiceTemplateID?
-    let saveAndEnable: Bool
 
     init(
         profile: TranslationServiceProfile?,
-        fixedTemplateID: TranslationServiceTemplateID? = nil,
-        saveAndEnable: Bool = false
+        fixedTemplateID: TranslationServiceTemplateID? = nil
     ) {
         self.profile = profile
         self.fixedTemplateID = fixedTemplateID
-        self.saveAndEnable = saveAndEnable
     }
 }
 
@@ -561,6 +558,8 @@ struct TranslationSettingsPane: View {
         TranslationServiceProfileEditorRequest?
     @State private var serviceProfilePendingDeletion:
         TranslationServiceProfile?
+    @State private var serviceProfilePendingTest: TranslationServiceProfile?
+    @State private var serviceProfileTestingIDs: Set<String> = []
     @State private var openAIServiceEditorPresented = false
     @State private var selectionHelperSetupPresented = false
     @State private var communityServicePendingEnable:
@@ -687,20 +686,22 @@ struct TranslationSettingsPane: View {
                 TranslationServiceProfileEditorSheet(
                     existingProfile: request.profile,
                     fixedTemplateID: request.fixedTemplateID,
-                    saveAndEnable: request.saveAndEnable,
-                    onSaved: { profile in
-                        serviceProfileFeedbacks[profile.id] =
-                            request.saveAndEnable
-                                ? .warning(
-                                    L10n.string(
-                                        "translation.services.profile.enabledNotValidated"
-                                    )
+                    onSaved: { profile, shouldEnable in
+                        let isEnabled = translationStore.enabledServiceIDs.contains(
+                            profile.serviceID
+                        )
+                        if shouldEnable && !isEnabled {
+                            serviceProfileFeedbacks[profile.id] = .warning(
+                                L10n.string("translation.services.profile.savedEnableFailed")
+                            )
+                        } else {
+                            serviceProfileFeedbacks[profile.id] = .success(
+                                L10n.string(isEnabled
+                                    ? "translation.services.profile.enabledNotValidated"
+                                    : "translation.services.profile.savedNotValidated"
                                 )
-                                : .success(
-                                    L10n.string(
-                                        "translation.services.profile.testSucceeded"
-                                    )
-                                )
+                            )
+                        }
                     }
                 )
                 .environmentObject(translationStore)
@@ -751,8 +752,33 @@ struct TranslationSettingsPane: View {
             }
     }
 
-    private var contentWithCommunityConfirmation: some View {
+    private var contentWithProfileTestConfirmation: some View {
         contentWithServiceProfileDialog
+            .confirmationDialog(
+                L10n.string("translation.services.profile.test"),
+                isPresented: Binding(
+                    get: { serviceProfilePendingTest != nil },
+                    set: { if !$0 { serviceProfilePendingTest = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: serviceProfilePendingTest
+            ) { profile in
+                Button(L10n.string("translation.services.profile.test")) {
+                    testServiceProfile(profile)
+                }
+                Button(L10n.string("common.cancel"), role: .cancel) {}
+            } message: { profile in
+                Text(L10n.format(
+                    "translation.services.profile.testDisclosure",
+                    TranslationServiceTemplateCatalog.descriptor(
+                        for: profile.templateID
+                    )?.transmitsDataTo ?? profile.displayName
+                ))
+            }
+    }
+
+    private var contentWithCommunityConfirmation: some View {
+        contentWithProfileTestConfirmation
             .alert(
                 L10n.string(
                     "translation.community.confirmation.title"
@@ -914,8 +940,7 @@ struct TranslationSettingsPane: View {
                 Button {
                     serviceProfileEditor =
                         TranslationServiceProfileEditorRequest(
-                            profile: nil,
-                            saveAndEnable: false
+                            profile: nil
                         )
                 } label: {
                     Label(
@@ -1184,8 +1209,9 @@ struct TranslationSettingsPane: View {
                         "translation.services.profile.test"
                     )
                 ) {
-                    testServiceProfile(profile)
+                    serviceProfilePendingTest = profile
                 }
+                .disabled(serviceProfileTestingIDs.contains(profile.id))
 
                 BlocksCompactIconButton(
                     systemImage: "gearshape",
@@ -1451,7 +1477,7 @@ struct TranslationSettingsPane: View {
                     "translation.languageResources.system.title"
                 ),
                 detail: L10n.string(
-                    "translation.languageResources.system.detail"
+                    "translation.languageResources.systemAvailability.detail"
                 )
             ) {
                 Button(
@@ -1490,7 +1516,7 @@ struct TranslationSettingsPane: View {
         ) {
             SettingsNavigationRow(
                 title: L10n.string("translation.languageResources.title"),
-                detail: L10n.string("translation.languageResources.system.detail"),
+                detail: L10n.string("translation.languageResources.systemAvailability.detail"),
                 value: String(languagePackPairs.count)
             ) {
                 route = .languageResources
@@ -1807,6 +1833,7 @@ struct TranslationSettingsPane: View {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
+                    .accessibilityHidden(true)
                 Text(languagePackStateTitle(state))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -1814,7 +1841,9 @@ struct TranslationSettingsPane: View {
         case .downloadable, .failed:
             Button(
                 L10n.string(
-                    "translation.languagePack.download"
+                    state == .downloadable
+                        ? "translation.languagePack.download"
+                        : "translation.languagePack.tryAgain"
                 )
             ) {
                 languagePackController.prepare(
@@ -2128,8 +2157,7 @@ struct TranslationSettingsPane: View {
     ) {
         serviceProfileEditor = TranslationServiceProfileEditorRequest(
             profile: nil,
-            fixedTemplateID: template.id,
-            saveAndEnable: false
+            fixedTemplateID: template.id
         )
     }
 
@@ -2349,12 +2377,15 @@ struct TranslationSettingsPane: View {
 
     private func languagePackDetail(
         _ pair: AppleTranslationLanguagePair
-    ) -> String {
-        let state = languagePackController.states[pair] ?? .checking
-        if case let .failed(message) = state {
+    ) -> String? {
+        switch languagePackController.states[pair] {
+        case let .failed(message):
             return message
+        case .downloadable:
+            return languagePackStateTitle(.downloadable)
+        default:
+            return nil
         }
-        return languagePackStateTitle(state)
     }
 
     private func languagePackStateTitle(
@@ -2409,21 +2440,26 @@ struct TranslationSettingsPane: View {
     private func testServiceProfile(
         _ profile: TranslationServiceProfile
     ) {
-        serviceProfileFeedbacks[profile.id] = nil
+        guard serviceProfileTestingIDs.insert(profile.id).inserted else { return }
+        serviceProfileFeedbacks[profile.id] = .warning(
+            L10n.string("translation.services.profile.testing")
+        )
         Task {
+            defer { serviceProfileTestingIDs.remove(profile.id) }
             do {
                 _ = try await sourceManagementService
                     .testServiceProfile(profile)
+                guard translationStore.serviceProfiles.contains(profile) else { return }
                 serviceProfileFeedbacks[profile.id] = .success(
                     L10n.string(
                         "translation.services.profile.testSucceeded"
                     )
                 )
             } catch {
+                guard translationStore.serviceProfiles.contains(profile) else { return }
                 serviceProfileFeedbacks[profile.id] = .failure(
-                    L10n.string(
-                        "translation.services.profile.testFailed"
-                    )
+                    TranslationErrorPresentation.message(for: error),
+                    title: L10n.string("translation.services.profile.testFailed")
                 )
             }
         }

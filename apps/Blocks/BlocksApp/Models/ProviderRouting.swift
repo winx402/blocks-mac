@@ -205,7 +205,8 @@ struct ProviderExternalTransferTarget: Codable, Equatable, Sendable {
 }
 
 struct ProviderExternalTransferGrant: Codable, Equatable, Sendable {
-    static let currentVersion = 2
+    // Older grants may have been issued by the checkbox labeled as one test.
+    static let currentVersion = 3
 
     let version: Int
     let target: ProviderExternalTransferTarget
@@ -1051,7 +1052,7 @@ enum ProviderSettingsPersistence {
                 _ = revokeExternalTransferGrant(defaults: defaults)
                 return ""
             }
-            defaults.set(normalized, forKey: baseURLKey)
+            if normalized != stored { defaults.set(normalized, forKey: baseURLKey) }
             return normalized
         }
     }
@@ -1235,6 +1236,53 @@ enum ProviderSettingsPersistence {
         ) }
     }
 
+    static func connectionTestScope(
+        defaults: UserDefaults
+    ) -> (target: ProviderExternalTransferTarget, revocationGeneration: UInt64)? {
+        withExternalTransferAdmission {
+            guard !hasPendingCredentialRecovery(defaults: defaults),
+                  let target = currentExternalTransferTarget(defaults: defaults),
+                  let generation = externalTransferWatermark(
+                      forKey: externalTransferRevokedThroughGenerationKey,
+                      defaults: defaults
+                  ),
+                  generation < UInt64.max else {
+                return nil
+            }
+            return (target, generation)
+        }
+    }
+
+    static func hasCurrentExternalTransferGrant(
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        withExternalTransferAdmission {
+            guard !hasPendingCredentialRecovery(defaults: defaults),
+                  let grant = validExternalTransferGrantLocked(defaults: defaults)
+            else { return false }
+            return grant.target == currentExternalTransferTarget(defaults: defaults)
+        }
+    }
+
+    private static func validExternalTransferGrantLocked(
+        defaults: UserDefaults
+    ) -> ProviderExternalTransferGrant? {
+        guard let grant = decodedExternalTransferGrant(defaults: defaults),
+              let storedGeneration = externalTransferWatermark(
+                  forKey: externalTransferGrantGenerationKey,
+                  defaults: defaults
+              ),
+              let revokedThroughGeneration = externalTransferWatermark(
+                  forKey: externalTransferRevokedThroughGenerationKey,
+                  defaults: defaults
+              ),
+              grant.generation == storedGeneration,
+              grant.generation > revokedThroughGeneration else {
+            return nil
+        }
+        return grant
+    }
+
     static func externalTransferGrant(
         defaults: UserDefaults = .standard
     ) -> ProviderExternalTransferGrant? {
@@ -1250,17 +1298,7 @@ enum ProviderSettingsPersistence {
             guard defaults.object(forKey: externalTransferGrantKey) != nil else {
                 return nil
             }
-            guard let grant = decodedExternalTransferGrant(defaults: defaults),
-                  let storedGeneration = externalTransferWatermark(
-                      forKey: externalTransferGrantGenerationKey,
-                      defaults: defaults
-                  ),
-                  let revokedThroughGeneration = externalTransferWatermark(
-                      forKey: externalTransferRevokedThroughGenerationKey,
-                      defaults: defaults
-                  ),
-                  grant.generation == storedGeneration,
-                  grant.generation > revokedThroughGeneration else {
+            guard let grant = validExternalTransferGrantLocked(defaults: defaults) else {
                 retireExternalTransferGrantLocked(defaults: defaults)
                 _ = defaults.synchronize()
                 return nil
@@ -1921,6 +1959,21 @@ enum ProviderSettingsPersistence {
         lifecycleStateRawValue == "user_secret_stored"
             && !savedAccountAlias.isEmpty
             && savedAccountAlias == normalizedAccountAlias(currentAccountAlias)
+    }
+
+    /// A credential mutation is about to use the legacy account identity.
+    /// Ordinary settings reads only resolve the effective alias.
+    static func migrateStoredAccountAliasIfNeeded(defaults: UserDefaults) {
+        withExternalTransferAdmission {
+            let stored = defaults.string(forKey: storedSecretAccountAliasKey) ?? ""
+            if let resolved = migratedStoredAccountAlias(
+                lifecycleStateRawValue: defaults.string(forKey: secretLifecycleStateKey) ?? "",
+                storedAccountAlias: stored,
+                currentAccountAlias: defaults.string(forKey: accountAliasKey) ?? ""
+            ), stored != resolved {
+                defaults.set(resolved, forKey: storedSecretAccountAliasKey)
+            }
+        }
     }
 
     static func migratedStoredAccountAlias(

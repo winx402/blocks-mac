@@ -5,61 +5,105 @@ struct FeedbackComposerView: View {
     var report: FeedbackReport? = nil
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var controller = FeedbackController.shared
-    @State private var title = ""
-    @State private var bodyText = ""
-    @State private var preview: FeedbackPreview?
-    @State private var previewAccount = ""
+    @State private var draft = FeedbackComposerDraft()
     @State private var validationFailed = false
 
     var body: some View {
         SettingsSheetScaffold(title: L10n.string("feedback.manual.title"), detail: L10n.string("feedback.consent.public")) {
-            SettingsReadOnlyRow(title: FeedbackPolicy.repositoryURL,
-                                detail: L10n.format("feedback.consent.account", previewAccount.isEmpty ? controller.account ?? L10n.string("feedback.account.none") : previewAccount))
-            if let preview {
+            SettingsFormRow(
+                title: FeedbackPolicy.repositoryURL,
+                detail: L10n.format("feedback.consent.account",
+                    draft.confirmation?.account ?? controller.account ?? L10n.string("feedback.account.none"))
+            ) {
+                Button(L10n.string("feedback.refreshAccount")) {
+                    draft.invalidatePreview()
+                    validationFailed = false
+                    Task { await controller.refreshComposerAccount() }
+                }
+                .disabled(controller.isBusy || controller.issueURL != nil)
+            }
+            if let preview = draft.confirmation?.preview {
                 SettingsReadOnlyRow(title: preview.title, detail: preview.body)
+            } else if let report {
+                SettingsReadOnlyRow(title: report.publicTitle, detail: report.publicBody)
             } else {
-                SettingsTextFieldRow(title: L10n.string("feedback.composer.title"), detail: nil, text: $title)
+                SettingsTextFieldRow(title: L10n.string("feedback.composer.title"), detail: nil, text: $draft.title)
                 SettingsReadOnlyRow(title: L10n.string("feedback.composer.body"), detail: L10n.string("feedback.manual.detail"))
-                TextEditor(text: $bodyText)
+                TextEditor(text: $draft.body)
                     .font(.body)
                     .accessibilityLabel(L10n.string("feedback.composer.body"))
                     .frame(minHeight: SettingsLayout.rowMinHeight * 3)
             }
-            SettingsFeedbackSlot(feedback: SettingsFeedbackDescriptor(kind: validationFailed ? .warning : .information,
-                title: L10n.string("feedback.section"), detail: validationFailed ? L10n.string("feedback.status.credential") : controller.statusText))
+            SettingsFeedbackSlot(feedback: validationFailed ? SettingsFeedbackDescriptor(kind: .warning,
+                title: L10n.string("feedback.section"), detail: L10n.string("feedback.status.credential")) : controller.composerFeedback)
             if let url = controller.issueURL, let destination = URL(string: url) {
                 Link(L10n.string("feedback.openIssue"), destination: destination)
             }
         } actions: {
             Button(L10n.string("feedback.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                .disabled(controller.isBusy)
-            if preview != nil {
+                .disabled(controller.isBusy && controller.composerStatusCode != "checking_account")
+            if let confirmation = draft.confirmation {
                 if report == nil {
-                    Button(L10n.string("feedback.edit")) { preview = nil }.disabled(controller.isBusy)
+                    Button(L10n.string("feedback.edit")) { draft.invalidatePreview() }
+                        .disabled(controller.isBusy || controller.issueURL != nil)
                 }
                 Button(L10n.string("feedback.submitPublic")) {
-                    guard !previewAccount.isEmpty else { return }
-                    if let report { controller.submitLatest(id: report.id, expectedAccount: previewAccount) }
-                    else { controller.create(title: title, body: bodyText, expectedAccount: previewAccount) }
+                    guard let account = confirmation.account, account == controller.account else { return }
+                    if let report { controller.submitLatest(id: report.id, expectedAccount: account) }
+                    else { controller.create(title: draft.title, body: draft.body, expectedAccount: account) }
                 }
-                .disabled(controller.isBusy || previewAccount.isEmpty || controller.issueURL != nil)
+                .disabled(controller.isBusy || confirmation.account == nil
+                    || confirmation.account != controller.account || controller.issueURL != nil)
             } else {
                 Button(L10n.string("feedback.preview")) {
-                    do {
-                        preview = try FeedbackService().manualPreview(title: title, body: bodyText)
-                        previewAccount = controller.account ?? ""
-                        validationFailed = false
-                    } catch { validationFailed = true }
+                    showPreview()
                 }
-                .disabled(controller.isBusy || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(controller.isBusy
+                    || (report == nil && draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
         .onAppear {
             controller.prepareComposer()
-            if let report {
-                preview = FeedbackPreview(title: report.publicTitle, body: report.publicBody)
-                previewAccount = controller.account ?? ""
+            if report != nil { showPreview() }
+        }
+        .onChange(of: controller.composerStatusCode) { _, code in
+            if code == "account_changed" || code == "authentication_required" || code == "gh_missing" {
+                draft.invalidatePreview()
             }
         }
+    }
+
+    private func showPreview() {
+        do {
+            let preview: FeedbackPreview
+            if let report {
+                preview = FeedbackPreview(title: report.publicTitle, body: report.publicBody)
+            } else {
+                preview = try controller.preview(title: draft.title, body: draft.body)
+            }
+            draft.confirm(preview, account: controller.account)
+            validationFailed = false
+        } catch {
+            validationFailed = true
+        }
+    }
+}
+
+struct FeedbackComposerDraft {
+    struct Confirmation {
+        let preview: FeedbackPreview
+        let account: String?
+    }
+
+    var title = ""
+    var body = ""
+    private(set) var confirmation: Confirmation?
+
+    mutating func confirm(_ preview: FeedbackPreview, account: String?) {
+        confirmation = Confirmation(preview: preview, account: account)
+    }
+
+    mutating func invalidatePreview() {
+        confirmation = nil
     }
 }

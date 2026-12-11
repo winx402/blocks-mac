@@ -509,9 +509,7 @@ enum ShortcutBindingStore {
         guard command.quickPasteIndex == nil else {
             return
         }
-        var binding = binding(for: command, userDefaults: userDefaults)
-        binding.enabled = enabled
-        save(binding, userDefaults: userDefaults)
+        userDefaults.set(enabled, forKey: enabledKey(for: command))
     }
 
     static func restoreDefault(for command: ShortcutCommand, userDefaults: UserDefaults = .standard) {

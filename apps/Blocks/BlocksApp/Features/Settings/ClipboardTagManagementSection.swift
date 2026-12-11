@@ -5,7 +5,6 @@ import SwiftUI
 
 struct ClipboardTagManagementSection: View {
     @ObservedObject var tagStore: ClipboardTagStore
-    let onOpenScreenshotSettings: () -> Void
     @Binding var newTagName: String
     @State private var settingsTagFrames: [String: CGRect] = [:]
     @State private var settingsDraggedTagID: String?
@@ -23,6 +22,15 @@ struct ClipboardTagManagementSection: View {
 
     private var ordinaryTags: [ClipboardTag] {
         tagStore.tags.filter { !$0.isFavorite }
+    }
+
+    private var settingsTagRows: [ClipboardTag] {
+        var rows = ordinaryTags
+        if let screenshot = tagStore.screenshotTag, !screenshot.isEnabled {
+            let insertionIndex = rows.firstIndex { $0.sortOrder >= screenshot.sortOrder } ?? rows.endIndex
+            rows.insert(screenshot, at: insertionIndex)
+        }
+        return rows
     }
 
     private var ordinaryTagIDs: [String] {
@@ -69,23 +77,34 @@ struct ClipboardTagManagementSection: View {
 
                 settingsTagDropInsertionIndicator(afterTagID: nil)
 
-                ForEach(ordinaryTags) { tag in
+                ForEach(settingsTagRows) { tag in
                     settingsTagRow(tag)
                         .background(settingsTagFramePreference(tagID: tag.id))
-                        .simultaneousGesture(settingsTagPointerGesture(tag: tag))
+                        .simultaneousGesture(
+                            settingsTagPointerGesture(tag: tag),
+                            including: tag.isEnabled ? .all : .none
+                        )
                         .contextMenu {
                             settingsTagContextMenu(for: tag)
                         }
-                        .accessibilityAction(named: Text(L10n.string("settings.clipboardTagsMoveUp"))) {
-                            moveSettingsTagUp(tag)
-                        }
-                        .accessibilityAction(named: Text(L10n.string("settings.clipboardTagsMoveDown"))) {
-                            moveSettingsTagDown(tag)
+                        .accessibilityActions {
+                            if canMoveSettingsTagUp(tag) {
+                                Button(L10n.string("settings.clipboardTagsMoveUp")) {
+                                    moveSettingsTagUp(tag)
+                                }
+                            }
+                            if canMoveSettingsTagDown(tag) {
+                                Button(L10n.string("settings.clipboardTagsMoveDown")) {
+                                    moveSettingsTagDown(tag)
+                                }
+                            }
                         }
 
-                    settingsTagDropInsertionIndicator(afterTagID: tag.id)
+                    if tag.isEnabled {
+                        settingsTagDropInsertionIndicator(afterTagID: tag.id)
+                    }
 
-                    if tag.id != ordinaryTags.last?.id {
+                    if tag.id != settingsTagRows.last?.id {
                         SettingsRowDivider()
                     }
                 }
@@ -122,19 +141,18 @@ struct ClipboardTagManagementSection: View {
         .confirmationDialog(
             L10n.string("clipboard.tags.delete.confirmTitle"),
             isPresented: deleteConfirmationPresented,
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible,
+            presenting: pendingDeleteTag
+        ) { tag in
             Button(L10n.string("clipboard.tags.delete"), role: .destructive) {
-                if let pendingDeleteTag {
-                    submitDelete(tagID: pendingDeleteTag.id)
-                }
+                submitDelete(tagID: tag.id)
                 pendingDeleteTag = nil
             }
             Button(L10n.string("common.cancel"), role: .cancel) {
                 pendingDeleteTag = nil
             }
-        } message: {
-            Text(L10n.format("clipboard.tags.delete.confirmMessage", pendingDeleteTag?.displayName ?? ""))
+        } message: { tag in
+            Text(L10n.format("clipboard.tags.delete.confirmMessage", tag.displayName))
         }
     }
 
@@ -153,7 +171,11 @@ struct ClipboardTagManagementSection: View {
             cancelSettingsTagEdit: {
                 cancelSettingsTagEdit()
             },
-            openScreenshotSettings: onOpenScreenshotSettings,
+            screenshotTagEnabled: Binding(
+                get: { tagStore.screenshotTag?.isEnabled ?? tag.isEnabled },
+                set: updateScreenshotTagEnabled
+            ),
+            isSaving: activeTagMutationID != nil,
             deleteTag: {
                 dismissSettingsTagEditOnOutsideTap()
                 return requestDelete(tag)
@@ -264,14 +286,8 @@ struct ClipboardTagManagementSection: View {
     }
 
     private func requestDelete(_ tag: ClipboardTag) -> Bool {
-        guard !tag.isBuiltIn else {
-            return false
-        }
-        if tagUseCount(tag.id) > 0 {
-            pendingDeleteTag = tag
-            return true
-        }
-        submitDelete(tagID: tag.id)
+        guard !tag.isBuiltIn, activeTagMutationID == nil else { return false }
+        pendingDeleteTag = tag
         return true
     }
 
@@ -335,14 +351,6 @@ struct ClipboardTagManagementSection: View {
         }
         clearSettingsTagDragState()
         submitMove(tagID: tag.id, afterTagID: ordinaryTags[index + 1].id)
-    }
-
-    private func tagUseCount(_ tagID: String) -> Int {
-        tagStore.recordTags.values.reduce(into: 0) { count, tags in
-            if tags.contains(where: { $0.id == tagID }) {
-                count += 1
-            }
-        }
     }
 
     private func settingsTagDropInsertionIndicator(afterTagID: String?) -> some View {
@@ -451,6 +459,17 @@ struct ClipboardTagManagementSection: View {
         }
     }
 
+    private func updateScreenshotTagEnabled(_ enabled: Bool) {
+        guard activeTagMutationID == nil else { return }
+        let mutationID = UUID()
+        activeTagMutationID = mutationID
+        Task { @MainActor in
+            await tagStore.setScreenshotTagEnabled(enabled)
+            guard activeTagMutationID == mutationID else { return }
+            activeTagMutationID = nil
+        }
+    }
+
     private func submitDelete(tagID: String) {
         guard activeTagMutationID == nil else { return }
         let mutationID = UUID()
@@ -528,14 +547,15 @@ private struct ClipboardTagRow: View {
     let beginSettingsTagEdit: () -> Void
     let commitSettingsTagEdit: () -> Void
     let cancelSettingsTagEdit: () -> Void
-    let openScreenshotSettings: () -> Void
+    @Binding var screenshotTagEnabled: Bool
+    let isSaving: Bool
     let deleteTag: () -> Bool
     var body: some View {
         SettingsCustomLabelRow(
             detail: tag.isFavorite
                 ? L10n.string("settings.clipboardTagsFavoriteDetail")
                 : tag.isScreenshot
-                    ? L10n.string("settings.clipboardTagsScreenshotDetail")
+                    ? L10n.string("clipboard.tags.screenshot.automatic.detail")
                     : L10n.string("settings.clipboardTagsOrdinaryDetail"),
             label: {
                 tagIdentity
@@ -544,15 +564,11 @@ private struct ClipboardTagRow: View {
             HStack(spacing: 8) {
                 if tag.isBuiltIn {
                     if tag.isScreenshot {
-                        Button(action: openScreenshotSettings) {
-                            HStack(spacing: 4) {
-                                Text(L10n.string("clipboard.tags.screenshot.openSettings"))
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                        }
-                        .buttonStyle(.link)
-                        .help(L10n.string("clipboard.tags.screenshot.openSettings"))
+                        SettingsBooleanSwitch(
+                            L10n.string("clipboard.tags.screenshot.automatic"),
+                            isOn: $screenshotTagEnabled
+                        )
+                        .disabled(isSaving)
                     } else {
                         Text(L10n.string("settings.clipboardTagsBuiltIn"))
                             .font(.caption.weight(.medium))
@@ -568,6 +584,7 @@ private struct ClipboardTagRow: View {
                         commitSettingsTagEdit()
                         _ = deleteTag()
                     }
+                    .disabled(isSaving)
                 }
             }
         }

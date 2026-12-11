@@ -8,7 +8,7 @@ import Combine
 final class MenuBarController: NSObject, ObservableObject, NSMenuDelegate {
     private enum Command: Int {
         case screenshot, clipboard, translation, translationScreenshot
-        case toggleRecorder, showMainWindow, settings, checkForUpdates, quit
+        case toggleRecorder, showMainWindow, settings, checkForUpdates, quit, devices
     }
 
     @Published private(set) var isVisible = true
@@ -65,6 +65,7 @@ final class MenuBarController: NSObject, ObservableObject, NSMenuDelegate {
 
         add(.screenshot, L10n.string("menu.screenshot"), "camera.viewfinder", to: menu)
         add(.clipboard, L10n.string("menu.clipboard"), "doc.on.clipboard", to: menu)
+        add(.devices, L10n.string("devices.section.title"), "desktopcomputer", to: menu)
         add(.translation, L10n.string("menu.translation"), "character.book.closed", to: menu)
         add(.translationScreenshot, L10n.string("translation.screenshot.menu"), "viewfinder", to: menu)
         menu.addItem(.separator())
@@ -117,6 +118,8 @@ final class MenuBarController: NSObject, ObservableObject, NSMenuDelegate {
             appModel.toggleClipboardRecorderPaused()
             appModel.showClipboardHistory()
             appModel.openMainWindow(section: .clipboardSettings)
+        case .devices:
+            appModel.openMainWindow(section: .devices)
         case .showMainWindow:
             appModel.openMainWindow(section: appModel.selectedSection)
         case .settings:

@@ -63,47 +63,70 @@ final class PrivacyCaptureAdmissionGate: @unchecked Sendable {
     }
 }
 
+protocol PrivacyPolicyStoring: Sendable {
+    func snapshot() throws -> PrivacyPolicySnapshot
+    func savePolicy(subject: PrivacyPolicySubject, policy: PrivacyPolicyStatus) throws
+}
+
+extension PrivacyPolicyRepository: PrivacyPolicyStoring {
+    func savePolicy(subject: PrivacyPolicySubject, policy: PrivacyPolicyStatus) throws {
+        try applyPolicy(subject: subject, policy: policy)
+    }
+}
+
 @MainActor
 final class PrivacyStore: ObservableObject {
+    struct PolicyCommand: Identifiable {
+        let id = UUID()
+        let subject: PrivacyPolicySubject
+        let policy: PrivacyPolicyStatus
+        let appID: String
+        let affectedApps: [PrivacyAppInstance]
+    }
+
     @Published private(set) var apps: [PrivacyAppInstance] = []
     @Published private(set) var policySnapshot = PrivacyPolicySnapshot()
     @Published private(set) var capturePolicyAvailability: PrivacyPolicyAvailability = .loading
     @Published private(set) var privacyCaptureAuthorizationGeneration = 0
-    @Published private(set) var mutationState: PrivacyPolicyMutationState = .pending
-    @Published private(set) var mutationSubjectID: String?
-    @Published private(set) var lastErrorCode: String?
+    @Published private(set) var isScanningApps = false
+    @Published private(set) var appScanFailed = false
+    @Published private(set) var pendingConfirmation: PolicyCommand?
+    @Published private(set) var inFlightMutation: PolicyCommand?
+    @Published private(set) var failedMutation: PolicyCommand?
     @Published var searchQuery = ""
     @Published var policyFilter: PrivacyPolicyStatus?
     @Published var identityFilter: PrivacyIdentityIssue?
 
-    private struct PendingMutation {
-        let subject: PrivacyPolicySubject
-        let policy: PrivacyPolicyStatus
-        let appID: String
-    }
-
-    private let repository: PrivacyPolicyRepository?
+    private var repository: (any PrivacyPolicyStoring)?
+    private let openRepository: (@Sendable () throws -> any PrivacyPolicyStoring)?
     private let scanner: PrivacyAppScanning
     private let iconProvider: AppIconProviding
     private var hasLoadedApps = false
-    private var lastValidPolicySnapshot: PrivacyPolicySnapshot?
-    private var pendingMutation: PendingMutation?
+    private var scannedAppsByBundleID: [String: [PrivacyAppInstance]] = [:]
     private var scanRequestID: UUID?
-    private var snapshotRequestID: UUID?
-    private var mutationRequestID: UUID?
-    private var privacyPolicyMutationInFlight = false
     private var scanWorkItem: DispatchWorkItem?
     private let captureAdmissionGate = PrivacyCaptureAdmissionGate()
 
-    init(
-        repository: PrivacyPolicyRepository? = PrivacyStore.makeRepository(),
+    convenience init(
         scanner: PrivacyAppScanning = PrivacyAppScanner(),
         iconProvider: AppIconProviding = SystemAppIconProvider()
+    ) {
+        self.init(repository: nil, scanner: scanner, iconProvider: iconProvider) {
+            try PrivacyPolicyRepository(database: AppDatabase.open())
+        }
+    }
+
+    init(
+        repository: (any PrivacyPolicyStoring)?,
+        scanner: PrivacyAppScanning = PrivacyAppScanner(),
+        iconProvider: AppIconProviding = SystemAppIconProvider(),
+        openRepository: (@Sendable () throws -> any PrivacyPolicyStoring)? = nil
     ) {
         self.repository = repository
         self.scanner = scanner
         self.iconProvider = iconProvider
-        reloadSnapshot()
+        self.openRepository = openRepository
+        loadPolicySnapshot()
     }
 
     var visibleApps: [PrivacyAppInstance] {
@@ -144,7 +167,7 @@ final class PrivacyStore: ObservableObject {
     }
 
     var canCaptureClipboard: Bool {
-        capturePolicyAvailability == .ready && !privacyPolicyMutationInFlight
+        capturePolicyAvailability == .ready && inFlightMutation == nil
     }
 
     var captureAdmissionToken: PrivacyCaptureAdmissionToken? {
@@ -154,28 +177,14 @@ final class PrivacyStore: ObservableObject {
         )
     }
 
-    var canRetryLastMutation: Bool {
-        mutationState == .failed && pendingMutation != nil
-    }
-
-    var localizedErrorMessage: String? {
-        guard let lastErrorCode else {
-            return nil
-        }
-        switch lastErrorCode {
-        case "duplicate_bundle_confirmation_required":
-            return L10n.string("privacy.duplicate.confirm")
-        case "repository_unavailable", "snapshot_failed":
-            return L10n.string("privacy.capturePolicy.unavailable")
-        case "scan_failed", "policy_mutation_failed":
-            return L10n.string("privacy.mutation.failed")
-        default:
-            return L10n.string("privacy.mutation.failed")
-        }
+    var mutationState: PrivacyPolicyMutationState {
+        if inFlightMutation != nil { return .saving }
+        if failedMutation != nil { return .failed }
+        return .pending
     }
 
     func loadAppsIfNeeded() {
-        guard !hasLoadedApps else {
+        guard !hasLoadedApps, !isScanningApps else {
             return
         }
         loadApps()
@@ -183,6 +192,8 @@ final class PrivacyStore: ObservableObject {
 
     func loadApps() {
         scanWorkItem?.cancel()
+        isScanningApps = true
+        appScanFailed = false
         let requestID = UUID()
         scanRequestID = requestID
         let scanner = scanner
@@ -199,16 +210,21 @@ final class PrivacyStore: ObservableObject {
                     guard let self, self.scanRequestID == requestID else {
                         return
                     }
+                    self.scannedAppsByBundleID = Dictionary(
+                        grouping: resolved.filter { $0.bundleIdentifier?.isEmpty == false },
+                        by: { PrivacySubjectResolver.canonicalIdentifier(type: .bundleID, identifier: $0.bundleIdentifier ?? "") }
+                    )
                     self.apps = self.applySnapshot(to: resolved)
                     self.hasLoadedApps = true
-                    self.lastErrorCode = nil
+                    self.isScanningApps = false
                 }
             } catch {
                 DispatchQueue.main.async {
                     guard let self, self.scanRequestID == requestID else {
                         return
                     }
-                    self.lastErrorCode = "scan_failed"
+                    self.isScanningApps = false
+                    self.appScanFailed = true
                 }
             }
         }
@@ -216,135 +232,122 @@ final class PrivacyStore: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async(execute: workItem)
     }
 
-    func reloadSnapshot(completingMutationRequestID: UUID? = nil) {
-        guard let repository else {
-            advancePrivacyCaptureAuthorizationGeneration()
+    func reloadSnapshot() {
+        guard capturePolicyAvailability != .loading, inFlightMutation == nil else { return }
+        loadPolicySnapshot()
+    }
+
+    private func loadPolicySnapshot(completing command: PolicyCommand? = nil) {
+        advancePrivacyCaptureAuthorizationGeneration()
+        capturePolicyAvailability = .loading
+        let existingRepository = repository
+        let openRepository = openRepository
+        guard existingRepository != nil || openRepository != nil else {
             capturePolicyAvailability = .failed
-            lastErrorCode = "repository_unavailable"
             return
         }
 
-        let requestID = UUID()
-        snapshotRequestID = requestID
-        advancePrivacyCaptureAuthorizationGeneration()
-        capturePolicyAvailability = .loading
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, repository] in
-            do {
-                let snapshot = try repository.snapshot()
-                DispatchQueue.main.async {
-                    guard let self, self.snapshotRequestID == requestID else {
-                        return
-                    }
-                    self.lastValidPolicySnapshot = snapshot
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let openedRepository = existingRepository ?? (try? openRepository?())
+            let snapshot = try? openedRepository?.snapshot()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.inFlightMutation?.id == command?.id else { return }
+                self.repository = openedRepository
+                if let snapshot {
                     self.policySnapshot = snapshot
-                    self.capturePolicyAvailability = .ready
-                    if self.mutationRequestID == completingMutationRequestID {
-                        self.privacyPolicyMutationInFlight = false
-                    }
-                    self.advancePrivacyCaptureAuthorizationGeneration()
-                    self.openPrivacyCaptureAdmissionIfAuthorized()
                     self.apps = self.applySnapshot(to: self.apps)
-                    self.lastErrorCode = nil
                 }
-            } catch {
-                DispatchQueue.main.async {
-                    guard let self, self.snapshotRequestID == requestID else {
-                        return
-                    }
-                    if let lastValidPolicySnapshot = self.lastValidPolicySnapshot {
-                        self.policySnapshot = lastValidPolicySnapshot
-                        self.apps = self.applySnapshot(to: self.apps)
-                    }
-                    self.capturePolicyAvailability = .failed
-                    if self.mutationRequestID == completingMutationRequestID {
-                        self.privacyPolicyMutationInFlight = false
-                    }
-                    self.advancePrivacyCaptureAuthorizationGeneration()
-                    self.lastErrorCode = "snapshot_failed"
-                }
+                self.inFlightMutation = nil
+                self.capturePolicyAvailability = snapshot == nil ? .failed : .ready
+                self.advancePrivacyCaptureAuthorizationGeneration()
+                self.openPrivacyCaptureAdmissionIfAuthorized()
             }
         }
     }
 
-    func setPolicy(for app: PrivacyAppInstance, policy: PrivacyPolicyStatus, confirmed: Bool = false) {
-        let subject = PrivacySubjectResolver.subject(from: app)
-        let command = PendingMutation(subject: subject, policy: policy, appID: app.id)
-        let requiresConfirmation = app.bundleIdentifier.map { duplicateBundleCount($0) > 1 } ?? false
-        guard !requiresConfirmation || confirmed else {
-            pendingMutation = command
-            mutationState = .pending
-            mutationSubjectID = app.id
-            lastErrorCode = "duplicate_bundle_confirmation_required"
+    func affectedApps(for app: PrivacyAppInstance) -> [PrivacyAppInstance] {
+        guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else { return [app] }
+        let canonicalID = PrivacySubjectResolver.canonicalIdentifier(type: .bundleID, identifier: bundleID)
+        return scannedAppsByBundleID[canonicalID] ?? [app]
+    }
+
+    func canChoosePolicy(for app: PrivacyAppInstance) -> Bool {
+        guard capturePolicyAvailability == .ready, pendingConfirmation == nil else { return false }
+        guard let inFlight = inFlightMutation else { return true }
+        return inFlight.subject.id != PrivacySubjectResolver.subject(from: app).id
+            && affectedApps(for: app).count > 1
+    }
+
+    func setPolicy(for app: PrivacyAppInstance, policy: PrivacyPolicyStatus) {
+        guard canChoosePolicy(for: app) else { return }
+        let affectedApps = affectedApps(for: app)
+        let command = PolicyCommand(
+            subject: PrivacySubjectResolver.subject(from: app),
+            policy: policy,
+            appID: app.id,
+            affectedApps: affectedApps
+        )
+        if affectedApps.count > 1 {
+            pendingConfirmation = command
+        } else {
+            performMutation(command)
+        }
+    }
+
+    func confirmPendingMutation(id: UUID) {
+        guard canCaptureClipboard, let command = pendingConfirmation, command.id == id else { return }
+        guard let app = apps.first(where: { $0.id == command.appID }),
+              PrivacySubjectResolver.subject(from: app).id == command.subject.id else {
+            pendingConfirmation = nil
             return
         }
+        let currentApps = affectedApps(for: app)
+        if Set(currentApps.map(\.id)) != Set(command.affectedApps.map(\.id)) {
+            pendingConfirmation = PolicyCommand(
+                subject: command.subject,
+                policy: command.policy,
+                appID: command.appID,
+                affectedApps: currentApps
+            )
+            return
+        }
+        pendingConfirmation = nil
         performMutation(command)
     }
 
-    func retryLastMutation() {
-        guard let pendingMutation else {
-            return
-        }
-        performMutation(pendingMutation)
+    func retryLastMutation(id: UUID) {
+        guard canCaptureClipboard, pendingConfirmation == nil,
+              let command = failedMutation, command.id == id else { return }
+        performMutation(command)
     }
 
-    func cancelPendingMutation() {
-        guard mutationState == .pending, pendingMutation != nil else {
-            return
-        }
-        pendingMutation = nil
-        mutationSubjectID = nil
-        mutationState = .cancel
-        lastErrorCode = nil
+    func cancelPendingMutation(id: UUID) {
+        guard pendingConfirmation?.id == id else { return }
+        pendingConfirmation = nil
     }
 
-    func duplicateBundleCount(_ bundleIdentifier: String) -> Int {
-        apps.filter { $0.bundleIdentifier == bundleIdentifier }.count
-    }
-
-    private func performMutation(_ command: PendingMutation) {
-        guard canCaptureClipboard, let repository else {
-            mutationState = .unsupported
-            mutationSubjectID = command.appID
-            lastErrorCode = "repository_unavailable"
-            return
+    private func performMutation(_ command: PolicyCommand) {
+        guard canCaptureClipboard, let repository else { return }
+        inFlightMutation = command
+        if failedMutation?.subject.id == command.subject.id {
+            failedMutation = nil
         }
-
-        let requestID = UUID()
-        mutationRequestID = requestID
-        pendingMutation = command
-        mutationSubjectID = command.appID
-        privacyPolicyMutationInFlight = true
-        mutationState = .saving
         advancePrivacyCaptureAuthorizationGeneration()
-        lastErrorCode = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self, repository] in
             do {
-                _ = try repository.applyPolicy(subject: command.subject, policy: command.policy, dryRun: false)
+                try repository.savePolicy(subject: command.subject, policy: command.policy)
                 DispatchQueue.main.async {
-                    guard let self, self.mutationRequestID == requestID else {
-                        return
-                    }
-                    self.mutationState = .saved
-                    self.lastErrorCode = nil
-                    self.reloadSnapshot(completingMutationRequestID: requestID)
+                    guard let self, self.inFlightMutation?.id == command.id else { return }
+                    self.loadPolicySnapshot(completing: command)
                 }
             } catch {
                 DispatchQueue.main.async {
-                    guard let self, self.mutationRequestID == requestID else {
-                        return
-                    }
-                    self.mutationState = .failed
-                    self.privacyPolicyMutationInFlight = false
-                    if let lastValidPolicySnapshot = self.lastValidPolicySnapshot {
-                        self.policySnapshot = lastValidPolicySnapshot
-                        self.capturePolicyAvailability = .ready
-                        self.apps = self.applySnapshot(to: self.apps)
-                    } else {
-                        self.capturePolicyAvailability = .failed
-                    }
+                    guard let self, self.inFlightMutation?.id == command.id else { return }
+                    self.failedMutation = command
+                    self.inFlightMutation = nil
                     self.advancePrivacyCaptureAuthorizationGeneration()
                     self.openPrivacyCaptureAdmissionIfAuthorized()
-                    self.lastErrorCode = "policy_mutation_failed"
                 }
             }
         }
@@ -353,15 +356,16 @@ final class PrivacyStore: ObservableObject {
     private func applySnapshot(to apps: [PrivacyAppInstance]) -> [PrivacyAppInstance] {
         apps.map { app in
             var resolved = app
+            let subject = PrivacySubjectResolver.subject(from: app)
             if policySnapshot.restrictedAppPathHashes.contains(app.pathHash) {
                 resolved.policyStatus = .restricted
             } else if policySnapshot.allowedAppPathHashes.contains(app.pathHash) {
                 resolved.policyStatus = .allowed
-            } else if let bundleIdentifier = app.bundleIdentifier,
-                      policySnapshot.restrictedBundleIDs.contains(bundleIdentifier.lowercased()) {
+            } else if subject.type == .bundleID,
+                      policySnapshot.restrictedBundleIDs.contains(subject.identifier) {
                 resolved.policyStatus = .restricted
-            } else if let bundleIdentifier = app.bundleIdentifier,
-                      policySnapshot.allowedBundleIDs.contains(bundleIdentifier.lowercased()) {
+            } else if subject.type == .bundleID,
+                      policySnapshot.allowedBundleIDs.contains(subject.identifier) {
                 resolved.policyStatus = .allowed
             } else {
                 resolved.policyStatus = .defaultPolicy
@@ -384,11 +388,4 @@ final class PrivacyStore: ObservableObject {
         )
     }
 
-    nonisolated private static func makeRepository() -> PrivacyPolicyRepository? {
-        do {
-            return try PrivacyPolicyRepository(database: AppDatabase.open())
-        } catch {
-            return nil
-        }
-    }
 }

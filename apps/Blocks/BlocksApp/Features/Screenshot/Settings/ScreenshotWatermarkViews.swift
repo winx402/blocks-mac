@@ -21,7 +21,7 @@ struct ScreenshotWatermarkConfirmationState {
             case .delete:
                 "common.delete"
             case .resetAll:
-                "settings.screenshot.restoreSection"
+                "settings.screenshot.watermarks.reset.action"
             }
         }
     }
@@ -79,7 +79,7 @@ struct ScreenshotWatermarkSettingsLibrary: View {
                     BlocksCompactIconButton(
                         systemImage: "arrow.counterclockwise",
                         label: L10n.string(
-                            "settings.screenshot.restoreSection"
+                            "settings.screenshot.watermarks.reset.action"
                         ),
                         density: .compact,
                         action: { confirmationState.requestReset() }
@@ -221,6 +221,14 @@ private struct ScreenshotWatermarkPresetEditor: View {
     let onSave: (ScreenshotWatermarkPreset) -> Void
     let onCancel: () -> Void
 
+    private var nameRequired: Bool {
+        preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var textRequired: Bool {
+        preset.style.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     init(
         preset: ScreenshotWatermarkPreset,
         onSave: @escaping (ScreenshotWatermarkPreset) -> Void,
@@ -238,13 +246,15 @@ private struct ScreenshotWatermarkPresetEditor: View {
             )
         ) {
             VStack(spacing: 0) {
-                SettingsTextFieldRow(
+                requiredTextRow(
                     title: L10n.string("screenshot.watermark.name"),
+                    message: nameRequired ? L10n.string("settings.screenshot.watermarks.nameRequired") : nil,
                     text: $preset.name
                 )
                 SettingsRowDivider()
-                SettingsTextFieldRow(
+                requiredTextRow(
                     title: L10n.string("screenshot.watermark.text.content"),
+                    message: textRequired ? L10n.string("settings.screenshot.watermarks.textRequired") : nil,
                     text: $preset.style.text
                 )
                 SettingsRowDivider()
@@ -288,15 +298,76 @@ private struct ScreenshotWatermarkPresetEditor: View {
                 )
             }
         } actions: {
-            HStack(spacing: 8) {
-                Button(L10n.string("common.cancel"), action: onCancel)
-                Button(L10n.string("common.save")) { onSave(preset) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(
-                        preset.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            || preset.style.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
+            VStack(alignment: .trailing, spacing: BlocksVisualTokens.Spacing.sm) {
+                ScreenshotWatermarkPreview(style: preset.style)
+                HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                    Button(L10n.string("common.cancel"), action: onCancel)
+                        .keyboardShortcut(.cancelAction)
+                    Button(L10n.string("common.save")) { onSave(preset) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(nameRequired || textRequired)
+                }
             }
         }
+    }
+
+    private func requiredTextRow(title: String, message: String?, text: Binding<String>) -> some View {
+        SettingsFormRow(title: title) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+                TextField(title, text: text)
+                    .labelsHidden()
+                    .accessibilityLabel(title)
+                    .accessibilityHint(message ?? "")
+                if let message {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+struct ScreenshotWatermarkPreview: View {
+    let style: ScreenshotWatermarkStyle
+
+    private static let size = ScreenshotPixelSize(width: 720, height: 160)
+    private static let renderer = ScreenshotRenderer()
+    private static let source = try? ScreenshotImageCompositor.compose(size: size, tiles: [])
+
+    var body: some View {
+        let title = L10n.string("settings.screenshot.watermarks.preview")
+        VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 0) {
+                Color(white: 0.94)
+                Color(white: 0.15)
+            }
+            .aspectRatio(CGFloat(Self.size.width) / CGFloat(Self.size.height), contentMode: .fit)
+            .overlay {
+                if let image = Self.render(style: style) {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                }
+            }
+            .clipShape(.rect(cornerRadius: BlocksVisualTokens.CornerRadius.control))
+            .accessibilityHidden(true)
+        }
+    }
+
+    static func render(style: ScreenshotWatermarkStyle) -> CGImage? {
+        guard let source else { return nil }
+        let bounds = ScreenshotPixelRect(x: 0, y: 0, width: size.width, height: size.height)
+        let watermark = ScreenshotElement(
+            kind: .watermark,
+            geometry: .rect(bounds),
+            watermark: ScreenshotWatermarkInstance(name: "", style: style)
+        )
+        return try? renderer.render(source: source, snapshot: .init(cropRect: bounds, elements: [watermark]))
     }
 }

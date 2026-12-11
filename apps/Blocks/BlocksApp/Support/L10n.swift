@@ -53,11 +53,19 @@ enum L10n {
     private static let session = AppLanguageSessionSnapshot()
     private static let localizationBundle = session.localizationBundle(in: .main)
 
+    static let languageDisplayLocale: Locale = {
+        if session.preference != .system {
+            return Locale(identifier: session.preference.rawValue)
+        }
+        return localizationBundle.preferredLocalizations.first
+            .map { Locale(identifier: $0) } ?? .current
+    }()
+
     static func string(_ key: String) -> String {
         let bundle = localizationBundle
         let standard = bundle.localizedString(forKey: key, value: key, table: nil)
         guard standard == key else { return standard }
-        for table in ["ScreenshotLocalizable", "TranslationLocalizable"] {
+        for table in ["ScreenshotLocalizable", "TranslationLocalizable", "Devices"] {
             let localized = bundle.localizedString(forKey: key, value: key, table: table)
             if localized != key {
                 return localized

@@ -13362,6 +13362,37 @@ final class BlocksNativePluginManagerTests: XCTestCase {
         XCTAssertEqual(installed.builtInCatalogVersion, "test")
     }
 
+    func testReapprovingSameBuiltInPackageKeepsEnabledPluginAndValidation()
+        async throws
+    {
+        let fixture = try makeManagerFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let source = try makePackage(
+            at: fixture.root,
+            pluginID: "com.blocks.builtin.fixture"
+        )
+        let catalog = try catalogFixture(for: source)
+        let entry = try XCTUnwrap(catalog.document.entries.first)
+        let first = try await fixture.manager.prepareBuiltInInstallation(
+            entryID: entry.id, catalog: catalog
+        )
+        let installed = try await fixture.manager.confirmAndInstall(pendingID: first.id)
+        let result = await fixture.manager.connectionTest(
+            pluginID: installed.id, capability: .translation
+        )
+        XCTAssertTrue(result.succeeded)
+        _ = try await fixture.manager.setEnabled(true, pluginID: installed.id)
+
+        let repeated = try await fixture.manager.prepareBuiltInInstallation(
+            entryID: entry.id, catalog: catalog
+        )
+        let samePlugin = try await fixture.manager.confirmAndInstall(pendingID: repeated.id)
+        XCTAssertTrue(samePlugin.isEnabled)
+        XCTAssertTrue(fixture.manager.plugins.first?.isEnabled == true)
+        XCTAssertTrue(fixture.manager.validatedPluginIDs.contains(installed.id))
+        XCTAssertNil(fixture.manager.pendingInstallation)
+    }
+
     func testPrepareBuiltInInstallationRejectsCatalogHashMismatchBeforeMutation()
         async throws
     {
@@ -14154,6 +14185,50 @@ final class BlocksNativePluginManagerTests: XCTestCase {
             pluginID: installed.id
         )
         XCTAssertTrue(fixture.manager.plugins.first?.isEnabled == true)
+    }
+
+    func testSeparatePluginCredentialSaveFailureKeepsOtherChangesAndCanRetry()
+        async throws
+    {
+        let fixture = try makeManagerFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let source = try makePackage(
+            at: fixture.root,
+            requiredSecretIDs: ["key_a", "key_b"],
+            configurationFields: [
+                .init(id: "mode", type: .text, title: "Mode", defaultValue: .string("old"))
+            ]
+        )
+        let pending = try await fixture.manager.prepareInstallation(from: source)
+        let installed = try await fixture.manager.confirmAndInstall(pendingID: pending.id)
+        let service = TranslationSourceManagementService(
+            pluginManager: fixture.manager,
+            translationStore: TranslationStore()
+        )
+        try await service.savePluginSecret("old-a", pluginID: installed.id, secretID: "key_a")
+        try await service.savePluginSecret("old-b", pluginID: installed.id, secretID: "key_b")
+        let result = await fixture.manager.connectionTest(
+            pluginID: installed.id, capability: .translation
+        )
+        XCTAssertTrue(result.succeeded)
+        _ = try await fixture.manager.setEnabled(true, pluginID: installed.id)
+
+        try await service.savePluginConfiguration(["mode": .string("new")], pluginID: installed.id)
+        try await service.savePluginSecret("new-a", pluginID: installed.id, secretID: "key_a")
+        fixture.secretStore.failNextSave()
+        do {
+            try await service.savePluginSecret("new-b", pluginID: installed.id, secretID: "key_b")
+            XCTFail("Expected the second credential save to fail.")
+        } catch PluginManagerInjectedError.secretSave {}
+        let savedConfiguration = try await service.pluginConfiguration(pluginID: installed.id)
+        XCTAssertEqual(savedConfiguration["mode"], .string("new"))
+        XCTAssertEqual(try fixture.secretStore.value(pluginID: installed.id, secretID: "key_a"), "new-a")
+        XCTAssertEqual(try fixture.secretStore.value(pluginID: installed.id, secretID: "key_b"), "old-b")
+        XCTAssertFalse(fixture.manager.plugins.first?.isEnabled ?? true)
+        XCTAssertFalse(fixture.manager.validatedPluginIDs.contains(installed.id))
+
+        try await service.savePluginSecret("new-b", pluginID: installed.id, secretID: "key_b")
+        XCTAssertEqual(try fixture.secretStore.value(pluginID: installed.id, secretID: "key_b"), "new-b")
     }
 
     func testSecretChangeAndDeletionDisableAndInvalidatePlugin()

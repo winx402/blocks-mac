@@ -5,6 +5,73 @@ import XCTest
 
 @MainActor
 final class ShortcutStartupLifecycleTests: XCTestCase {
+    func testDisabledInheritedShortcutFollowsGlobalModifierAfterReopening() throws {
+        let suite = "ShortcutEnabledInheritance.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let command = ShortcutCommand.screenshotSmart
+
+        ShortcutBindingStore.setEnabled(false, for: command, userDefaults: defaults)
+        XCTAssertNil(defaults.string(forKey: "shortcut.binding.\(command.rawValue)"))
+        ShortcutBindingStore.setGlobalModifierPreset(.shiftOption, userDefaults: defaults)
+
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let disabled = ShortcutBindingStore.effectiveBinding(for: command, userDefaults: reopened)
+        XCTAssertEqual(ShortcutBindingStore.bindingSource(for: command, userDefaults: reopened), .global)
+        XCTAssertEqual(disabled.modifierFlags, ShortcutModifierPreset.shiftOption.modifierFlags)
+        XCTAssertFalse(disabled.enabled)
+
+        let controller = makeController()
+        var bindings = Dictionary(uniqueKeysWithValues: ShortcutCommand.allCases.map { ($0, $0.defaultBinding) })
+        bindings[command] = disabled
+        let disabledResults = controller.registerShortcuts(bindings: bindings, actions: [command: {}])
+        XCTAssertFalse(disabledResults.first { $0.command == command }?.registered ?? true)
+
+        ShortcutBindingStore.setEnabled(true, for: command, userDefaults: reopened)
+        let enabled = ShortcutBindingStore.effectiveBinding(for: command, userDefaults: reopened)
+        bindings[command] = enabled
+        let results = controller.registerShortcuts(bindings: bindings, actions: [command: {}])
+        XCTAssertEqual(enabled.keyCode, command.defaultBinding.keyCode)
+        XCTAssertEqual(enabled.modifierFlags, ShortcutModifierPreset.shiftOption.modifierFlags)
+        XCTAssertEqual(ShortcutBindingStore.bindingSource(for: command, userDefaults: reopened), .global)
+        XCTAssertTrue(results.first { $0.command == command }?.registered ?? false)
+    }
+
+    func testTogglingRecordedShortcutPreservesItsCombinationAndRestoreAllClearsOverrides() throws {
+        let suite = "ShortcutEnabledCustom.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let command = ShortcutCommand.clipboardHistory
+        let recorded = try XCTUnwrap(ShortcutBinding.makeForFixtures(
+            command: command,
+            keyCode: UInt32(kVK_ANSI_G),
+            modifierFlags: [.control, .shift],
+            charactersIgnoringModifiers: "g",
+            enabled: true
+        ))
+        ShortcutBindingStore.save(recorded, userDefaults: defaults)
+        let key = "shortcut.binding.\(command.rawValue)"
+        let encoded = try XCTUnwrap(defaults.string(forKey: key))
+
+        ShortcutBindingStore.setEnabled(false, for: command, userDefaults: defaults)
+        ShortcutBindingStore.setEnabled(false, for: .screenshotSmart, userDefaults: defaults)
+        ShortcutBindingStore.setGlobalModifierPreset(.commandOption, userDefaults: defaults)
+
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(reopened.string(forKey: key), encoded)
+        XCTAssertEqual(ShortcutBindingStore.bindingSource(for: command, userDefaults: reopened), .custom)
+        var expected = recorded
+        expected.enabled = false
+        XCTAssertEqual(ShortcutBindingStore.effectiveBinding(for: command, userDefaults: reopened), expected)
+
+        ShortcutBindingStore.restoreAllDefaults(userDefaults: reopened)
+
+        XCTAssertEqual(ShortcutBindingStore.globalModifierPreset(userDefaults: reopened), .controlOption)
+        XCTAssertEqual(ShortcutBindingStore.bindingSource(for: command, userDefaults: reopened), .global)
+        XCTAssertEqual(ShortcutBindingStore.effectiveBinding(for: command, userDefaults: reopened), command.defaultBinding)
+        XCTAssertEqual(ShortcutBindingStore.effectiveBinding(for: .screenshotSmart, userDefaults: reopened), ShortcutCommand.screenshotSmart.defaultBinding)
+    }
+
     func testBothModulesRegisterAtApplicationLaunchWithoutAWindow() async {
         let controller = makeController()
         let store = ShortcutStore(shortcutController: controller)

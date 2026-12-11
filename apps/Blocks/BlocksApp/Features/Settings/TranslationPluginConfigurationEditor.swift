@@ -64,19 +64,20 @@ actor TranslationPluginSecretWorker {
 
 struct TranslationPluginConfigurationEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var pluginManager: BlocksNativePluginManager
 
     let plugin: BlocksNativePluginMetadata
-    let sourceManagementService:
-        TranslationSourceManagementService
-    let onSaved: () -> Void
+    let sourceManagementService: TranslationSourceManagementService
 
     @State private var configuration: [String: JSONValue] = [:]
+    @State private var savedConfiguration: [String: JSONValue] = [:]
     @State private var secretDrafts: [String: String] = [:]
     @State private var configuredSecretKeys: Set<String> = []
     @State private var pendingSecretDeletion: PluginSecretDeletion?
     @State private var isLoading = true
     @State private var isSaving = false
-    @State private var errorMessage: String?
+    @State private var loadFailed = false
+    @State private var operationFeedback: SettingsFeedbackDescriptor?
 
     private let secretWorker = TranslationPluginSecretWorker()
 
@@ -99,7 +100,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
     private var firstInvalidRequiredField:
         BlocksNativePluginConfigurationField? {
         fields.first { field in
-            guard field.required else { return false }
+            guard field.required, !field.type.isSensitive else { return false }
             switch field.type {
             case .text, .url, .color, .file, .tag:
                 return stringValue(field)
@@ -123,11 +124,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
                 }
                 return true
             case .secret, .sessionCredential:
-                let descriptor = secretDescriptor(field)
-                let draft = secretDrafts[field.id, default: ""]
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                return draft.isEmpty
-                    && !configuredSecretKeys.contains(descriptor.storageKey)
+                return false
             }
         }
     }
@@ -179,25 +176,41 @@ struct TranslationPluginConfigurationEditorSheet: View {
                         }
                     }
                     .textFieldStyle(.roundedBorder)
+                    .disabled(isSaving || loadFailed)
                 }
             }
             SettingsFeedbackSlot(feedback: feedback)
+            if !isLoading, !fields.isEmpty {
+                SettingsSectionNote(text: mutationNote)
+            }
         } actions: {
-            Button(L10n.string("common.cancel")) {
+            if isSaving {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(L10n.string("translation.plugin.saveInProgress"))
+            }
+            Button(L10n.string("common.close")) {
                 dismiss()
             }
             .keyboardShortcut(.cancelAction)
-            Button(L10n.string("common.save")) {
-                save()
+            .disabled(isSaving)
+            if loadFailed {
+                Button(L10n.string("translation.plugin.configurationReload")) {
+                    Task { await load() }
+                }
+            } else if fields.contains(where: { !$0.type.isSensitive }) {
+                Button(L10n.string("translation.plugin.saveConfigurationOnly")) {
+                    saveConfiguration()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(
+                    isLoading || isSaving
+                        || configuration == savedConfiguration
+                        || firstInvalidRequiredField != nil
+                )
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(
-                isLoading
-                    || isSaving
-                    || fields.isEmpty
-                    || firstInvalidRequiredField != nil
-            )
         }
+        .interactiveDismissDisabled(isSaving)
         .task { await load() }
         .confirmationDialog(
             L10n.string("translation.plugin.secret.deleteConfirmation"),
@@ -236,15 +249,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
     }
 
     private var feedback: SettingsFeedbackDescriptor? {
-        if let errorMessage {
-            return SettingsFeedbackDescriptor(
-                kind: .error,
-                title: L10n.string(
-                    "translation.plugin.configurationSaveFailed"
-                ),
-                detail: errorMessage
-            )
-        }
+        if let operationFeedback { return operationFeedback }
         if !isLoading, let invalidField = firstInvalidRequiredField {
             return SettingsFeedbackDescriptor(
                 kind: .warning,
@@ -258,6 +263,20 @@ struct TranslationPluginConfigurationEditorSheet: View {
             )
         }
         return nil
+    }
+
+    private var mutationNote: String {
+        guard let current = pluginManager.plugins.first(where: { $0.id == plugin.id }) else {
+            return L10n.string("translation.plugin.statusUnavailable")
+        }
+        if current.isEnabled {
+            return L10n.string("translation.plugin.currentlyEnabled")
+        }
+        if manifest?.capabilities.contains(.translation) == true
+            || manifest?.capabilities.contains(.ocr) == true {
+            return L10n.string("translation.plugin.currentlyDisabled.testToEnable")
+        }
+        return L10n.string("translation.plugin.currentlyDisabled.enable")
     }
 
     @ViewBuilder
@@ -364,6 +383,16 @@ struct TranslationPluginConfigurationEditorSheet: View {
                 )
             )
             .accessibilityLabel(localizedField.title)
+
+            Button(L10n.string("translation.plugin.saveCredential")) {
+                saveSecret(field)
+            }
+            .disabled(secretDrafts[field.id, default: ""]
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel(L10n.format(
+                "translation.plugin.saveCredential.accessibility",
+                localizedField.title
+            ))
 
             if isConfigured {
                 Image(systemName: "checkmark.circle.fill")
@@ -518,51 +547,82 @@ struct TranslationPluginConfigurationEditorSheet: View {
     }
 
     private func load() async {
+        isLoading = true
+        operationFeedback = nil
+        defer { isLoading = false }
         do {
-            configuration =
-                try await sourceManagementService.pluginConfiguration(
-                pluginID: plugin.id
-            )
+            let currentConfiguration =
+                try await sourceManagementService.pluginConfiguration(pluginID: plugin.id)
             configuredSecretKeys = try await secretWorker.configuredKeys(
                 for: sensitiveFields.map(secretDescriptor)
             )
-            errorMessage = nil
+            configuration = currentConfiguration
+            savedConfiguration = currentConfiguration
+            loadFailed = false
         } catch {
-            errorMessage = String(error.localizedDescription.prefix(512))
+            loadFailed = true
+            operationFeedback = SettingsFeedbackDescriptor(
+                kind: .error,
+                title: L10n.string("translation.plugin.configurationLoadFailed"),
+                detail: String(error.localizedDescription.prefix(512))
+            )
         }
-        isLoading = false
     }
 
-    private func save() {
+    private func saveConfiguration() {
+        let snapshot = configuration
+        performChange(
+            item: L10n.string("translation.plugin.ordinaryConfiguration"),
+            successKey: "translation.plugin.operationSaved"
+        ) {
+            try await sourceManagementService.savePluginConfiguration(
+                snapshot,
+                pluginID: plugin.id
+            )
+            savedConfiguration = snapshot
+        }
+    }
+
+    private func saveSecret(_ field: BlocksNativePluginConfigurationField) {
+        let snapshot = secretDrafts[field.id, default: ""]
+        let descriptor = secretDescriptor(field)
+        performChange(
+            item: field.localized().title,
+            successKey: "translation.plugin.operationSaved"
+        ) {
+            try await sourceManagementService.savePluginSecret(
+                snapshot,
+                pluginID: plugin.id,
+                secretID: field.id
+            )
+            secretDrafts[field.id] = ""
+            configuredSecretKeys.insert(descriptor.storageKey)
+        }
+    }
+
+    private func performChange(
+        item: String,
+        successKey: String,
+        change: @escaping @MainActor () async throws -> Void
+    ) {
+        guard !isSaving, !isLoading, !loadFailed else { return }
         isSaving = true
-        errorMessage = nil
-        Task {
+        operationFeedback = nil
+        Task { @MainActor in
+            defer { isSaving = false }
             do {
-                try await sourceManagementService
-                    .savePluginConfiguration(
-                    configuration,
-                    pluginID: plugin.id
-                    )
-                for field in sensitiveFields {
-                    let draft = secretDrafts[field.id, default: ""]
-                    guard !draft.isEmpty else { continue }
-                    try await sourceManagementService.savePluginSecret(
-                        draft,
-                        pluginID: plugin.id,
-                        secretID: field.id
-                    )
-                    secretDrafts[field.id] = ""
-                    configuredSecretKeys.insert(
-                        secretDescriptor(field).storageKey
-                    )
-                }
-                onSaved()
-                dismiss()
-            } catch {
-                errorMessage = String(
-                    error.localizedDescription.prefix(512)
+                try await change()
+                operationFeedback = SettingsFeedbackDescriptor(
+                    kind: .success,
+                    title: L10n.format(successKey, item),
+                    detail: ""
                 )
-                isSaving = false
+            } catch {
+                operationFeedback = SettingsFeedbackDescriptor(
+                    kind: .error,
+                    title: L10n.format("translation.plugin.operationFailed", item),
+                    detail: String(error.localizedDescription.prefix(512))
+                )
             }
         }
     }
@@ -583,30 +643,24 @@ struct TranslationPluginConfigurationEditorSheet: View {
 
     private func deleteSecret(_ pending: PluginSecretDeletion) {
         pendingSecretDeletion = nil
-        isSaving = true
-        errorMessage = nil
-        Task {
-            do {
-                try await sourceManagementService.deletePluginSecret(
+        performChange(
+            item: pending.title,
+            successKey: "translation.plugin.operationDeleted"
+        ) {
+            try await sourceManagementService.deletePluginSecret(
+                pluginID: plugin.id,
+                secretID: pending.fieldID
+            )
+            secretDrafts[pending.fieldID] = ""
+            configuredSecretKeys.remove(
+                TranslationPluginSecretDescriptor(
                     pluginID: plugin.id,
                     secretID: pending.fieldID
-                )
-                secretDrafts[pending.fieldID] = ""
-                configuredSecretKeys.remove(
-                    TranslationPluginSecretDescriptor(
-                        pluginID: plugin.id,
-                        secretID: pending.fieldID
-                    ).storageKey
-                )
-                isSaving = false
-            } catch {
-                errorMessage = String(
-                    error.localizedDescription.prefix(512)
-                )
-                isSaving = false
-            }
+                ).storageKey
+            )
         }
     }
+
 }
 
 private struct PluginSecretDeletion: Equatable {

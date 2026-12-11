@@ -48,6 +48,13 @@
 	<false/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+		<string>_ssh._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Blocks discovers nearby AirPlay and SSH devices and verifies the SSH hosts you select.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Blocks for Mac reads screen content only when you explicitly start a capture.</string>
 </dict>

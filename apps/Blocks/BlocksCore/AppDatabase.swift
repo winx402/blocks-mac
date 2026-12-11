@@ -53,6 +53,8 @@ public final class AppDatabase {
             "clipboard_tags", "clipboard_sidecar_cleanup",
             "clipboard_record_tags_content_revision_insert",
             "clipboard_record_tags_content_revision_delete",
+            "device_directory_state", "device_profiles", "device_service_entries",
+            "device_ssh_reviews", "device_lifecycle_events",
         ]
         for name in requiredObjects {
             if try connection.firstInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", bindings: [.string(name)]) != 1 {
@@ -202,6 +204,7 @@ struct MigrationRunner {
         // v17 remains unreleased. Recheck its idempotent pieces so another
         // pending v17 addition can be safely appended without allocating v18.
         try repairV17ClipboardTagSchema()
+        try repairV17DeviceDirectorySchema()
         return ftsEnabled
     }
 
@@ -269,6 +272,36 @@ struct MigrationRunner {
                 SET content_revision = content_revision + 1
                 WHERE id = OLD.tag_id;
             END;
+            """
+        )
+    }
+
+    private func repairV17DeviceDirectorySchema() throws {
+        try connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS device_directory_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                revision INTEGER NOT NULL CHECK (revision >= 0)
+            );
+            CREATE TABLE IF NOT EXISTS device_profiles (
+                id TEXT PRIMARY KEY NOT NULL,
+                position INTEGER NOT NULL UNIQUE,
+                payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS device_service_entries (
+                id TEXT PRIMARY KEY NOT NULL,
+                profile_id TEXT NOT NULL REFERENCES device_profiles(id),
+                position INTEGER NOT NULL UNIQUE,
+                payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS device_ssh_reviews (
+                position INTEGER PRIMARY KEY,
+                payload BLOB NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS device_lifecycle_events (
+                sequence INTEGER PRIMARY KEY,
+                payload BLOB NOT NULL
+            );
             """
         )
     }

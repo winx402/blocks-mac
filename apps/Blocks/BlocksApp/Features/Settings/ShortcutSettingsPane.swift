@@ -9,6 +9,7 @@ struct ShortcutSettingsPane: View {
     @State private var registrationFeedback: SettingsFeedbackDescriptor?
     @State private var registrationFeedbackGeneration: UInt64?
     @State private var diagnosticsExpanded = false
+    @State private var confirmsRestoreAll = false
 
     private var globalShortcutModifier: Binding<ShortcutModifierPreset> {
         Binding {
@@ -84,13 +85,25 @@ struct ShortcutSettingsPane: View {
 
             SettingsActionRow(
                 title: L10n.string("settings.shortcutRestoreAllDefaults"),
-                detail: L10n.string("settings.translationShortcutDefault")
+                detail: L10n.string("settings.shortcutRestoreAllDefaults.scope")
             ) {
                 Button {
                     finishRecording()
-                    shortcutStore.restoreDefaultShortcuts()
+                    confirmsRestoreAll = true
                 } label: {
                     Label(L10n.string("settings.shortcutRestoreAllDefaults"), systemImage: "arrow.counterclockwise")
+                }
+                .alert(
+                    L10n.string("settings.shortcutRestoreAllDefaults"),
+                    isPresented: $confirmsRestoreAll
+                ) {
+                    Button(L10n.string("common.cancel"), role: .cancel) {}
+                        .keyboardShortcut(.cancelAction)
+                    Button(L10n.string("settings.shortcutRestoreAllDefaults"), role: .destructive) {
+                        shortcutStore.restoreDefaultShortcuts()
+                    }
+                } message: {
+                    Text(L10n.string("settings.shortcutRestoreAllDefaults.scope"))
                 }
             }
 

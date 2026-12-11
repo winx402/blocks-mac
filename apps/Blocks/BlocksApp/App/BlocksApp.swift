@@ -97,6 +97,8 @@ struct BlocksApp: App {
             .clipboard
         case "clipboardPrivacy":
             .clipboardPrivacy
+        case "devices":
+            .devices
         case "screenshot":
             .screenshot
         default:

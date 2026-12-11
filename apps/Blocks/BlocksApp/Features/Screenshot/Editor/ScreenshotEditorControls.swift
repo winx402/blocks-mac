@@ -138,8 +138,20 @@ final class ScreenshotAspectControlModel: ObservableObject {
         let selection = select(customConstraint)
         guard saves else { return (selection, nil) }
         let preset = ScreenshotCustomConstraintPreset(constraint: selection.resolvedConstraint)
-        savedConstraints = ScreenshotPreferences.normalizedCustomConstraints([preset] + savedConstraints)
+        recordSavedPreset(preset)
         return (selection, preset)
+    }
+
+    func recordSavedPreset(_ preset: ScreenshotCustomConstraintPreset) {
+        savedConstraints = ScreenshotPreferences.normalizedCustomConstraints([preset] + savedConstraints)
+    }
+
+    func presetDisplacedBySaving(_ preset: ScreenshotCustomConstraintPreset) -> ScreenshotCustomConstraintPreset? {
+        guard savedConstraints.count == ScreenshotPreferences.customConstraintLimit else { return nil }
+        let alreadySaved = savedConstraints.contains { existing in
+            ScreenshotPreferences.normalizedCustomConstraints([preset, existing]).count == 1
+        }
+        return alreadySaved ? nil : savedConstraints.last
     }
 
     @discardableResult
@@ -224,12 +236,14 @@ struct ScreenshotAspectRatioCapturePopover: View {
     @StateObject private var model: ScreenshotAspectControlModel
     private let selection: ScreenshotAspectSelection
     private let customConstraints: [ScreenshotCustomConstraintPreset]
+    private let editsCaptureDefaults: Bool
     let onSelect: (ScreenshotAspectSelection) -> Void
     let onSave: (ScreenshotCustomConstraintPreset) -> Void
     let onDelete: (UUID) -> Void
     @State private var hoveredPresetID: UUID?
     @State private var hoveredChoiceID: String?
     @State private var focusSinkRequestID = 0
+    @State private var pendingReplacement: PresetReplacement?
     @FocusState private var focusTarget: FocusTarget?
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -238,17 +252,26 @@ struct ScreenshotAspectRatioCapturePopover: View {
         case width
         case height
         case saved(UUID)
+        case savePreset
+        case cancelReplacement
+    }
+
+    private struct PresetReplacement {
+        let newPreset: ScreenshotCustomConstraintPreset
+        let displacedPreset: ScreenshotCustomConstraintPreset
     }
 
     init(
         selection: ScreenshotAspectSelection,
         customConstraints: [ScreenshotCustomConstraintPreset] = [],
+        editsCaptureDefaults: Bool = false,
         onSelect: @escaping (ScreenshotAspectSelection) -> Void,
         onSave: @escaping (ScreenshotCustomConstraintPreset) -> Void = { _ in },
         onDelete: @escaping (UUID) -> Void = { _ in }
     ) {
         self.selection = selection
         self.customConstraints = customConstraints
+        self.editsCaptureDefaults = editsCaptureDefaults
         self.onSelect = onSelect
         self.onSave = onSave
         self.onDelete = onDelete
@@ -259,6 +282,30 @@ struct ScreenshotAspectRatioCapturePopover: View {
     }
 
     var body: some View {
+        Group {
+            if let pendingReplacement {
+                replacementPrompt(pendingReplacement)
+            } else {
+                sizeControls
+            }
+        }
+        .padding(ScreenshotAspectRatioPanelMetrics.outerPadding)
+        .frame(width: ScreenshotAspectRatioPanelMetrics.width)
+        .fixedSize(horizontal: false, vertical: true)
+        .background {
+            ScreenshotNonTextFocusSink(requestID: focusSinkRequestID)
+                .frame(width: 0, height: 0)
+        }
+        .onAppear { focusInitialControl() }
+        .onChange(of: selection) { _, next in
+            model.synchronize(selection: next, customConstraints: customConstraints)
+        }
+        .onChange(of: customConstraints) { _, next in
+            model.synchronize(selection: selection, customConstraints: next)
+        }
+    }
+
+    private var sizeControls: some View {
         VStack(alignment: .leading, spacing: ScreenshotAspectRatioPanelMetrics.sectionSpacing) {
             HStack(alignment: .firstTextBaseline) {
                 Label(L10n.string("screenshot.aspect.title"), systemImage: "aspectratio")
@@ -297,45 +344,31 @@ struct ScreenshotAspectRatioCapturePopover: View {
             savedPresets
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: ScreenshotAspectRatioPanelMetrics.customClusterSpacing) {
-                    HStack(spacing: ScreenshotAspectRatioPanelMetrics.customControlSpacing) {
-                        customModeControl
-                        constraintField(
-                            text: widthBinding,
-                            label: L10n.string("screenshot.aspect.width"),
-                            focus: .width
-                        )
-                        Text(model.customMode == .ratio ? ":" : "×")
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: ScreenshotAspectRatioPanelMetrics.customSeparatorWidth)
-                        constraintField(
-                            text: heightBinding,
-                            label: L10n.string("screenshot.aspect.height"),
-                            focus: .height
-                        )
+                if editsCaptureDefaults {
+                    customInputs
+                } else {
+                    HStack(spacing: ScreenshotAspectRatioPanelMetrics.customClusterSpacing) {
+                        customInputs
+                        HStack(spacing: ScreenshotAspectRatioPanelMetrics.customControlSpacing) {
+                            customActionButton(
+                                L10n.string("screenshot.common.apply"),
+                                width: ScreenshotAspectRatioPanelMetrics.customApplyWidth,
+                                isProminent: false
+                            ) { applyCustom(saves: false) }
+                            customActionButton(
+                                L10n.string("screenshot.common.saveAndApply"),
+                                width: ScreenshotAspectRatioPanelMetrics.customSaveAndApplyWidth,
+                                isProminent: true
+                            ) { applyCustom(saves: true) }
+                        }
+                        .frame(width: ScreenshotAspectRatioPanelMetrics.customActionClusterWidth)
                     }
-                    .frame(width: ScreenshotAspectRatioPanelMetrics.customInputClusterWidth)
-
-                    HStack(spacing: ScreenshotAspectRatioPanelMetrics.customControlSpacing) {
-                        customActionButton(
-                            L10n.string("screenshot.common.apply"),
-                            width: ScreenshotAspectRatioPanelMetrics.customApplyWidth,
-                            isProminent: false
-                        ) { applyCustom(saves: false) }
-                        customActionButton(
-                            L10n.string("screenshot.common.saveAndApply"),
-                            width: ScreenshotAspectRatioPanelMetrics.customSaveAndApplyWidth,
-                            isProminent: true
-                        ) { applyCustom(saves: true) }
-                    }
-                    .frame(width: ScreenshotAspectRatioPanelMetrics.customActionClusterWidth)
+                    .frame(
+                        width: ScreenshotAspectRatioPanelMetrics.contentWidth,
+                        height: ScreenshotAspectRatioPanelMetrics.customControlHitHeight,
+                        alignment: .leading
+                    )
                 }
-                .frame(
-                    width: ScreenshotAspectRatioPanelMetrics.contentWidth,
-                    height: ScreenshotAspectRatioPanelMetrics.customControlHitHeight,
-                    alignment: .leading
-                )
 
                 Text(model.invalidMessage)
                     .font(.caption2)
@@ -345,22 +378,90 @@ struct ScreenshotAspectRatioCapturePopover: View {
                     .opacity(model.customConstraint == nil ? 1 : 0)
                     .accessibilityHidden(model.customConstraint != nil)
                     .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14, alignment: .leading)
+
+                if editsCaptureDefaults {
+                    HStack {
+                        Text(L10n.format(
+                            "settings.screenshot.size.capacity",
+                            model.savedConstraints.count,
+                            ScreenshotPreferences.customConstraintLimit
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L10n.string("settings.screenshot.size.setDefault")) {
+                            applyCustom(saves: false)
+                        }
+                        .disabled(model.customConstraint == nil)
+                        Button(L10n.string("settings.screenshot.size.savePreset"), action: requestPresetSave)
+                            .disabled(model.customConstraint == nil)
+                            .focused($focusTarget, equals: .savePreset)
+                    }
+                    .controlSize(.small)
+                }
             }
         }
-        .padding(ScreenshotAspectRatioPanelMetrics.outerPadding)
-        .frame(width: ScreenshotAspectRatioPanelMetrics.width)
-        .fixedSize(horizontal: false, vertical: true)
-        .background {
-            ScreenshotNonTextFocusSink(requestID: focusSinkRequestID)
-                .frame(width: 0, height: 0)
+    }
+
+    private var customInputs: some View {
+        HStack(spacing: ScreenshotAspectRatioPanelMetrics.customControlSpacing) {
+            customModeControl
+            constraintField(text: widthBinding, label: L10n.string("screenshot.aspect.width"), focus: .width)
+            Text(model.customMode == .ratio ? ":" : "×")
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: ScreenshotAspectRatioPanelMetrics.customSeparatorWidth)
+            constraintField(text: heightBinding, label: L10n.string("screenshot.aspect.height"), focus: .height)
         }
-        .onAppear { focusInitialControl() }
-        .onChange(of: selection) { _, next in
-            model.synchronize(selection: next, customConstraints: customConstraints)
+        .frame(width: ScreenshotAspectRatioPanelMetrics.customInputClusterWidth)
+    }
+
+    private func requestPresetSave() {
+        guard let constraint = model.customConstraint else { return }
+        let preset = ScreenshotCustomConstraintPreset(constraint: constraint)
+        if let displacedPreset = model.presetDisplacedBySaving(preset) {
+            pendingReplacement = PresetReplacement(newPreset: preset, displacedPreset: displacedPreset)
+        } else {
+            savePreset(preset)
         }
-        .onChange(of: customConstraints) { _, next in
-            model.synchronize(selection: selection, customConstraints: next)
+    }
+
+    private func savePreset(_ preset: ScreenshotCustomConstraintPreset) {
+        model.recordSavedPreset(preset)
+        onSave(preset)
+    }
+
+    private func replacementPrompt(_ request: PresetReplacement) -> some View {
+        VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+            Text(L10n.string("settings.screenshot.size.replace.title"))
+                .font(.headline)
+            Text(L10n.format(
+                "settings.screenshot.size.replace.message",
+                ScreenshotAspectControlModel.title(for: request.displacedPreset.constraint),
+                ScreenshotAspectControlModel.title(for: request.newPreset.constraint)
+            ))
+            HStack {
+                Spacer()
+                Button(L10n.string("common.cancel"), action: finishReplacement)
+                    .keyboardShortcut(.cancelAction)
+                    .focused($focusTarget, equals: .cancelReplacement)
+                Button(L10n.string("settings.screenshot.size.replace.action")) {
+                    if let latest = model.presetDisplacedBySaving(request.newPreset), latest != request.displacedPreset {
+                        pendingReplacement = PresetReplacement(newPreset: request.newPreset, displacedPreset: latest)
+                    } else {
+                        savePreset(request.newPreset)
+                        finishReplacement()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
         }
+        .onAppear { focusTarget = .cancelReplacement }
+    }
+
+    private func finishReplacement() {
+        pendingReplacement = nil
+        focusTarget = .savePreset
     }
 
     private func orientationButton(_ orientation: ScreenshotAspectOrientation) -> some View {
