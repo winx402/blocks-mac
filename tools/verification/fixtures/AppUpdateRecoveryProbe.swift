@@ -8,7 +8,7 @@ import Sparkle
     static let shared = AppTerminationCoordinator()
     var isQuitting = false
 }
-enum SelectionHelperUpdatePreparationFailure: Error { case helperNotPaired }
+enum SelectionHelperUpdatePreparationFailure: Error { case helperNotPaired, preparationUnavailable, preparationRejected }
 enum SelectionAgentServiceFailure: Error { case keychainUnavailable }
 
 @MainActor final class UpdateRecoveryProbe: NSObject, NSApplicationDelegate {

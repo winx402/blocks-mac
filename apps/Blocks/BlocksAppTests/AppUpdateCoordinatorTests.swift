@@ -277,7 +277,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         XCTAssertFalse(coordinator.canRetryInstallationPreparation)
     }
 
-    func testRecoveryWindowCanImmediatelyRetryTheSameContinuationExactlyOnce() async {
+    func testHelperFailureSilentlyDefersAndCanContinueExactlyOnce() async {
         let suite = "AppUpdateCoordinatorTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -295,25 +295,31 @@ final class AppUpdateCoordinatorTests: XCTestCase {
                     participantID: "helper", underlying: SelectionHelperUpdatePreparationFailure.helperNotPaired)
             }
         }, resumeAfterCancelledUpdate: { events.append("resume") })
-        presenter.onShow = { state in
-            guard case let .failed(failure) = state else { return }
-            XCTAssertEqual(failure.reason, .helperNotPaired)
-            XCTAssertEqual(events, ["prepare", "resume"], "Recovery precedes enabled Retry")
-            presenter.retry?()
-            presenter.retry?()
-        }
+        let deferred = expectation(description: "Recovery finishes before enabling Continue")
+        let observation = coordinator.$canRetryInstallationPreparation
+            .filter { $0 }.prefix(1).sink { _ in deferred.fulfill() }
         var installCount = 0
         coordinator.postponeInstallation {
             installCount += 1
             installed.fulfill()
         }
+        await fulfillment(of: [deferred], timeout: 2)
+        observation.cancel()
+        XCTAssertEqual(events, ["prepare", "resume"])
+        XCTAssertEqual(presenter.states, [.preparing])
+        XCTAssertEqual(presenter.dismissCount, 1)
+        XCTAssertEqual(coordinator.statusKey, "updates.status.deferred")
+        XCTAssertEqual(coordinator.checkButtonTitle, L10n.string("updates.continueInstallation"))
+        XCTAssertEqual(installCount, 0)
+        coordinator.retryInstallationPreparation()
+        coordinator.retryInstallationPreparation()
         await fulfillment(of: [installed], timeout: 2)
         XCTAssertEqual(events, ["prepare", "resume", "prepare"])
         XCTAssertEqual(installCount, 1)
-        XCTAssertEqual(presenter.states.count, 3)
+        XCTAssertEqual(presenter.states, [.preparing, .preparing])
         XCTAssertNil(coordinator.preparationFailure)
         XCTAssertFalse(coordinator.canRetryInstallationPreparation)
-        XCTAssertEqual(presenter.dismissCount, 1)
+        XCTAssertEqual(presenter.dismissCount, 2)
     }
 
     func testLaterRetainsUpdateAndCancelledWindowActionsCannotReplayIntoNewSession() async {
@@ -431,13 +437,17 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         }
     }
 
-    func testUnpairedHelperRecoveryNamesTheActualHelperApplicationMenu() {
-        let failure = AppUpdatePreparationFailure(error: ApplicationLifecycleCoordinator.ParticipantDrainError(
-            participantID: "helper", underlying: SelectionHelperUpdatePreparationFailure.helperNotPaired))
-        XCTAssertEqual(failure.reason, .helperNotPaired)
-        XCTAssertTrue(failure.message.contains("blocksHelper"),
-                      "Recovery must name the menu shown by the actual Helper, not its retired product name")
-        XCTAssertFalse(failure.message.contains("Blocks Selection Helper"))
+    func testAllHelperFailuresKeepTechnicalDetailsOutOfUserFacingText() {
+        for error: Error in [SelectionHelperUpdatePreparationFailure.helperNotPaired,
+                             SelectionAgentServiceFailure.connectionFailed,
+                             SelectionAgentServiceFailure.keychainUnavailable,
+                             ApplicationOperationAdmissionGate.AdmissionError.busy("secret")] {
+            let failure = AppUpdatePreparationFailure(error: ApplicationLifecycleCoordinator.ParticipantDrainError(
+                participantID: "helper", underlying: error))
+            XCTAssertTrue(failure.shouldDeferSilently)
+            XCTAssertEqual(failure.message, L10n.string("updates.status.deferred"))
+            XCTAssertFalse(failure.message.localizedCaseInsensitiveContains("helper"))
+        }
     }
 
     func testBrokerLifecycleRejectionsOnlyAcceptExactVersionedAllowlistCodes() {

@@ -26,7 +26,15 @@ struct AppUpdatePreparationFailure: Equatable {
 
     let participant: String
     let reason: Reason
-    var message: String { L10n.string("updates.preparation.\(reason.rawValue)") }
+    var shouldDeferSilently: Bool {
+        switch reason {
+        case .helperNotPaired, .helperKeyUnavailable, .helperUnavailable, .helperBusy: true
+        default: false
+        }
+    }
+    var message: String {
+        L10n.string(shouldDeferSilently ? "updates.status.deferred" : "updates.preparation.\(reason.rawValue)")
+    }
 
     init(error: Error) {
         let drain = error as? ApplicationLifecycleCoordinator.ParticipantDrainError

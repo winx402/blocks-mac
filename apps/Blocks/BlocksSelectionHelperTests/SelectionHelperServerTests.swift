@@ -869,6 +869,54 @@ final class SelectionHelperServerTests: XCTestCase {
         )
     }
 
+    func testAutomaticRetryRecoversInitialAndPostReadyIPv4Failures() {
+        let restored = expectation(description: "recovered twice without activating Helper")
+        restored.expectedFulfillmentCount = 2
+        var attempts = 0
+        var listeners: [TestListener] = []
+        let server = SelectionHelperServer(
+            pairingCode: pairingCode, stateHandler: { state in
+                if state == .ready {
+                    restored.fulfill()
+                    if attempts == 2 { listeners[2].emit(.failed("lost listener")) }
+                }
+            }, pairingHandler: { _, _ in }, keyStore: InMemoryKeyStore(),
+            listenerRetryDelays: [0.01],
+            listenerFactory: { _, host, handler, _ in
+                if host == .ipv4Loopback { attempts += 1 }
+                let listener = TestListener(result: attempts == 1 ? .failed("busy") : .ready, stateHandler: handler)
+                listeners.append(listener)
+                return listener
+            })
+        server.start()
+        wait(for: [restored], timeout: 2)
+        XCTAssertEqual(attempts, 3)
+        XCTAssertTrue(listeners.prefix(4).allSatisfy(\.wasCancelled))
+        withExtendedLifetime(server) {}
+    }
+
+    func testIdleExitVetoesBusyExpiredAndNewlyAdmittedWork() throws {
+        let server = SelectionHelperServer(pairingCode: pairingCode, stateHandler: { _ in },
+                                           pairingHandler: { _, _ in }, keyStore: InMemoryKeyStore())
+        let lease = try XCTUnwrap(server.beginUserOperation())
+        XCTAssertFalse(server.scheduleIdleExitForTesting(.init()) { XCTFail() })
+        lease.release()
+        XCTAssertFalse(server.scheduleIdleExitForTesting(.init(now: -10)) { XCTFail() })
+        let sender = try XCTUnwrap(server.admitResponseSenderForTesting())
+        XCTAssertFalse(server.scheduleIdleExitForTesting(.init()) { XCTFail() })
+        server.releaseResponseSenderForTesting(sender)
+        let checked = expectation(description: "delegate rechecks new work")
+        XCTAssertTrue(server.scheduleIdleExitForTesting(.init()) {
+            XCTAssertFalse(server.prepareForNormalTermination())
+            checked.fulfill()
+        })
+        let newWork = try XCTUnwrap(server.beginUserOperation())
+        wait(for: [checked], timeout: 1)
+        newWork.release()
+        XCTAssertTrue(server.prepareForNormalTermination())
+        XCTAssertNil(server.beginUserOperation())
+    }
+
     func testRetryCancelsOldListenersAndRecoversAfterInitialIPv4Failure() {
         let failed = expectation(description: "first IPv4 listener fails")
         let ready = expectation(description: "replacement IPv4 listener ready")

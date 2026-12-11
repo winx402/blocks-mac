@@ -2218,6 +2218,8 @@ final class SelectionHelperServer:
     private var listeners: [any Listener] = []
     private var listenerReadiness = ListenerReadiness()
     private var listenerGeneration: UInt64 = 0
+    private var listenerFailureCount = 0
+    private let listenerRetryDelays: [TimeInterval]
     private var currentServerState: State = .starting
     private var failedPairAttempts: [Date] = []
     private var pairingCode: String
@@ -2278,6 +2280,7 @@ final class SelectionHelperServer:
             SelectionHelperBootstrapKeyStore(),
         now: @escaping () -> Date = Date.init,
         pairReplyReplayLifetime: TimeInterval = 5,
+        listenerRetryDelays: [TimeInterval] = [0.25, 0.5, 1, 5, 30, 60],
         listenerFactory: @escaping ListenerFactory =
             SelectionHelperServer.makeNetworkListener,
         maximumActiveResponseSenders: Int =
@@ -2291,6 +2294,7 @@ final class SelectionHelperServer:
         self.bootstrapKeyStore = bootstrapKeyStore
         self.now = now
         self.pairReplyReplayLifetime = pairReplyReplayLifetime
+        self.listenerRetryDelays = listenerRetryDelays
         self.listenerFactory = listenerFactory
         self.maximumActiveResponseSenders = maximumActiveResponseSenders
         responseSenderAdmission = ResponseSenderAdmission()
@@ -2401,10 +2405,18 @@ final class SelectionHelperServer:
     }
 
     private func handleLocalAssociation(_ data: Data, peer: SelectionHelperLocalAssociationTransport.Peer) -> Data? {
+        guard SelectionHelperLocalAssociationTransport.isCurrent(peer, role: "app") else { return nil }
+        if let request = try? JSONDecoder().decode(
+            SelectionHelperLocalAssociationTransport.IdleExitRequest.self, from: data
+        ) {
+            let scheduled = scheduleIdleExit(request) { NSApp.terminate(nil) }
+            return try? JSONEncoder().encode(
+                SelectionHelperLocalAssociationTransport.IdleExitReply(id: request.id, scheduled: scheduled)
+            )
+        }
         guard let lease = applicationUpdateGate.begin() else { return nil }
         defer { lease.release() }
-        guard SelectionHelperLocalAssociationTransport.isCurrent(peer, role: "app"),
-              let request = try? JSONDecoder().decode(SelectionHelperLocalAssociation.Request.self, from: data),
+        guard let request = try? JSONDecoder().decode(SelectionHelperLocalAssociation.Request.self, from: data),
               request.version == SelectionHelperLocalAssociation.version,
               UUID(uuidString: request.requestID) != nil else { return nil }
         let paired = keyStore.load() != nil
@@ -2460,14 +2472,47 @@ final class SelectionHelperServer:
         return try? JSONEncoder().encode(response)
     }
 
+    // Called on the server queue after verifying the local peer. Do not pause
+    // admission on a speculative request. The normal applicationShouldTerminate
+    // gate atomically checks again and can veto quit if new work arrived.
+    private func scheduleIdleExit(
+        _ request: SelectionHelperLocalAssociationTransport.IdleExitRequest,
+        terminate: @escaping @MainActor @Sendable () -> Void
+    ) -> Bool {
+        guard request.isCurrent(), !preparedForApplicationUpdate,
+              responseSenderAdmission.count == 0, applicationUpdateGate.activeOperationCount == 0 else { return false }
+        let generation = terminationRequestGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+            guard let self, request.isCurrent(), self.queue.sync(execute: {
+                self.terminationRequestGeneration == generation && !self.preparedForApplicationUpdate
+            }) else { return }
+            terminate()
+        }
+        return true
+    }
+
+    #if DEBUG
+    func scheduleIdleExitForTesting(
+        _ request: SelectionHelperLocalAssociationTransport.IdleExitRequest,
+        terminate: @escaping @MainActor @Sendable () -> Void
+    ) -> Bool {
+        queue.sync { scheduleIdleExit(request, terminate: terminate) }
+    }
+    #endif
+
     func retryIfFailed() {
         queue.async { [weak self] in
             guard let self else { return }
             guard case .failed = self.currentServerState else { return }
-            self.listeners.forEach { $0.cancel() }
-            self.listeners.removeAll()
-            self.startListeners()
+            self.listenerFailureCount = 0
+            self.replaceListeners()
         }
+    }
+
+    private func replaceListeners() {
+        listeners.forEach { $0.cancel() }
+        listeners.removeAll()
+        startListeners()
     }
 
     private func startListeners() {
@@ -2528,6 +2573,30 @@ final class SelectionHelperServer:
             return
         }
         publishState(state)
+        let generation = listenerGeneration
+        switch state {
+        case .failed:
+            guard !listenerRetryDelays.isEmpty else { return }
+            let delay = listenerRetryDelays[min(listenerFailureCount, listenerRetryDelays.count - 1)]
+            listenerFailureCount += 1
+            if listenerFailureCount <= listenerRetryDelays.count {
+                Self.logger.notice("listener-recovery event=scheduled attempt=\(self.listenerFailureCount, privacy: .public)")
+            }
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.listenerGeneration == generation,
+                      case .failed = self.currentServerState else { return }
+                self.replaceListeners()
+            }
+        case .ready where listenerFailureCount > 0:
+            Self.logger.notice("listener-recovery event=ready attempt=\(self.listenerFailureCount, privacy: .public)")
+            // A flapping listener must not reset its backoff on every bind.
+            queue.asyncAfter(deadline: .now() + 30) { [weak self] in
+                guard let self, self.listenerGeneration == generation,
+                      self.currentServerState == .ready else { return }
+                self.listenerFailureCount = 0
+            }
+        default: break
+        }
     }
 
     private func publishState(_ state: State) {

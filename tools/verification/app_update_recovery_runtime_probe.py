@@ -3,7 +3,8 @@
 
 Uses the production coordinator, failure mapping and AppKit presenter with the
 exact built Sparkle framework. Synthetic drains fail twice, then succeed. Open
-the emitted app, click Install, Later, Cmd-R, Retry; evidence must have one saved
+the emitted app, click Install, wait for silent deferral, then Cmd-R and Retry;
+evidence must have one saved
 install continuation. No installed Blocks process, pairing or user data is used.
 """
 import argparse

@@ -4616,6 +4616,131 @@ final class TranslationEntryBridgeTests: XCTestCase {
         }
     }
 
+    func testSelectionHelperUpdateRealRefusedPortUsesOneIdleExitAndRestoresOnAbort() async throws {
+        // Reserve a private ephemeral loopback port without listening. Exercise
+        // real NWConnection refusal without touching the installed Helper.
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        try withUnsafeMutablePointer(to: &address) { pointer in
+            try pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { socketAddress in
+                guard Darwin.bind(fd, socketAddress, length) == 0,
+                      getsockname(fd, socketAddress, &length) == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
+            }
+        }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(bigEndian: address.sin_port)))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("blocksHelper.app")
+        try makeSelectionHelperBundle(at: helper)
+        var running = true
+        var idleRequests = 0
+        var launches = 0
+        let locator = SelectionHelperApplicationLocator(
+            candidateURLsProvider: { [helper] }, runningApplicationURLsProvider: { running ? [helper] : [] },
+            openApplication: { _, activates in
+                XCTAssertFalse(activates)
+                launches += 1
+                running = true
+            },
+            allowedApplicationURLsProvider: { [helper] },
+            identityVerifier: SelectionHelperBundleIdentityVerifierStub(teamID: "TESTTEAM01"),
+            trustedHostTeamIdentifierProvider: { "TESTTEAM01" })
+        let recorder = SelectionHelperUpdateLifecycleDiagnosticRecorder()
+        let client = SelectionHelperClient(
+            keyStore: SelectionHelperKeyStoreStub(key: Data(repeating: 0x62, count: 32)),
+            connection: SelectionHelperLoopbackConnection(port: port), applicationLocator: locator,
+            requestIdleExit: { idleRequests += 1; running = false; return true },
+            retryDelays: [.zero, .zero, .zero], updateLifecycleDiagnosticRecorder: { recorder.append($0) })
+        try await client.prepareForApplicationUpdate()
+        XCTAssertEqual(recorder.events, [.started, .retryHealth(1), .retryHealth(2), .retryHealth(3),
+                                         .idleExitRequested, .succeeded(.processExit)])
+        XCTAssertEqual(idleRequests, 1)
+        XCTAssertFalse(running)
+        XCTAssertTrue(client.hasPendingApplicationUpdateRecovery)
+        await client.resumeAfterCancelledApplicationUpdate()
+        XCTAssertTrue(running)
+        XCTAssertEqual(launches, 1)
+        XCTAssertFalse(client.hasPendingApplicationUpdateRecovery)
+    }
+
+    func testSelectionHelperUpdateTransientFailureRetriesHealthOnly() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("blocksHelper.app")
+        try makeSelectionHelperBundle(at: helper)
+        let key = Data(repeating: 0x62, count: 32)
+        var running = true
+        var probes = 0
+        let connection = SelectionHelperAuthenticatedConnectionStub(
+            key: key, disconnectResult: .failure(.timedOut), authenticatedResponder: { command in
+                switch command.kind {
+                case .health:
+                    probes += 1
+                    if probes == 1 { return .failure(.timedOut) }
+                    return .success(.init(health: .init(helperVersion: "fixture", accessibilityTrusted: true,
+                        capabilities: [BlocksSelectionHelperProtocol.updateLifecycleCapability])))
+                case .prepareForApplicationUpdate: return .success(.init(booleanValue: true))
+                case .terminateForApplicationUpdate:
+                    running = false
+                    return .success(.init(booleanValue: true))
+                default: XCTFail(); return .failure(.invalidResponse)
+                }
+            })
+        let client = SelectionHelperClient(
+            keyStore: SelectionHelperKeyStoreStub(key: key), connection: connection,
+            applicationLocator: selectionHelperFixtureLocator(candidates: [helper], runningProvider: { running ? [helper] : [] }),
+            requestIdleExit: { XCTFail(); return nil }, retryDelays: [.zero])
+        try await client.prepareForApplicationUpdate()
+        XCTAssertEqual(connection.authenticatedCommands.map(\.kind),
+                       [.health, .health, .prepareForApplicationUpdate, .terminateForApplicationUpdate])
+    }
+
+    func testSelectionHelperUpdateCancelDuringBackoffDoesNotRequestExit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("blocksHelper.app")
+        try makeSelectionHelperBundle(at: helper)
+        let key = Data(repeating: 0x12, count: 32)
+        let connection = SelectionHelperAuthenticatedConnectionStub(
+            key: key, disconnectResult: .failure(.timedOut), authenticatedResponder: { _ in .failure(.connectionFailed) })
+        let waiting = expectation(description: "backoff entered")
+        let client = SelectionHelperClient(
+            keyStore: SelectionHelperKeyStoreStub(key: key), connection: connection,
+            applicationLocator: selectionHelperFixtureLocator(candidates: [helper], running: [helper]),
+            requestIdleExit: { XCTFail(); return nil }, retryDelays: [.seconds(10)],
+            updateLifecycleDiagnosticRecorder: { if $0 == .retryHealth(1) { waiting.fulfill() } })
+        let task = Task { try await client.prepareForApplicationUpdate() }
+        await fulfillment(of: [waiting], timeout: 1)
+        task.cancel()
+        do { try await task.value; XCTFail() } catch is CancellationError {}
+        await client.resumeAfterCancelledApplicationUpdate()
+        XCTAssertEqual(connection.authenticatedRequestCount, 1)
+        XCTAssertNotNil(client.beginApplicationOperation())
+    }
+
+    func testSelectionHelperUpdateIdleExitAcknowledgementAloneNeverInstalls() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("blocksHelper.app")
+        try makeSelectionHelperBundle(at: helper)
+        let client = SelectionHelperClient(
+            keyStore: SelectionHelperKeyStoreStub(),
+            applicationLocator: selectionHelperFixtureLocator(candidates: [helper], running: [helper]),
+            requestIdleExit: { true })
+        do {
+            try await client.prepareForApplicationUpdate()
+            XCTFail("A running process must prevent installation even after acknowledgement")
+        } catch { XCTAssertEqual(error as? SelectionAgentServiceFailure, .timedOut) }
+        await client.resumeAfterCancelledApplicationUpdate()
+        XCTAssertFalse(client.hasPendingApplicationUpdateRecovery)
+    }
+
     func testSelectionHelperUpdateLifecycleDiagnosticsDistinguishProtocolStages()
         async throws
     {
@@ -4670,6 +4795,7 @@ final class TranslationEntryBridgeTests: XCTestCase {
         } catch {}
         XCTAssertEqual(healthTransportRecorder.events, [
             .started,
+            .retryHealth(1), .retryHealth(2), .retryHealth(3),
             .failed(.health, .healthTransportFailure),
         ])
 

@@ -201,6 +201,34 @@ public enum SelectionHelperLocalAssociation {
 /// Bounded blocking I/O, used only from background queues. No fallback to TCP
 /// or PID-only trust is permitted when the local peer cannot be authenticated.
 public enum SelectionHelperLocalAssociationTransport {
+    /// A separate, deliberately narrow frame on the identity-checked socket.
+    /// No pairing, arbitrary commands, or authority to force termination.
+    public struct IdleExitRequest: Codable, Sendable {
+        public enum Operation: String, Codable, Sendable { case quitIfIdleForUpdate }
+        public let operation: Operation
+        public let id: UUID
+        public let deadline: TimeInterval
+
+        public init(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+            operation = .quitIfIdleForUpdate
+            id = UUID()
+            deadline = now + 1
+        }
+
+        public func isCurrent(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+            deadline > now && deadline <= now + 1
+        }
+    }
+
+    public struct IdleExitReply: Codable, Sendable {
+        public let id: UUID
+        public let scheduled: Bool
+        public init(id: UUID, scheduled: Bool) {
+            self.id = id
+            self.scheduled = scheduled
+        }
+    }
+
     private static let maximumFrameBytes = 16_384
     private static let socketName = "helper.sock"
     private static var directoryPath: String? {
@@ -258,6 +286,21 @@ public enum SelectionHelperLocalAssociationTransport {
 
     public static func send(_ request: SelectionHelperLocalAssociation.Request,
                             timeout: TimeInterval = 0.5) -> SelectionHelperLocalAssociation.Response? {
+        guard let response: SelectionHelperLocalAssociation.Response = exchange(request, timeout: timeout),
+              response.version == SelectionHelperLocalAssociation.version else { return nil }
+        return response
+    }
+
+    public static func requestIdleExit() -> Bool? {
+        let request = IdleExitRequest()
+        guard let reply: IdleExitReply = exchange(request, timeout: 0.5),
+              reply.id == request.id else { return nil }
+        return reply.scheduled
+    }
+
+    private static func exchange<Request: Encodable, Reply: Decodable>(
+        _ request: Request, timeout: TimeInterval
+    ) -> Reply? {
         guard let path = directoryPath, let directory = openPrivateDirectory(path: path, create: false) else { return nil }
         defer { close(directory) }
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -268,8 +311,7 @@ public enum SelectionHelperLocalAssociationTransport {
               let peer = authenticatedPeer(descriptor, role: "helper"),
               let data = try? JSONEncoder().encode(request), writeFrame(data, descriptor: descriptor),
               let reply = readFrame(descriptor: descriptor),
-              let response = try? JSONDecoder().decode(SelectionHelperLocalAssociation.Response.self, from: reply),
-              response.version == SelectionHelperLocalAssociation.version,
+              let response = try? JSONDecoder().decode(Reply.self, from: reply),
               responsePeerIsCurrent(peer) else { return nil }
         return response
     }

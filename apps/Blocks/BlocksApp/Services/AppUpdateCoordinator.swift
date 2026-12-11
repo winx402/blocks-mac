@@ -133,7 +133,10 @@ final class AppUpdateCoordinator: NSObject, ObservableObject {
         isAvailable && !isPreparingInstallation && (driverCanCheckForUpdates || canRetryInstallationPreparation)
     }
     var checkButtonTitle: String {
-        L10n.string(canRetryInstallationPreparation ? "updates.retryPreparation" : "updates.check")
+        if canRetryInstallationPreparation, preparationFailure?.shouldDeferSilently == true {
+            return L10n.string("updates.continueInstallation")
+        }
+        return L10n.string(canRetryInstallationPreparation ? "updates.retryPreparation" : "updates.check")
     }
     var canChangePreferences: Bool { isAvailable && !sessionInProgress && !isPreparingInstallation }
     // Reuse the persisted channel instead of introducing a second preference
@@ -290,7 +293,15 @@ final class AppUpdateCoordinator: NSObject, ObservableObject {
                 // Publish actions only AFTER the failed task and recovery have
                 // unwound, so even an immediate Retry cannot hit a stale task.
                 preparationFailure = failure
-                statusKey = "updates.status.preparationFailed"
+                statusKey = failure.shouldDeferSilently ? "updates.status.deferred" : "updates.status.preparationFailed"
+                if failure.shouldDeferSilently {
+                    // Keep Sparkle's verified download and continuation. Do not
+                    // ask users to diagnose a subprocess or restart unexpectedly.
+                    preparationPresenter?.dismiss()
+                    Self.logger.notice("update-preparation event=deferred reason=\(failure.reason.rawValue, privacy: .public) retry_available=true")
+                    canRetryInstallationPreparation = true
+                    return
+                }
                 canRetryInstallationPreparation = true
                 Self.logger.error("update-preparation event=failed participant=\(failure.participant, privacy: .public) reason=\(failure.reason.rawValue, privacy: .public) retry_available=true")
                 if canRetryInstallationPreparation, installationSessionID == sessionID {

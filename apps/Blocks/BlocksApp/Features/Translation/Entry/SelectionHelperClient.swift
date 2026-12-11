@@ -321,6 +321,12 @@ struct SelectionHelperApplicationLocator {
 
     var isRunning: Bool { !runningApplicationURLsProvider().isEmpty }
 
+    func requestBundledIdleExit() -> Bool? {
+        guard resolvedApplicationURL?.standardizedFileURL == Self.bundledHelperURL.standardizedFileURL,
+              !hasConflictingRunningApplication else { return nil }
+        return SelectionHelperLocalAssociationTransport.requestIdleExit()
+    }
+
     var hasConflictingRunningApplication: Bool {
         let runningURLs = runningApplicationURLsProvider()
             .map(\.standardizedFileURL)
@@ -880,6 +886,8 @@ final class SelectionHelperClient: @unchecked Sendable {
         }
 
         case started
+        case retryHealth(Int)
+        case idleExitRequested
         case succeeded(Stage)
         case failed(Stage, FailureCode)
     }
@@ -890,12 +898,16 @@ final class SelectionHelperClient: @unchecked Sendable {
     private let updateStateLock = NSLock()
     private var helperWasRunningBeforeUpdate = false
     private var updatePreparationStarted = false
+    private var restoreByRelaunchOnly = false
+    private let requestIdleExit: () -> Bool?
+    private let retryDelays: [Duration]
     private var pasteTargetInspectionApplicationLease: ApplicationOperationAdmissionGate.Lease?
     private let updateLifecycleDiagnosticRecorder: UpdateLifecycleDiagnosticRecorder
 
     @MainActor
     func prepareForApplicationUpdate() async throws {
-        try await Task.detached { [self] in
+        let worker = Task.detached { [self] in
+            try Task.checkCancellation()
             recordUpdateLifecycle(.started)
             do {
                 try applicationUpdateGate.pauseIfIdle()
@@ -919,18 +931,44 @@ final class SelectionHelperClient: @unchecked Sendable {
             case let .success(storedKey?):
                 key = storedKey
             case .success(nil):
+                if try requestSafeIdleExit() { return }
                 recordUpdateLifecycle(.failed(.pairingKey, .keyAbsent))
                 throw SelectionHelperUpdatePreparationFailure.helperNotPaired
             case let .failure(failure):
+                if try requestSafeIdleExit() { return }
                 recordUpdateLifecycle(.failed(.pairingKey, .keyUnavailable))
                 throw failure
             }
-            let healthResult = sendAuthenticated(
+            var healthResult = sendAuthenticated(
                 .init(kind: .health), keyData: key, timeout: 0.5, lifecycleControl: true
             )
+            // Only replay a read-only probe. A timed-out mutation may already
+            // have committed; never replay prepare, terminate, or app hooks.
+            for (index, delay) in retryDelays.enumerated() {
+                guard case let .failure(error) = healthResult,
+                      error == .connectionFailed || error == .timedOut else { break }
+                recordUpdateLifecycle(.retryHealth(index + 1))
+                try await Task.sleep(for: delay)
+                try Task.checkCancellation()
+                guard !applicationLocator.hasConflictingRunningApplication else {
+                    recordUpdateLifecycle(.failed(.locator, .locatorConflict))
+                    throw SelectionAgentServiceFailure.helperInstallationConflict
+                }
+                guard applicationLocator.isRunning else {
+                    recordUpdateLifecycle(.succeeded(.helperNotRunning))
+                    return
+                }
+                healthResult = sendAuthenticated(
+                    .init(kind: .health), keyData: key, timeout: 0.5, lifecycleControl: true
+                )
+            }
+            try Task.checkCancellation()
             guard case let .success(healthResponse) = healthResult else {
+                if case let .failure(error) = healthResult,
+                   error == .connectionFailed || error == .timedOut,
+                   try requestSafeIdleExit() { return }
                 recordUpdateLifecycle(.failed(.health, .healthTransportFailure))
-                throw SelectionAgentServiceFailure.incompatibleVersion
+                throw SelectionAgentServiceFailure.connectionFailed
             }
             guard healthResponse.health?.capabilities.contains(
                 BlocksSelectionHelperProtocol.updateLifecycleCapability
@@ -939,7 +977,10 @@ final class SelectionHelperClient: @unchecked Sendable {
                 throw SelectionAgentServiceFailure.incompatibleVersion
             }
             recordUpdateLifecycle(.succeeded(.health))
-            updateStateLock.withLock { updatePreparationStarted = true }
+            updateStateLock.withLock {
+                updatePreparationStarted = true
+                restoreByRelaunchOnly = false
+            }
             let preparationResult = sendAuthenticated(
                 .init(kind: .prepareForApplicationUpdate), keyData: key, timeout: 0.5, lifecycleControl: true
             )
@@ -955,10 +996,15 @@ final class SelectionHelperClient: @unchecked Sendable {
                 throw SelectionHelperUpdatePreparationFailure.preparationRejected
             }
             recordUpdateLifecycle(.succeeded(.prepare))
+            try Task.checkCancellation()
             let terminationResult = sendAuthenticated(
                 .init(kind: .terminateForApplicationUpdate), keyData: key, timeout: 0.5, lifecycleControl: true
             )
             guard case let .success(termination) = terminationResult else {
+                if !applicationLocator.isRunning {
+                    recordUpdateLifecycle(.succeeded(.processExit))
+                    return
+                }
                 recordUpdateLifecycle(.failed(.terminate, .terminateTransportFailure))
                 throw SelectionAgentServiceFailure.connectionFailed
             }
@@ -967,27 +1013,72 @@ final class SelectionHelperClient: @unchecked Sendable {
                 throw SelectionAgentServiceFailure.connectionFailed
             }
             recordUpdateLifecycle(.succeeded(.terminate))
-            let deadline = ProcessInfo.processInfo.systemUptime + 3
-            while applicationLocator.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            try waitForHelperExit()
+        }
+        try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    private func requestSafeIdleExit() throws -> Bool {
+        try Task.checkCancellation()
+        guard !applicationLocator.hasConflictingRunningApplication else {
+            recordUpdateLifecycle(.failed(.locator, .locatorConflict))
+            throw SelectionAgentServiceFailure.helperInstallationConflict
+        }
+        guard applicationLocator.isRunning else {
+            recordUpdateLifecycle(.succeeded(.helperNotRunning))
+            return true
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        let scheduled = requestIdleExit()
+        if scheduled == nil {
+            // If the reply was lost, allow the one-second request to expire
+            // before recovery decides whether the Helper needs relaunching.
+            while applicationLocator.isRunning && ProcessInfo.processInfo.systemUptime < started + 1 {
                 Thread.sleep(forTimeInterval: 0.025)
             }
-            guard !applicationLocator.isRunning else {
-                recordUpdateLifecycle(.failed(.processExit, .processExitTimeout))
-                throw SelectionAgentServiceFailure.timedOut
-            }
-            recordUpdateLifecycle(.succeeded(.processExit))
-        }.value
+        }
+        // A reply is not proof of exit. A lost reply is also not proof that
+        // the Helper is still running.
+        guard scheduled == true || !applicationLocator.isRunning else {
+            let outcome = scheduled == false ? "busy" : "unavailable"
+            Self.logger.notice("update-lifecycle event=idle_exit_deferred outcome=\(outcome, privacy: .public)")
+            return false
+        }
+        recordUpdateLifecycle(.idleExitRequested)
+        try waitForHelperExit()
+        updateStateLock.withLock {
+            updatePreparationStarted = true
+            restoreByRelaunchOnly = true
+        }
+        return true
+    }
+
+    private func waitForHelperExit() throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        while applicationLocator.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        guard !applicationLocator.isRunning else {
+            recordUpdateLifecycle(.failed(.processExit, .processExitTimeout))
+            throw SelectionAgentServiceFailure.timedOut
+        }
+        recordUpdateLifecycle(.succeeded(.processExit))
     }
 
     @MainActor
     func resumeAfterCancelledApplicationUpdate() async {
         await Task.detached { [self] in
             let needsRestore = updateStateLock.withLock { updatePreparationStarted && helperWasRunningBeforeUpdate }
+            let relaunchOnly = updateStateLock.withLock { restoreByRelaunchOnly }
             var restored = !needsRestore
             if needsRestore {
                 let deadline = ProcessInfo.processInfo.systemUptime + 3
                 var launchRequested = false
                 while ProcessInfo.processInfo.systemUptime < deadline {
+                    if relaunchOnly && applicationLocator.isRunning {
+                        restored = !applicationLocator.hasConflictingRunningApplication
+                        break
+                    }
                     if applicationLocator.isRunning, let key = keyStore.load(),
                        case let .success(response) = sendAuthenticated(
                            .init(kind: .resumeAfterCancelledApplicationUpdate), keyData: key,
@@ -1006,6 +1097,7 @@ final class SelectionHelperClient: @unchecked Sendable {
                 if restored {
                     updatePreparationStarted = false
                     helperWasRunningBeforeUpdate = false
+                    restoreByRelaunchOnly = false
                 }
             }
             if !restored { Self.logger.error("update cancellation could not confirm Helper recovery; pairing was preserved") }
@@ -1065,12 +1157,16 @@ final class SelectionHelperClient: @unchecked Sendable {
             SelectionHelperLoopbackConnection(),
         applicationLocator: SelectionHelperApplicationLocator =
             SelectionHelperApplicationLocator(),
+        requestIdleExit: (() -> Bool?)? = nil,
+        retryDelays: [Duration] = [.milliseconds(250), .milliseconds(500), .seconds(1)],
         updateLifecycleDiagnosticRecorder: @escaping UpdateLifecycleDiagnosticRecorder = { _ in }
     ) {
         self.keyStore = keyStore
         self.bootstrapKeyStore = bootstrapKeyStore
         self.connection = connection
         self.applicationLocator = applicationLocator
+        self.requestIdleExit = requestIdleExit ?? applicationLocator.requestBundledIdleExit
+        self.retryDelays = retryDelays
         self.updateLifecycleDiagnosticRecorder = updateLifecycleDiagnosticRecorder
     }
 
@@ -1079,6 +1175,10 @@ final class SelectionHelperClient: @unchecked Sendable {
         switch event {
         case .started:
             Self.logger.info("update-lifecycle event=started")
+        case let .retryHealth(attempt):
+            Self.logger.notice("update-lifecycle event=retry stage=health attempt=\(attempt, privacy: .public)")
+        case .idleExitRequested:
+            Self.logger.notice("update-lifecycle event=idle_exit_requested")
         case let .succeeded(stage):
             Self.logger.info("update-lifecycle event=succeeded stage=\(stage.rawValue, privacy: .public)")
         case let .failed(stage, code):
