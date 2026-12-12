@@ -103,7 +103,7 @@ struct GeneralSettingsPane: View {
                 title: L10n.string("release.version.title"),
                 detail: BlocksReleaseMetadata.releaseName == BlocksReleaseMetadata.version ? nil : BlocksReleaseMetadata.releaseName
             ) {
-                Text("\(BlocksReleaseMetadata.version) (\(BlocksReleaseMetadata.build))")
+                Text(BlocksReleaseMetadata.version)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }

@@ -532,11 +532,20 @@ class Pipeline:
         with release_transaction_lock(self.state_path.parent):
             self._publish_locked()
 
+    @property
+    def appcast_paths(self) -> tuple[str, ...]:
+        # Beta clients fetch only beta.xml, including on older installed builds.
+        if self.appcast_path == "appcast/stable.xml":
+            if self.version.is_prerelease:
+                raise ReleaseError("a prerelease cannot be published to the stable feed")
+            return (self.appcast_path, "appcast/beta.xml")
+        return (self.appcast_path,)
+
     def _publish_locked(self) -> None:
         state = self.load_state()
         if state.status not in {"draft_uploaded", "release_published", "published_feed_failed"}:
             raise ReleaseError(f"release state is {state.status}; no publish or feed recovery is pending")
-        if (state.tag != self.tag or state.version != self.release_name or state.release_name != self.release_name
+        if (state.channel != self.args.channel or state.tag != self.tag or state.version != self.release_name or state.release_name != self.release_name
                 or state.asset != self.asset or state.checksum_asset != self.checksum_asset
                 or not re.fullmatch(r"[a-f0-9]{64}", state.sha256)
                 or state.size_bytes < 1):
@@ -548,8 +557,9 @@ class Pipeline:
             raise ReleaseError("release state Sparkle signature metadata differs from this immutable request") from error
         if self.pinned_sparkle_public_key() != state.sparkle_public_key:
             raise ReleaseError("release state Sparkle key differs from the currently pinned public key")
+        destinations = ", ".join(self.appcast_paths)
         if self.args.dry_run:
-            self.dry(f"would verify immutable draft {state.tag}, publish it, download assets, then update only {self.appcast_path}")
+            self.dry(f"would verify immutable draft {state.tag}, publish it, download assets, then update {destinations}")
             return
         if state.status == "draft_uploaded":
             self._draft(state)
@@ -565,16 +575,20 @@ class Pipeline:
             state.status = "published_feed_failed"; self.save(state)
             raise
         state.status = "published_feed_updated"; self.save(state)
-        print(f"PASS: published {state.tag} and updated {self.appcast_path}")
+        print(f"PASS: published {state.tag} and updated {destinations}")
 
     def update_feed(self, state: ReleaseState) -> None:
-        path_parts = self.appcast_path.split("/")
+        for path in self.appcast_paths:
+            self._update_feed_at(state, path)
+
+    def _update_feed_at(self, state: ReleaseState, path: str) -> None:
+        path_parts = path.split("/")
         if (not SAFE_REPO.fullmatch(self.args.appcast_repository) or not SAFE_REF.fullmatch(self.args.appcast_branch)
-                or not SAFE_PATH.fullmatch(self.appcast_path) or any(part in {"", ".", ".."} for part in path_parts)):
+                or not SAFE_PATH.fullmatch(path) or any(part in {"", ".", ".."} for part in path_parts)):
             raise ReleaseError("appcast repository, branch, or path is unsafe")
         if path_parts[0] == "site":
             raise ReleaseError("refusing to modify site/; appcast publishing is metadata-only")
-        endpoint = f"repos/{self.args.appcast_repository}/contents/{self.appcast_path}"
+        endpoint = f"repos/{self.args.appcast_repository}/contents/{path}"
         current = json.loads(run(["gh", "api", "--method", "GET", endpoint, "-f", f"ref={self.args.appcast_branch}"]))
         xml = base64.b64decode(current["content"]).decode("utf-8")
         root = ET.fromstring(xml)

@@ -168,6 +168,59 @@ def test_draft_bytes_are_verified_before_visibility_and_feed_is_well_formed() ->
             raise AssertionError("appcast traversal into site/ was accepted")
 
 
+def test_stable_reaches_beta_subscribers_and_recovers_partial_writes() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        args = arguments(Path(temporary), command="publish")
+        args.appcast_path = None
+        pipeline = release.Pipeline(args)
+        prepared = state(pipeline, "release_published")
+        pipeline.save(prepared)
+        stable, beta = "stable.xml", "beta.xml"
+        feeds = {name: b"<rss><channel><item><title>previous</title></item></channel></rss>"
+                 for name in (stable, beta)}
+        writes: list[str] = []
+
+        def api(command: list[str], **_: object) -> str:
+            require(command[:3] == ["gh", "api", "--method"], "retry republished release")
+            name = command[4].split("/")[-1]
+            if command[3] == "GET":
+                return json.dumps({"sha": name, "content": base64.b64encode(feeds[name]).decode()})
+            require(command[3] == "PUT" and f"sha={name}" in command, "wrong feed revision")
+            writes.append(name)
+            if writes == [stable, beta]:
+                raise release.ReleaseError("beta unavailable")
+            feeds[name] = base64.b64decode(next(v[8:] for v in command if v.startswith("content=")))
+            return ""
+
+        with mock.patch.dict(os.environ, {"BLOCKS_SPARKLE_PUBLIC_KEY": prepared.sparkle_public_key}), \
+                mock.patch.object(pipeline, "verify_remote_tag"), \
+                mock.patch.object(pipeline, "download_and_verify_assets"), \
+                mock.patch.object(release, "run", side_effect=api):
+            try:
+                pipeline.publish()
+            except release.ReleaseError as error:
+                require(str(error) == "beta unavailable", "unexpected feed failure")
+            require(pipeline.load_state().status == "published_feed_failed", "partial write lost")
+            pipeline.publish()
+            require(pipeline.load_state().status == "published_feed_updated", "retry did not finish")
+            require(writes == [stable, beta, beta], "retry rewrote stable or skipped beta")
+            entries = [ET.fromstring(feeds[name]).findall("channel/item") for name in (stable, beta)]
+            for items in entries:
+                require([i.findtext("title") for i in items] == ["1.2.3", "previous"], "feed history changed")
+            require(entries[0][0].find("enclosure").attrib == entries[1][0].find("enclosure").attrib,
+                    "stable and beta did not receive identical signed asset metadata")
+
+        args.version, args.channel = "1.2.4-beta.1", "beta"
+        require(release.Pipeline(args).appcast_paths == ("appcast/beta.xml",), "beta leaked into stable")
+        args.appcast_path = "appcast/stable.xml"
+        try:
+            _ = release.Pipeline(args).appcast_paths
+        except release.ReleaseError as error:
+            require("prerelease" in str(error), "wrong channel guard")
+        else:
+            raise AssertionError("beta accepted a stable feed override")
+
+
 def test_sparkle_parser_and_shell_syntax() -> None:
     signature = base64.b64encode(b"s" * 64).decode("ascii")
     parsed, length = release.parse_sparkle_output(f'sparkle:edSignature="{signature}" length="42"')
@@ -267,6 +320,7 @@ def main() -> None:
     test_draft_asset_and_signature_metadata_are_fail_closed()
     test_feed_failure_persists_published_state()
     test_draft_bytes_are_verified_before_visibility_and_feed_is_well_formed()
+    test_stable_reaches_beta_subscribers_and_recovers_partial_writes()
     test_sparkle_parser_and_shell_syntax()
     test_ed25519_verifier_fixture()
     test_shared_version_contract()
