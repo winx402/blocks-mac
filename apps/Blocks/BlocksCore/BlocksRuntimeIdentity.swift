@@ -4,6 +4,19 @@ import Foundation
 /// applications. Keep values that select an OS namespace here so the two
 /// installations cannot accidentally share persistent state or IPC endpoints.
 public enum BlocksRuntimeIdentity {
+#if BLOCKS_DIRECT_BETA && !BLOCKS_APP_STORE_BETA && !BLOCKS_LOCAL_DEVELOPMENT
+    public static let isOfficialDirectDistribution = true
+#else
+    public static let isOfficialDirectDistribution = false
+#endif
+
+    public static func legacyOfficialContainerLibrary(loginHomeDirectory: URL) -> URL {
+        loginHomeDirectory.appendingPathComponent(
+            "Library/Containers/app.blocks.app/Data/Library",
+            isDirectory: true
+        )
+    }
+
 #if BLOCKS_LOCAL_DEVELOPMENT
     public static let isLocalDevelopment = true
     public static let applicationBundleIdentifier = "app.blocks.dev"

@@ -801,17 +801,7 @@ public enum ClipboardRecorderStore {
     }
 
     public static func defaultDirectory() throws -> URL {
-        let base = try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        )
-        return base
-            .appendingPathComponent(
-                BlocksRuntimeIdentity.applicationSupportDirectoryName,
-                isDirectory: true
-            )
+        try StorageEnvironment.applicationSupportRoot()
             .appendingPathComponent("ClipboardRecorder", isDirectory: true)
     }
 

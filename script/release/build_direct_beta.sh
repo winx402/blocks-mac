@@ -92,6 +92,9 @@ fi
 
 xcodebuild "${build_args[@]}" build
 app_bundle="$derived_data/Build/Products/Release/Blocks.app"
+# Direct uses Sparkle's standard installer path. Write a Boolean before final
+# signing and keep the shared Info.plist settings for other build configurations.
+/usr/bin/plutil -replace SUEnableInstallerLauncherService -bool NO "$app_bundle/Contents/Info.plist"
 helper_destination="$app_bundle/Contents/Helpers/blocksHelper.app"
 [[ ! -e "$helper_destination" && ! -L "$helper_destination" ]] || { echo "error: main build unexpectedly already contains a Helper payload." >&2; exit 1; }
 mkdir -p "$app_bundle/Contents/Helpers"

@@ -642,14 +642,11 @@ struct BlocksCLIOperationJournalStore: @unchecked Sendable {
     let clear: @Sendable () -> Bool
 
     static func live(defaults: UserDefaults, key: String) -> Self {
-        let applicationSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        guard let applicationSupport = try? StorageEnvironment.applicationSupportRoot() else {
+            return Self(load: { .unreadable }, save: { _ in false }, clear: { false })
+        }
         return durable(
             fileURL: applicationSupport
-                .appendingPathComponent(BlocksRuntimeIdentity.applicationSupportDirectoryName, isDirectory: true)
                 .appendingPathComponent("State", isDirectory: true)
                 .appendingPathComponent("agent-cli-operation-journal-v1.json"),
             defaults: defaults,
@@ -704,14 +701,11 @@ struct BlocksCLIInstallationRecordStore: @unchecked Sendable {
     let clear: @Sendable () -> Bool
 
     static func live(defaults: UserDefaults, key: String) -> Self {
-        let applicationSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support", isDirectory: true)
+        guard let applicationSupport = try? StorageEnvironment.applicationSupportRoot() else {
+            return Self(load: { nil }, save: { _ in false }, clear: { false })
+        }
         return durable(
             fileURL: applicationSupport
-                .appendingPathComponent(BlocksRuntimeIdentity.applicationSupportDirectoryName, isDirectory: true)
                 .appendingPathComponent("State", isDirectory: true)
                 .appendingPathComponent("agent-cli-installation-record-v1.json"),
             defaults: defaults,

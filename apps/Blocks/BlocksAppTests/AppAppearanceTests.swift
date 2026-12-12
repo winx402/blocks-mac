@@ -78,6 +78,42 @@ final class AppAppearanceTests: XCTestCase {
         XCTAssertEqual(writes, 1)
     }
 
+    func testDirectUpgradeImportsMissingPreferencesOnlyOnceBeforeLanguageAndPrivacyLoad() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let old: [String: Any] = [
+            "app.language": "ja", "feature.clipboard.enabled": false,
+            "app.updates.track": "beta", "devices.ssh.readAccess": [Data([1])],
+            "NSWindow Frame Main": "old", "shortcut.bindings": Data([2, 3])
+        ]
+        let original = try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0)
+        try original.write(to: source)
+        defaults.register(defaults: ["feature.clipboard.enabled": true])
+        defaults.set("stable", forKey: "app.updates.track")
+        try DirectPreferenceUpgrade.importMissingValues(from: source, into: defaults, domain: suiteName)
+        XCTAssertEqual(AppLanguageSessionSnapshot(defaults: defaults).preference, .japanese)
+        XCTAssertFalse(defaults.bool(forKey: "feature.clipboard.enabled"))
+        XCTAssertEqual(defaults.string(forKey: "app.updates.track"), "stable")
+        XCTAssertEqual(defaults.data(forKey: "shortcut.bindings"), Data([2, 3]))
+        XCTAssertNil(defaults.object(forKey: "devices.ssh.readAccess"))
+        XCTAssertNil(defaults.object(forKey: "NSWindow Frame Main"))
+        defaults.removeObject(forKey: "app.language")
+        try DirectPreferenceUpgrade.importMissingValues(from: source, into: defaults, domain: suiteName)
+        XCTAssertNil(defaults.object(forKey: "app.language"))
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
+    func testDirectUpgradeDoesNotMarkBrokenPreferencesAsImported() throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source) }
+        try Data([0, 1, 2]).write(to: source)
+        XCTAssertThrowsError(try DirectPreferenceUpgrade.importMissingValues(from: source, into: defaults, domain: suiteName))
+        XCTAssertFalse(defaults.bool(forKey: DirectPreferenceUpgrade.marker))
+        try FileManager.default.removeItem(at: source)
+        try DirectPreferenceUpgrade.importMissingValues(from: source, into: defaults, domain: suiteName)
+        XCTAssertTrue(defaults.bool(forKey: DirectPreferenceUpgrade.marker))
+    }
+
     func testMissingPreferenceDefaultsToFollowingSystem() {
         var appliedAppearances: [NSAppearance?] = []
 

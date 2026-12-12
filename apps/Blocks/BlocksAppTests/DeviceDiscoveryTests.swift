@@ -325,6 +325,86 @@ extension DeviceDiscoveryTests {
         }
     }
 
+    @MainActor
+    func testFirstSSHVerificationCanUseDirectLoginWithoutFileAccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = root.appendingPathComponent(".ssh", isDirectory: true)
+        let suite = "app.blocks.tests.ssh." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let main = folder.appendingPathComponent("config")
+        let included = root.appendingPathComponent("other.conf")
+        try writeSSHConfig("Include \"\(included.path)\"\n", at: main)
+        try writeSSHConfig("Host studio\n  HostName studio.local\n  User test\n", at: included)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: main.path)
+
+        let first = DeviceSSHInteraction(directory: folder, defaults: defaults, usesSandbox: true)
+        await first.load()
+        XCTAssertNil(first.accessError)
+        XCTAssertTrue(first.loaded)
+        XCTAssertFalse(first.canVerifyAutomatically)
+        XCTAssertTrue(first.needsSSHFolder)
+        XCTAssertTrue(first.canGrantAccess)
+        let direct = DeviceSSHInteraction(directory: folder, defaults: defaults, usesSandbox: false)
+        await direct.load()
+        XCTAssertFalse(direct.canGrantAccess)
+        XCTAssertFalse(direct.canVerifyAutomatically)
+        XCTAssertNil(direct.accessError)
+        XCTAssertEqual(try direct.resolve("operator@home.local.", port: 22).username, "operator")
+        XCTAssertTrue(first.acceptsSelection(folder))
+        XCTAssertFalse(first.acceptsSelection(root))
+        XCTAssertFalse(first.acceptsSelection(included))
+        let target = try first.resolve("operator@home.local.", port: 22)
+        XCTAssertEqual(target.username, "operator")
+        XCTAssertEqual(target.port, 22)
+        XCTAssertEqual(target.host, "home.local.")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: main.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: included.path)
+        let second = DeviceSSHInteraction(directory: folder, defaults: defaults)
+        await second.load()
+        XCTAssertNil(second.accessError)
+        XCTAssertFalse(second.canVerifyAutomatically)
+        XCTAssertFalse(second.needsSSHFolder)
+        XCTAssertTrue(second.acceptsSelection(included))
+        XCTAssertFalse(second.acceptsSelection(root))
+        XCTAssertNoThrow(try second.resolve("home.local", port: 22))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: included.path)
+        let restored = DeviceSSHInteraction(directory: folder, defaults: defaults)
+        await restored.load()
+        XCTAssertTrue(restored.canVerifyAutomatically)
+        XCTAssertNil(restored.requestedURL)
+        XCTAssertEqual(try restored.resolve("studio", port: nil).username, "test")
+        XCTAssertEqual(restored.config.aliases, ["studio"])
+    }
+
+    @MainActor
+    func testMalformedSSHConfigIsNotARequestForAccess() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let suite = "app.blocks.tests.ssh." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        try writeSSHConfig("Include config\n", at: root.appendingPathComponent("config"))
+        let interaction = DeviceSSHInteraction(directory: root, defaults: defaults)
+        await interaction.load()
+        XCTAssertEqual(interaction.accessError, .invalid)
+        XCTAssertNil(interaction.requestedURL)
+        XCTAssertFalse(interaction.canVerifyAutomatically)
+        interaction.skipConfiguration()
+        XCTAssertNil(interaction.accessError)
+        XCTAssertFalse(interaction.canVerifyAutomatically)
+        XCTAssertEqual(try interaction.resolve("direct.local", port: 2200).port, 2200)
+    }
+
     private func withSSHConfigDirectory(_ body: (URL) throws -> Void) throws {
         let fixture = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

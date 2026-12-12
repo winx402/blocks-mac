@@ -87,6 +87,6 @@ cd blocks-mac
 
 ## 当前边界
 
-- 早期 P8 说明仅保留为历史上下文，不代表当前发行状态。现行分发规则是：项目自有代码采用 MIT 开源；官方版本不计划上架 App Store，而以 Developer ID 签名、Hardened Runtime 和 notarization 的沙盒直发包发布。`LocalDevelopment` 不启用 App Sandbox，并以独立 runtime identity、数据目录和 Keychain namespace 与官方包隔离。尚未完成真实验证的安装、更新或功能不会标为可用。
+- 早期 P8 说明仅保留为历史上下文，不代表当前发行状态。现行分发规则是：项目自有代码采用 MIT 开源；官网直发主程序按当前 macOS 用户权限运行，使用 Developer ID 签名、Hardened Runtime 和 Apple 公证。插件运行器和操作代理各自使用 App Sandbox。`LocalDevelopment` 不启用 App Sandbox，并以独立 runtime identity、数据目录和 Keychain namespace 与官方包隔离。尚未完成真实验证的安装、更新或功能不会标为可用。
 - 除已进入决策记录库的事项外，架构与 MVP 内容均为 `proposed` 或 `待验证`。
 - P2 第一轮技术验证与 P2-L 架构收敛已基本完成；P2-K 证明了截图边界、复杂剪贴板 fixture、helper recorder roundtrip、provider 设置确认和 Swift validator 候选的 spike 路径，但不等于正式 App、长期 recorder、多屏/权限撤销或真实 provider 调用已完成。

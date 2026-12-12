@@ -343,8 +343,8 @@ class Pipeline:
             raise ReleaseError("final app SUPublicEDKey differs from BLOCKS_SPARKLE_PUBLIC_KEY")
         if info.get("SUFeedURL") != self.appcast_url:
             raise ReleaseError("final app SUFeedURL differs from the selected channel appcast")
-        if info.get("SUEnableInstallerLauncherService") is not True:
-            raise ReleaseError("final app does not enable Sparkle installer launcher service")
+        if info.get("SUEnableInstallerLauncherService") is not False:
+            raise ReleaseError("final Direct app must disable the Sparkle installer launcher service")
 
     def verify_stable_appcast_exists(self) -> None:
         if self.args.channel != "beta":

@@ -369,12 +369,6 @@ if ((require_signature)); then
     if [[ "$component" == "$app_bundle" ]]; then
       if [[ "$channel" == "direct-beta" || "$channel" == "direct-stable" ]]; then
         allowed_keys=(
-          com.apple.security.app-sandbox
-          com.apple.security.files.user-selected.read-write
-          com.apple.security.files.user-selected.executable
-          com.apple.security.network.client
-          com.apple.security.temporary-exception.files.absolute-path.read-only
-          com.apple.security.temporary-exception.mach-lookup.global-name
           com.apple.application-identifier
           com.apple.developer.team-identifier
           keychain-access-groups
@@ -386,12 +380,19 @@ if ((require_signature)); then
         return
       fi
     elif [[ "$component" == "$clipboard_broker" ]]; then
-      allowed_keys=(
-        com.apple.security.app-sandbox
-        com.apple.security.inherit
-        com.apple.application-identifier
-        com.apple.developer.team-identifier
-      )
+      if [[ "$channel" == "app-store-beta" ]]; then
+        allowed_keys=(
+          com.apple.security.app-sandbox
+          com.apple.security.inherit
+          com.apple.application-identifier
+          com.apple.developer.team-identifier
+        )
+      else
+        allowed_keys=(
+          com.apple.application-identifier
+          com.apple.developer.team-identifier
+        )
+      fi
     elif [[ "$component" == "$plugin_runner" ]]; then
       allowed_keys=(
         com.apple.security.app-sandbox
@@ -438,23 +439,6 @@ if ((require_signature)); then
 
     case "$component" in
       "$app_bundle")
-        for key in com.apple.security.app-sandbox com.apple.security.files.user-selected.read-write com.apple.security.files.user-selected.executable com.apple.security.network.client; do
-          [[ "$(plutil -extract "${key//./\\.}" raw "$entitlement_file" 2>/dev/null)" == "true" ]] \
-            || fail "Direct app entitlement is not true: $key"
-        done
-        expected_mach_services=(app.blocks.action-broker.xpc app.blocks.app-spks app.blocks.app-spki)
-        for mach_index in 0 1 2; do
-          [[ "$(plutil -extract "com\.apple\.security\.temporary-exception\.mach-lookup\.global-name.$mach_index" raw "$entitlement_file")" == "${expected_mach_services[$mach_index]}" ]] \
-            || fail "Direct app Sparkle/ActionBroker Mach exception differs at index $mach_index"
-        done
-        if plutil -extract 'com\.apple\.security\.temporary-exception\.mach-lookup\.global-name.3' raw "$entitlement_file" >/dev/null 2>&1; then
-          fail "Direct app Mach exceptions must contain exactly ActionBroker and Sparkle spks/spki"
-        fi
-        [[ "$(plutil -extract 'com\.apple\.security\.temporary-exception\.files\.absolute-path\.read-only.0' raw "$entitlement_file")" == "/Applications/Blocks Selection Helper.app/" ]] \
-          || fail "Direct app Helper read exception differs from the stable bundle"
-        if plutil -extract 'com\.apple\.security\.temporary-exception\.files\.absolute-path\.read-only.1' raw "$entitlement_file" >/dev/null 2>&1; then
-          fail "Direct app Helper read exception must contain exactly one path"
-        fi
         default_keychain_group="$(plutil -extract 'keychain-access-groups.0' raw "$entitlement_file" 2>/dev/null || true)"
         shared_keychain_group="$(plutil -extract 'keychain-access-groups.1' raw "$entitlement_file" 2>/dev/null || true)"
         [[ "$default_keychain_group" == "$expected_team_id.app.blocks.app" ]] \
@@ -466,13 +450,15 @@ if ((require_signature)); then
         fi
         ;;
       "$clipboard_broker")
-        for key in com.apple.security.app-sandbox com.apple.security.inherit; do
-          [[ "$(plutil -extract "${key//./\\.}" raw "$entitlement_file")" == "true" ]] \
-            || fail "Clipboard Broker entitlement is not true: $key"
-        done
+        if [[ "$channel" == "app-store-beta" ]]; then
+          for key in com.apple.security.app-sandbox com.apple.security.inherit; do
+            [[ "$(plutil -extract "${key//./\\.}" raw "$entitlement_file")" == "true" ]] \
+              || fail "Clipboard Broker entitlement is not true: $key"
+          done
+        fi
         ;;
       "$plugin_runner"|"$contents/MacOS/BlocksActionBroker")
-        [[ "$(plutil -extract 'com\.apple\.security\.app-sandbox' raw "$entitlement_file")" == "true" ]] \
+        [[ "$(plutil -extract 'com\.apple\.security\.app-sandbox' raw "$entitlement_file" 2>/dev/null)" == "true" ]] \
           || fail "sandbox entitlement is not true for ${component#"$app_bundle/"}"
         ;;
     esac

@@ -7,6 +7,7 @@ import base64
 import importlib.util
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -305,11 +306,42 @@ def test_sparkle_nested_signing_contract() -> None:
         "Sparkle signature lacks a secure timestamp",
         "com.apple.security.get-task-allow",
         "com.apple.security.accessibility",
-        "app.blocks.app-spks",
-        "app.blocks.app-spki",
     ]:
         require(marker in audit or marker in signer, f"Sparkle release contract missing: {marker}")
-    require("expected_mach_services=(app.blocks.action-broker.xpc app.blocks.app-spks app.blocks.app-spki)" in audit, "Sparkle Mach lookup allowlist is not exact")
+
+
+def test_direct_sparkle_uses_standard_installer() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        pipeline = release.Pipeline(arguments(root))
+        public_key = state(pipeline).sparkle_public_key
+        app = root / "Blocks.app"
+        info = app / "Contents/Info.plist"
+        info.parent.mkdir(parents=True)
+        values = {
+            "SUPublicEDKey": public_key,
+            "SUFeedURL": pipeline.appcast_url,
+            "SUEnableInstallerLauncherService": True,
+        }
+        for enabled in (True, "NO", 0):
+            values["SUEnableInstallerLauncherService"] = enabled
+            info.write_bytes(plistlib.dumps(values))
+            try:
+                pipeline.verify_app_sparkle_configuration(app, public_key)
+            except release.ReleaseError as error:
+                require("must disable the Sparkle installer launcher service" in str(error), "bad installer failure")
+            else:
+                raise AssertionError(f"accepted invalid Sparkle installer launcher value {enabled!r}")
+
+        build_script = (ROOT / "script/release/build_direct_beta.sh").read_text(encoding="utf-8")
+        command = '/usr/bin/plutil -replace SUEnableInstallerLauncherService -bool NO "$app_bundle/Contents/Info.plist"'
+        require(build_script.index(command) < build_script.index("sign_direct_bundle.sh"),
+                "Direct build must set a Boolean before final code signing")
+        subprocess.run(
+            ["/usr/bin/plutil", "-replace", "SUEnableInstallerLauncherService", "-bool", "NO", str(info)],
+            check=True,
+        )
+        pipeline.verify_app_sparkle_configuration(app, public_key)
 
 
 def main() -> None:
@@ -325,6 +357,7 @@ def main() -> None:
     test_ed25519_verifier_fixture()
     test_shared_version_contract()
     test_sparkle_nested_signing_contract()
+    test_direct_sparkle_uses_standard_installer()
     print("PASS: release pipeline hermetic self-test")
 
 

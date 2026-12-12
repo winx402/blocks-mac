@@ -39,13 +39,13 @@ sign "$app_bundle/Contents/XPCServices/BlocksPluginRunner.xpc" \
   --entitlements "$repo_root/apps/Blocks/BlocksPluginRunner/BlocksPluginRunner.entitlements"
 sign "$app_bundle/Contents/MacOS/BlocksClipboardBroker" \
   --identifier app.blocks.clipboard-broker \
-  --entitlements "$repo_root/apps/Blocks/BlocksClipboardBroker/BlocksClipboardBroker.entitlements"
+  --entitlements "$repo_root/apps/Blocks/BlocksApp/Blocks-LocalDevelopment.entitlements"
 sign "$app_bundle/Contents/MacOS/BlocksActionBroker" \
   --identifier app.blocks.action-broker \
   --entitlements "$repo_root/apps/Blocks/BlocksActionBroker/BlocksActionBroker.entitlements"
 sign "$app_bundle/Contents/Resources/CLI/blocks" --identifier app.blocks.cli
 # Sparkle's outer framework signature does not re-sign its XPC services and
-# helpers. Follow Sparkle's sandboxed distribution order from the innermost
+# helpers. Follow Sparkle's signing order from the innermost
 # services outward; Downloader retains only Sparkle's own required metadata.
 sparkle_framework="$app_bundle/Contents/Frameworks/Sparkle.framework"
 sparkle_version_root="$sparkle_framework/Versions/B"

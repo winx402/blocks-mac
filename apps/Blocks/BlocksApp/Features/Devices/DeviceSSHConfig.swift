@@ -14,6 +14,7 @@ struct DeviceSSHResolvedConfig: Equatable, Sendable {
 }
 
 enum DeviceSSHConfigError: LocalizedError, Equatable, Sendable {
+    case permissionRequired(URL)
     case readFailed(URL)
     case invalid
     case unsupportedRoute
@@ -21,6 +22,8 @@ enum DeviceSSHConfigError: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         switch self {
+        case .permissionRequired:
+            return DeviceDiscovery.message("devices.config.permission", "Choose the SSH configuration to use on this Mac.")
         case .readFailed:
             return DeviceDiscovery.message("devices.ssh.config.readFailed", "Could not read the SSH configuration.")
         case .invalid:
@@ -405,7 +408,9 @@ struct DeviceSSHConfig: Sendable {
             fileCount += 1
             let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
             guard descriptor >= 0 else {
-                if errno == ENOENT { return [] }
+                let code = errno
+                if code == ENOENT { return [] }
+                if code == EACCES || code == EPERM { throw DeviceSSHConfigError.permissionRequired(url) }
                 throw DeviceSSHConfigError.readFailed(url)
             }
             let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -415,6 +420,7 @@ struct DeviceSSHConfig: Sendable {
                   metadata.st_size <= Self.maxBytes else { throw DeviceSSHConfigError.readFailed(url) }
             let data: Data
             do { data = try file.read(upToCount: Self.maxBytes + 1) ?? Data() }
+            catch CocoaError.fileReadNoPermission { throw DeviceSSHConfigError.permissionRequired(url) }
             catch { throw DeviceSSHConfigError.readFailed(url) }
             guard data.count <= Self.maxBytes, let contents = String(data: data, encoding: .utf8),
                   !contents.utf8.contains(0) else { throw DeviceSSHConfigError.readFailed(url) }
@@ -500,9 +506,12 @@ struct DeviceSSHConfig: Sendable {
             let result = glob(absolute, GLOB_ERR | GLOB_NOSORT | GLOB_LIMIT, nil, &matches)
             if result == GLOB_NOMATCH { return [] }
             guard result == 0, let paths = matches.gl_pathv else {
+                let code = errno
                 let prefix = absolute.prefix { !"*?[".contains($0) }
                 let folder = (String(prefix) as NSString).deletingLastPathComponent
-                throw DeviceSSHConfigError.readFailed(URL(fileURLWithPath: folder, isDirectory: true))
+                let url = URL(fileURLWithPath: folder, isDirectory: true)
+                if code == EACCES || code == EPERM { throw DeviceSSHConfigError.permissionRequired(url) }
+                throw DeviceSSHConfigError.readFailed(url)
             }
             return (0..<Int(matches.gl_pathc)).compactMap { paths[$0].map { String(cString: $0) } }
                 .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }

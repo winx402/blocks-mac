@@ -37,17 +37,28 @@ struct DeviceSSHCredentials: Sendable {
 struct DeviceSSHConfigNotice: View {
     @ObservedObject var interaction: DeviceSSHInteraction
     var body: some View {
-        if let error = interaction.accessError {
-            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
-                Text(error.localizedDescription).font(.callout)
-                HStack {
-                    if interaction.requestedURL != nil {
-                        Button(L10n.string("devices.config.grant"), action: interaction.grantAccess)
-                    }
-                    Button(L10n.string("devices.config.manual"), action: interaction.skipConfiguration)
+        if let target = interaction.requestedURL, !interaction.canGrantAccess {
+            SettingsSectionNote(text: L10n.format("devices.config.checkPermission", target.path))
+        } else if let target = interaction.requestedURL {
+            let primary = interaction.needsSSHFolder
+            let title = L10n.string(primary ? "devices.config.useLocal" : "devices.config.useInclude")
+            let detail = primary ? L10n.string("devices.config.optional")
+                : L10n.format("devices.config.includeDetail", target.path)
+            SettingsSection(title: "") {
+                SettingsActionRow(title: title, detail: detail) {
+                    Button(L10n.string(primary ? "devices.config.chooseFolder" : "devices.config.allow"),
+                           action: interaction.grantAccess)
+                        .accessibilityIdentifier("devices.config.grant")
+                }
+                if let hint = interaction.accessHint {
+                    SettingsSectionNote(text: hint)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let error = interaction.accessError {
+            Label(error.localizedDescription, systemImage: "exclamationmark.triangle").font(.callout)
+            Button(L10n.string("devices.config.manual"), action: interaction.skipConfiguration)
+        } else if let hint = interaction.accessHint {
+            SettingsSectionNote(text: hint)
         }
     }
 }
@@ -58,6 +69,10 @@ struct DeviceSSHLoginForm: View {
 
     var body: some View {
         if interaction.accessError != nil {
+            DeviceSSHConfigNotice(interaction: interaction)
+        } else if interaction.requestedURL != nil {
+            fields
+                .textFieldStyle(.roundedBorder)
             DeviceSSHConfigNotice(interaction: interaction)
         } else {
             DisclosureGroup(isExpanded: $interaction.manual) {
@@ -73,6 +88,7 @@ struct DeviceSSHLoginForm: View {
             }
             .accessibilityIdentifier("devices.login.options")
             .textFieldStyle(.roundedBorder)
+            if let hint = interaction.accessHint { SettingsSectionNote(text: hint) }
         }
     }
 
@@ -94,7 +110,9 @@ struct DeviceSSHLoginForm: View {
                         credentials.username = $0
                         credentials.overridesUsername = !$0.isEmpty
                     }
-                ), prompt: Text(credentials.configuration?.username ?? L10n.string("devices.config.automatic")))
+                ), prompt: Text(credentials.configuration?.username ?? L10n.string(
+                    interaction.requestedURL == nil ? "devices.config.automatic" : "devices.config.usernameHint"
+                )))
                     .labelsHidden()
                     .accessibilityIdentifier("devices.login.username")
             }
@@ -190,9 +208,10 @@ struct DeviceSSHVerifyPage: View {
                     .accessibilityIdentifier("devices.login.submit")
             }
         }
-        .task {
-            await interaction.load()
-            if !Task.isCancelled && interaction.accessError == nil { verify() }
+        .task { await interaction.load() }
+        .onChange(of: interaction.loaded) { _, loaded in
+            if loaded && interaction.canVerifyAutomatically && credentials.method == .automatic
+                && !credentials.overridesUsername { verify() }
         }
         .onDisappear {
             interaction.cancel()

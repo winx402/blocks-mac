@@ -77,7 +77,10 @@ def main() -> None:
         # Reuse just the production IDs; other ActionRegistry entries pull in unrelated modules.
         registry = (CORE / "ActionRegistry.swift").read_text()
         (directory / "IDs.swift").write_text(registry.split("public enum BlocksAction:", 1)[0])
-        module_sources = [*sorted(CORE.glob("Feedback*.swift")), CORE / "ActionEnvelope.swift", directory / "IDs.swift"]
+        module_sources = [
+            *sorted(CORE.glob("Feedback*.swift")), CORE / "ActionEnvelope.swift",
+            CORE / "BlocksRuntimeIdentity.swift", CORE / "StorageEnvironment.swift", directory / "IDs.swift",
+        ]
         subprocess.run([
             "xcrun", "swiftc", "-swift-version", "5", "-emit-library", "-emit-module", "-enable-testing",
             "-module-name", "BlocksCore", "-emit-module-path", str(directory / "BlocksCore.swiftmodule"),

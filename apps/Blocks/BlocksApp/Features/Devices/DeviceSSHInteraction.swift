@@ -18,12 +18,17 @@ final class DeviceSSHInteraction: ObservableObject {
     @Published private(set) var config: DeviceSSHConfig = .empty
     @Published private(set) var loaded = false
     @Published private(set) var accessError: DeviceSSHConfigError?
+    @Published private(set) var requestedURL: URL?
+    @Published private(set) var accessHint: String?
     @Published var manual = false
     private var pending: CheckedContinuation<String, Error>?
     private var access = [URL]()
     private var loading = false
     private static let bookmarkKey = "devices.ssh.readAccess"
-    private static var directory: URL {
+    private let directory: URL
+    private let defaults: UserDefaults
+    private let usesSandbox: Bool
+    private static var userSSHDirectory: URL {
         if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil,
            let path = getpwuid(getuid())?.pointee.pw_dir {
             return URL(fileURLWithPath: String(cString: path)).appendingPathComponent(".ssh")
@@ -31,70 +36,134 @@ final class DeviceSSHInteraction: ObservableObject {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
     }
 
+    init(
+        directory: URL? = nil, defaults: UserDefaults = .standard,
+        usesSandbox: Bool = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    ) {
+        self.directory = directory ?? Self.userSSHDirectory
+        self.defaults = defaults
+        self.usesSandbox = usesSandbox
+    }
+
     deinit {
         for url in access { url.stopAccessingSecurityScopedResource() }
         pending?.resume(throwing: CancellationError())
+    }
+
+    var canGrantAccess: Bool { usesSandbox && requestedURL != nil }
+
+    var needsSSHFolder: Bool {
+        requestedURL?.standardizedFileURL.path == directory.standardizedFileURL.path
+    }
+
+    var canVerifyAutomatically: Bool {
+        loaded && accessError == nil && requestedURL == nil && !manual
+    }
+
+    private func restoreAccess() {
+        guard let stored = defaults.array(forKey: Self.bookmarkKey) as? [Data] else { return }
+        var bookmarks = [Data]()
+        for bookmark in stored {
+            var stale = false
+            guard let url = try? URL(
+                resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                relativeTo: nil, bookmarkDataIsStale: &stale
+            ), url.startAccessingSecurityScopedResource() else {
+                // A temporarily unavailable volume must not erase a previous grant.
+                bookmarks.append(bookmark)
+                continue
+            }
+            access.append(url)
+            if stale, let renewed = try? Self.readBookmark(url) {
+                bookmarks.append(renewed)
+            } else {
+                bookmarks.append(bookmark)
+            }
+        }
+        if bookmarks != stored { defaults.set(bookmarks, forKey: Self.bookmarkKey) }
+    }
+
+    private static func readBookmark(_ url: URL) throws -> Data {
+        try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                             includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
     func load() async {
         guard !loaded, !loading else { return }
         loading = true
         defer { loading = false }
-        if access.isEmpty {
-            let bookmarks = UserDefaults.standard.array(forKey: Self.bookmarkKey) as? [Data] ?? []
-            for bookmark in bookmarks {
-                var stale = false
-                if let url = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
-                                      relativeTo: nil, bookmarkDataIsStale: &stale),
-                   url.startAccessingSecurityScopedResource() {
-                    access.append(url)
-                }
-            }
-        }
-        let directory = Self.directory
+        if usesSandbox && access.isEmpty { restoreAccess() }
+        let folder = directory
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                try DeviceSSHConfig(directory: directory)
+                try DeviceSSHConfig(directory: folder)
             }.value
             config = result
             accessError = nil
+            requestedURL = nil
+        } catch DeviceSSHConfigError.permissionRequired(let url) {
+            // Access to ~/.ssh is optional. Keep the direct host and interactive login usable.
+            config = .empty
+            accessError = nil
+            requestedURL = url.standardizedFileURL.path == folder.appendingPathComponent("config").standardizedFileURL.path
+                ? folder : url
         } catch {
-            accessError = (error as? DeviceSSHConfigError) ?? .readFailed(directory)
+            requestedURL = nil
+            accessError = (error as? DeviceSSHConfigError) ?? .readFailed(folder)
         }
         loaded = true
     }
 
-    var requestedURL: URL? {
-        if case let .readFailed(url) = accessError {
-            return url.path == Self.directory.appendingPathComponent("config").path ? Self.directory : url
-        }
-        return nil
-    }
-
     func grantAccess() {
-        guard let target = requestedURL else { return }
+        guard canGrantAccess, let target = requestedURL, !loading else { return }
+        accessHint = nil
         let panel = NSOpenPanel()
         panel.showsHiddenFiles = true
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = target.path != Self.directory.path
+        panel.canChooseDirectories = needsSSHFolder || target.hasDirectoryPath
+        panel.canChooseFiles = !panel.canChooseDirectories
         panel.allowsMultipleSelection = false
-        panel.directoryURL = target.deletingLastPathComponent()
+        panel.directoryURL = panel.canChooseDirectories ? target : target.deletingLastPathComponent()
         panel.nameFieldStringValue = target.lastPathComponent
         panel.message = L10n.format("devices.config.grantDetail", target.path)
-        guard panel.runModal() == .OK, let url = panel.url,
-              url.standardizedFileURL.path == target.standardizedFileURL.path else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard acceptsSelection(url) else {
+            accessHint = L10n.format("devices.config.selectExact", target.path)
+            return
+        }
+
         if url.startAccessingSecurityScopedResource() { access.append(url) }
-        if let bookmark = try? url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
-                                                 includingResourceValuesForKeys: nil, relativeTo: nil) {
-            var stored = UserDefaults.standard.array(forKey: Self.bookmarkKey) as? [Data] ?? []
-            if !stored.contains(bookmark) { stored.append(bookmark) }
-            UserDefaults.standard.set(stored, forKey: Self.bookmarkKey)
+        do {
+            let bookmark = try Self.readBookmark(url)
+            var stored = defaults.array(forKey: Self.bookmarkKey) as? [Data] ?? []
+            stored.removeAll { data in
+                var stale = false
+                let previous = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+                                        relativeTo: nil, bookmarkDataIsStale: &stale)
+                return previous?.standardizedFileURL.path == url.standardizedFileURL.path
+            }
+            stored.append(bookmark)
+            defaults.set(stored, forKey: Self.bookmarkKey)
+        } catch {
+            accessHint = L10n.string("devices.config.temporary")
         }
         loaded = false
-        Task { await load() }
+        Task {
+            await load()
+            if requestedURL == target {
+                accessHint = L10n.format("devices.config.stillBlocked", target.path)
+            }
+        }
+    }
+
+    func acceptsSelection(_ url: URL) -> Bool {
+        guard let target = requestedURL else { return false }
+        return target.standardizedFileURL.path == url.standardizedFileURL.path
+            || target.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
     }
 
     func skipConfiguration() {
+        requestedURL = nil
+        accessHint = nil
         config = .empty
         accessError = nil
         manual = true

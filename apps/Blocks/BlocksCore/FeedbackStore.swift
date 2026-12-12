@@ -20,16 +20,37 @@ struct FeedbackState: Codable {
 /// A private descriptor-relative store shared by the CLI and app, never the broker.
 public final class FeedbackStore: @unchecked Sendable {
     public static let shared = FeedbackStore()
-    let directory: URL
+    private let directory: URL?
     private let version: String
     private let clock: @Sendable () -> Date
 
     public init(directory: URL? = nil, appVersion: String? = nil,
                 now: @escaping @Sendable () -> Date = { Date() }) {
-        self.directory = directory ?? FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Blocks/Feedback", isDirectory: true)
+        self.directory = directory
         version = appVersion ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         clock = now
+    }
+
+    private static let defaultDirectory = Result {
+        if BlocksRuntimeEnvironment.isUnitTestHost || StorageEnvironment.storageRootOverride != nil {
+            return try StorageEnvironment.applicationSupportRoot().appendingPathComponent("Feedback", isDirectory: true)
+        }
+
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let supportName = BlocksRuntimeIdentity.applicationSupportDirectoryName
+        let standard = home.appendingPathComponent("Library/Application Support/\(supportName)/Feedback", isDirectory: true)
+        guard BlocksRuntimeIdentity.isOfficialDirectDistribution else { return standard }
+        let legacy = BlocksRuntimeIdentity.legacyOfficialContainerLibrary(loginHomeDirectory: home)
+            .appendingPathComponent("Application Support/\(supportName)/Feedback", isDirectory: true)
+        return try resolveDirectDirectory(standard: standard, legacy: legacy)
+    }
+
+    static func resolveDirectDirectory(standard: URL, legacy: URL) throws -> URL {
+        // The historical standalone CLI already wrote to the normal home
+        // directory. Keep its state available if the previous App wrote none.
+        let state = legacy.appendingPathComponent("state.json")
+        let hasLegacyState = try StorageEnvironment.attributesIfPresent(at: state) != nil
+        return hasLegacyState ? legacy : standard
     }
 
     public func recordShutdownEvent(_ event: FeedbackShutdownEvent) throws {
@@ -152,6 +173,9 @@ public final class FeedbackStore: @unchecked Sendable {
     }
 
     private func openDirectory() throws -> Int32 {
+        let directory: URL
+        do { directory = try self.directory ?? Self.defaultDirectory.get() }
+        catch { throw FeedbackFailure("store_unavailable") }
         guard directory.isFileURL, directory.path.hasPrefix("/") else { throw FeedbackFailure("store_unsafe") }
         var fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw FeedbackFailure("store_unavailable") }

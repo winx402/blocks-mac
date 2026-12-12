@@ -657,10 +657,28 @@ def verify_direct_signature_audit_is_hermetic() -> None:
         "main:keychain-extra": (
             "error: Direct app keychain-access-groups must contain exactly default and shared groups\n"
         ),
-        "main:executable-missing": "error: Direct app entitlement is not true: com.apple.security.files.user-selected.executable\n",
-        "main:executable-false": "error: Direct app entitlement is not true: com.apple.security.files.user-selected.executable\n",
+        "main:sandbox": "error: unexpected signed entitlement for <app>: com.apple.security.app-sandbox\n",
+        "main:mach-exception": (
+            "error: unexpected signed entitlement for <app>: "
+            "com.apple.security.temporary-exception.mach-lookup.global-name\n"
+        ),
+        "clipboard:inherit": (
+            "error: unexpected signed entitlement for Contents/MacOS/BlocksClipboardBroker: "
+            "com.apple.security.inherit\n"
+        ),
+        "clipboard:sandbox": (
+            "error: unexpected signed entitlement for Contents/MacOS/BlocksClipboardBroker: "
+            "com.apple.security.app-sandbox\n"
+        ),
+        "plugin:sandbox-missing": (
+            "error: sandbox entitlement is not true for "
+            "Contents/XPCServices/BlocksPluginRunner.xpc/Contents/MacOS/BlocksPluginRunner\n"
+        ),
+        "action:sandbox-missing": (
+            "error: sandbox entitlement is not true for Contents/MacOS/BlocksActionBroker\n"
+        ),
     }
-    require(len(expected_errors) == 28, "Direct signature fixture mutation count drifted")
+    require(len(expected_errors) == 32, "Direct signature fixture mutation count drifted")
 
     def write_shim(path: Path, contents: str) -> None:
         path.write_text(contents, encoding="utf-8")
@@ -831,19 +849,20 @@ def verify_direct_signature_audit_is_hermetic() -> None:
                 "identifiers = {'main': 'app.blocks.app', 'clipboard': 'app.blocks.clipboard-broker', 'plugin': 'app.blocks.plugin-runner', 'action': 'app.blocks.action-broker', 'cli': 'app.blocks.cli'}\n"
                 "values = {'com.apple.application-identifier': team + '.' + identifiers[role], 'com.apple.developer.team-identifier': team}\n"
                 "if role == 'main':\n"
-                "    values.update({'com.apple.security.app-sandbox': True, 'com.apple.security.files.user-selected.read-write': True, 'com.apple.security.network.client': True, 'com.apple.security.temporary-exception.files.absolute-path.read-only': ['/Applications/Blocks Selection Helper.app/'], 'com.apple.security.temporary-exception.mach-lookup.global-name': ['app.blocks.action-broker.xpc'], 'keychain-access-groups': [team + '.app.blocks.app', team + '.app.blocks.selection-helper.shared']})\n"
-                "    values['com.apple.security.files.user-selected.executable'] = True\n"
-                "    if mutation_target == 'main' and mutation_property == 'executable-missing': values.pop('com.apple.security.files.user-selected.executable')\n"
-                "    if mutation_target == 'main' and mutation_property == 'executable-false': values['com.apple.security.files.user-selected.executable'] = False\n"
+                "    values['keychain-access-groups'] = [team + '.app.blocks.app', team + '.app.blocks.selection-helper.shared']\n"
+                "    if mutation_target == 'main' and mutation_property == 'sandbox': values['com.apple.security.app-sandbox'] = True\n"
+                "    if mutation_target == 'main' and mutation_property == 'mach-exception': values['com.apple.security.temporary-exception.mach-lookup.global-name'] = ['app.blocks.app-spks', 'app.blocks.app-spki']\n"
                 "    if mutation_target == 'main' and mutation_property == 'keychain-missing': values.pop('keychain-access-groups')\n"
                 "    if mutation_target == 'main' and mutation_property == 'keychain-wrong': values['keychain-access-groups'][1] = team + '.app.blocks.wrong'\n"
                 "    if mutation_target == 'main' and mutation_property == 'keychain-extra': values['keychain-access-groups'].append(team + '.app.blocks.extra')\n"
                 "elif role == 'clipboard':\n"
-                "    values.update({'com.apple.security.app-sandbox': True, 'com.apple.security.inherit': True})\n"
-                "else:\n"
-                "    values.update({'com.apple.security.app-sandbox': True}) if role in {'plugin', 'action'} else None\n"
+                "    values = {}\n"
+                "    if mutation_target == role and mutation_property == 'inherit': values['com.apple.security.inherit'] = True\n"
+                "    if mutation_target == role and mutation_property == 'sandbox': values['com.apple.security.app-sandbox'] = True\n"
+                "elif role in {'plugin', 'action'}:\n"
+                "    if (mutation_target, mutation_property) != (role, 'sandbox-missing'): values['com.apple.security.app-sandbox'] = True\n"
                 "if mutation_target == role and mutation_property == 'entitlement-extra': values['com.example.extra'] = True\n"
-                "sys.stdout.buffer.write(plistlib.dumps(values))\n"
+                "if values: sys.stdout.buffer.write(plistlib.dumps(values))\n"
                 "PY\n"
                 "fi\n"
                 "exit 2\n",
@@ -932,10 +951,6 @@ def verify_direct_signature_audit_is_hermetic() -> None:
             codesign_source = codesign_source.replace(
                 "'cli': 'app.blocks.cli'}",
                 "'cli': 'app.blocks.cli', 'helper': 'app.blocks.selection-helper', 'sparkle-framework': 'app.blocks.sparkle', 'sparkle-updater': 'app.blocks.sparkle-updater', 'sparkle-installer': 'app.blocks.sparkle-installer', 'sparkle-downloader': 'app.blocks.sparkle-downloader', 'sparkle-autoupdate': 'app.blocks.sparkle-autoupdate'}",
-            )
-            codesign_source = codesign_source.replace(
-                "['app.blocks.action-broker.xpc'], 'keychain-access-groups'",
-                "['app.blocks.action-broker.xpc', 'app.blocks.app-spks', 'app.blocks.app-spki'], 'keychain-access-groups'",
             )
             codesign_source = codesign_source.replace(
                 "elif role == 'clipboard':",
@@ -1077,6 +1092,9 @@ def verify_store_signature_audit_is_hermetic() -> None:
         "store:capability-false": (
             "error: Store app entitlement is not true: com.apple.security.app-sandbox\n"
         ),
+        "clipboard:inherit-false": (
+            "error: Clipboard Broker entitlement is not true: com.apple.security.inherit\n"
+        ),
         "store:app-id": (
             "error: Store app signed application identifier differs from expected App ID\n"
         ),
@@ -1123,7 +1141,7 @@ def verify_store_signature_audit_is_hermetic() -> None:
             "com.apple.security.network.client\n"
         ),
     }
-    require(len(expected_errors) == 29, "Store signature fixture mutation count drifted")
+    require(len(expected_errors) == 30, "Store signature fixture mutation count drifted")
 
     def write_shim(path: Path, contents: str) -> None:
         path.write_text(contents, encoding="utf-8")
@@ -1411,6 +1429,7 @@ def verify_store_signature_audit_is_hermetic() -> None:
                 "    if target == 'store' and property_name == 'keychain-shared': values['keychain-access-groups'].append(team + '.app.blocks.selection-helper.shared')\n"
                 "elif role == 'clipboard':\n"
                 "    values.update({'com.apple.security.app-sandbox': True, 'com.apple.security.inherit': True})\n"
+                "    if target == role and property_name == 'inherit-false': values['com.apple.security.inherit'] = False\n"
                 "elif role == 'plugin':\n"
                 "    values.update({'com.apple.security.app-sandbox': True})\n"
                 "if target == role and property_name == 'entitlement-extra': values['com.example.extra'] = True\n"
@@ -2547,19 +2566,7 @@ def main() -> None:
         "com.apple.security.network.client",
     }
     require(set(store_entitlements) == required_store_keys, "Store entitlements drifted")
-    for name, entitlements in (("Direct", direct_entitlements), ("Development", development_entitlements)):
-        require(entitlements.get("com.apple.security.files.user-selected.executable") is True,
-                f"{name} must allow writing its CLI only in user-authorized locations")
     server_entitlement = "com.apple.security.network.server"
-    for entitlement_name, entitlements in {
-        "Direct": direct_entitlements,
-        "Development": development_entitlements,
-        "App Store": store_entitlements,
-    }.items():
-        require(
-            server_entitlement not in entitlements,
-            f"{entitlement_name} entitlement source must not grant loopback server access",
-        )
     required_testing_keys = {
         "com.apple.security.app-sandbox",
         "com.apple.security.network.client",
@@ -2575,12 +2582,8 @@ def main() -> None:
         "$(AppIdentifierPrefix)app.blocks.selection-helper.shared",
     ]
     require(
-        direct_entitlements.get("keychain-access-groups") == expected_direct_keychain_groups,
-        "Direct entitlements must retain default-first and shared Keychain access groups",
-    )
-    require(
-        development_entitlements.get("keychain-access-groups") == expected_direct_keychain_groups,
-        "Development entitlements must retain default-first and shared Keychain access groups",
+        direct_entitlements == {"keychain-access-groups": expected_direct_keychain_groups},
+        "Direct main app must carry only default-first and shared Keychain access groups",
     )
     require(
         set(helper_entitlements) == {"keychain-access-groups"}
@@ -2588,32 +2591,27 @@ def main() -> None:
         == ["$(AppIdentifierPrefix)app.blocks.selection-helper.shared"],
         "Helper entitlement source must contain only the shared Keychain access group",
     )
-    require(
-        "com.apple.security.temporary-exception.mach-lookup.global-name"
-        in direct_entitlements,
-        "Direct channel lost the ActionBroker Mach exception",
-    )
-    direct_helper_read_entitlement = (
+    helper_absolute_read_entitlement = (
         "com.apple.security.temporary-exception.files.absolute-path.read-only"
-    )
-    require(
-        direct_entitlements[direct_helper_read_entitlement]
-        == ["/Applications/Blocks Selection Helper.app/"],
-        "Direct Helper read exception is broader than the stable bundle",
     )
     helper_read_entitlement = (
         "com.apple.security.temporary-exception.files."
         "home-relative-path.read-only"
     )
     require(
-        set(development_entitlements)
-        == set(direct_entitlements) | {helper_read_entitlement},
-        "Development entitlements differ beyond the exact Helper read exception",
-    )
-    require(
-        development_entitlements[helper_read_entitlement]
-        == ["/Applications/BlocksDev/Debug/Blocks Selection Helper.app/"],
-        "Development Helper read exception is broader than the stable bundle",
+        development_entitlements == {
+            "com.apple.security.app-sandbox": True,
+            "com.apple.security.files.user-selected.read-write": True,
+            "com.apple.security.files.user-selected.executable": True,
+            "com.apple.security.network.client": True,
+            "keychain-access-groups": expected_direct_keychain_groups,
+            helper_absolute_read_entitlement: ["/Applications/Blocks Selection Helper.app/"],
+            helper_read_entitlement: ["/Applications/BlocksDev/Debug/Blocks Selection Helper.app/"],
+            "com.apple.security.temporary-exception.mach-lookup.global-name": [
+                "app.blocks.action-broker.xpc",
+            ],
+        },
+        "Debug's sandboxed entitlements must retain their exact permissions",
     )
 
     project = read("apps/Blocks/Blocks.xcodeproj/project.pbxproj")
@@ -2636,8 +2634,9 @@ def main() -> None:
     )
     require(
         "CODE_SIGN_ENTITLEMENTS = BlocksApp/Blocks.entitlements;"
-        in release_configuration.group("body"),
-        "Blocks Release must not inherit the development Helper read exception",
+        in release_configuration.group("body")
+        and "ENABLE_APP_SANDBOX = NO;" in release_configuration.group("body"),
+        "Blocks Release must use the Direct entitlement source and disable App Sandbox",
     )
     require('PROVISIONING_PROFILE_SPECIFIER = "$(BLOCKS_MAIN_APP_DISTRIBUTION_PROFILE)";'
             in release_configuration.group("body"), "direct release profile must be scoped to the main App target")
@@ -2873,7 +2872,6 @@ def main() -> None:
         "Applications/BlocksDev/Debug/",
         "Library/Developer/Xcode/DerivedData/",
         "unexpected signed entitlement",
-        "Direct app Mach exceptions must contain exactly ActionBroker and Sparkle spks/spki",
         "Sparkle signature lacks a secure timestamp",
         "forbidden Sparkle entitlement",
         "signing Identifier differs",
@@ -2982,12 +2980,6 @@ def main() -> None:
         tuple(sorted((
             "com.apple.application-identifier",
             "com.apple.developer.team-identifier",
-            "com.apple.security.app-sandbox",
-            "com.apple.security.files.user-selected.read-write",
-            "com.apple.security.files.user-selected.executable",
-            "com.apple.security.network.client",
-            "com.apple.security.temporary-exception.files.absolute-path.read-only",
-            "com.apple.security.temporary-exception.mach-lookup.global-name",
             "keychain-access-groups",
         ))): 1,
         tuple(sorted((
@@ -2997,7 +2989,7 @@ def main() -> None:
             "com.apple.security.inherit",
         ))): 1,
         sandbox_identity: 2,
-        identity_only: 1,
+        identity_only: 2,
     })
     require(
         Counter(allowed_key_blocks) == expected_allowed_key_blocks,

@@ -1,3 +1,5 @@
+import AppKit
+import BlocksCore
 import BlocksScreenshotCore
 import SwiftUI
 
@@ -7,7 +9,69 @@ enum MainWindowIdentity: String, Codable, Hashable {
     case singleton
 }
 
+/// The language session and privacy settings may be read while SwiftUI builds
+/// the first scene. Resolve legacy storage before initializing any of its stores.
 @main
+enum BlocksApplicationEntry {
+    @MainActor
+    static func main() {
+        do {
+            try DirectPreferenceUpgrade.prepare()
+        } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = NSLocalizedString("startup.previousData.unavailable", comment: "")
+            alert.informativeText = NSLocalizedString("startup.previousData.retry", comment: "")
+            alert.addButton(withTitle: NSLocalizedString("menu.quit", comment: ""))
+            alert.runModal()
+            return
+        }
+        BlocksApp.main()
+    }
+}
+
+enum DirectPreferenceUpgrade {
+    static let marker = "migration.directPreferences.v1"
+
+    static func prepare() throws {
+        guard BlocksRuntimeIdentity.isOfficialDirectDistribution,
+              Bundle.main.bundleIdentifier == BlocksRuntimeIdentity.applicationBundleIdentifier,
+              !BlocksRuntimeEnvironment.isUnitTestHost,
+              ProcessInfo.processInfo.environment[StorageEnvironment.storageRootOverrideEnvironmentKey]?.isEmpty != false
+        else { return }
+
+        _ = try StorageEnvironment.applicationSupportRoot()
+        let container = BlocksRuntimeIdentity.legacyOfficialContainerLibrary(
+            loginHomeDirectory: FileManager.default.homeDirectoryForCurrentUser
+        )
+        let domain = BlocksRuntimeIdentity.applicationBundleIdentifier
+        let source = container.appendingPathComponent("Preferences", isDirectory: true)
+            .appendingPathComponent(domain + ".plist")
+        try importMissingValues(from: source, into: .standard, domain: domain)
+    }
+
+    static func importMissingValues(from source: URL, into defaults: UserDefaults, domain: String) throws {
+        var current = defaults.persistentDomain(forName: domain) ?? [:]
+        guard current[marker] as? Bool != true else { return }
+        let data: Data
+        do {
+            data = try Data(contentsOf: source)
+        } catch CocoaError.fileReadNoSuchFile {
+            defaults.set(true, forKey: marker)
+            return
+        }
+        guard let previous = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw CocoaError(.propertyListReadCorrupt)
+        }
+        for (key, value) in previous where current[key] == nil {
+            guard !key.hasPrefix("NS"), !key.hasPrefix("Apple"), key != "devices.ssh.readAccess" else { continue }
+            current[key] = value
+        }
+        current[marker] = true
+        defaults.setPersistentDomain(current, forName: domain)
+    }
+}
+
 struct BlocksApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var appModel = AppModel()

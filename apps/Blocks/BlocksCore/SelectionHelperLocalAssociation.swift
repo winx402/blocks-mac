@@ -231,17 +231,28 @@ public enum SelectionHelperLocalAssociationTransport {
 
     private static let maximumFrameBytes = 16_384
     private static let socketName = "helper.sock"
-    private static var directoryPath: String? {
-        guard let home = getpwuid(getuid())?.pointee.pw_dir else { return nil }
+    private static var directoryPaths: [String] {
+        guard let home = getpwuid(getuid())?.pointee.pw_dir else { return [] }
         #if BLOCKS_LOCAL_DEVELOPMENT
-        return String(cString: home) + "/Library/Application Support/Blocks Dev/Association"
+        return [String(cString: home) + "/Library/Application Support/Blocks Dev/Association"]
         #else
-        let library = String(cString: home) + "/Library/Containers/app.blocks.app/Data/Library"
-        if Bundle.main.bundleIdentifier == "app.blocks.app" {
-            guard FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.standardizedFileURL.path == library else { return nil }
+        let homeURL = URL(fileURLWithPath: String(cString: home), isDirectory: true)
+        let allowOutsideContainer = BlocksRuntimeIdentity.isOfficialDirectDistribution
+        if !allowOutsideContainer, Bundle.main.bundleIdentifier == BlocksRuntimeIdentity.applicationBundleIdentifier {
+            let library = BlocksRuntimeIdentity.legacyOfficialContainerLibrary(loginHomeDirectory: homeURL)
+            guard FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.standardizedFileURL.path == library.path else { return [] }
         }
-        return library + "/BlocksAssociation"
+        return officialAssociationDirectoryPaths(loginHomeDirectory: homeURL, allowOutsideContainer: allowOutsideContainer)
         #endif
+    }
+
+    static func officialAssociationDirectoryPaths(loginHomeDirectory: URL, allowOutsideContainer: Bool) -> [String] {
+        let legacyDirectory = BlocksRuntimeIdentity.legacyOfficialContainerLibrary(loginHomeDirectory: loginHomeDirectory)
+            .appendingPathComponent("BlocksAssociation", isDirectory: true).path
+        if allowOutsideContainer {
+            return [legacyDirectory, loginHomeDirectory.appendingPathComponent("Library/BlocksAssociation", isDirectory: true).path]
+        }
+        return [legacyDirectory]
     }
 
     #if !BLOCKS_LOCAL_DEVELOPMENT
@@ -301,19 +312,25 @@ public enum SelectionHelperLocalAssociationTransport {
     private static func exchange<Request: Encodable, Reply: Decodable>(
         _ request: Request, timeout: TimeInterval
     ) -> Reply? {
-        guard let path = directoryPath, let directory = openPrivateDirectory(path: path, create: false) else { return nil }
-        defer { close(directory) }
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { return nil }
-        defer { close(descriptor) }
-        configure(descriptor, timeout: timeout)
-        guard connect(descriptor, path: path + "/" + socketName, timeout: timeout),
-              let peer = authenticatedPeer(descriptor, role: "helper"),
-              let data = try? JSONEncoder().encode(request), writeFrame(data, descriptor: descriptor),
-              let reply = readFrame(descriptor: descriptor),
-              let response = try? JSONDecoder().decode(Reply.self, from: reply),
-              responsePeerIsCurrent(peer) else { return nil }
-        return response
+        guard let data = try? JSONEncoder().encode(request) else { return nil }
+        for path in directoryPaths {
+            guard let directory = openPrivateDirectory(path: path, create: false) else { continue }
+            defer { close(directory) }
+            let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard descriptor >= 0 else { return nil }
+            defer { close(descriptor) }
+            configure(descriptor, timeout: timeout)
+            guard connect(descriptor, path: path + "/" + socketName, timeout: timeout),
+                  let peer = authenticatedPeer(descriptor, role: "helper") else { continue }
+            // The request may change pairing state. Once sent to a trusted
+            // Helper, never send it again through a different endpoint.
+            guard writeFrame(data, descriptor: descriptor),
+                  let reply = readFrame(descriptor: descriptor),
+                  let response = try? JSONDecoder().decode(Reply.self, from: reply),
+                  responsePeerIsCurrent(peer) else { return nil }
+            return response
+        }
+        return nil
     }
 
     public final class Server: @unchecked Sendable {
@@ -341,8 +358,17 @@ public enum SelectionHelperLocalAssociationTransport {
             #if !BLOCKS_LOCAL_DEVELOPMENT
             guard officialTrust?.snapshotIsCurrent() == true else { return false }
             #endif
-            guard listener < 0, let path = directoryPath,
-                  let directory = openPrivateDirectory(path: path, create: true) else { return false }
+            guard listener < 0 else { return false }
+            for path in directoryPaths {
+                if let directory = openPrivateDirectory(path: path, create: true) {
+                    return startListening(path: path, directory: directory, handler: handler)
+                }
+            }
+            return false
+        }
+
+        private func startListening(path: String, directory: Int32,
+                                    handler: @escaping @Sendable (Data, Peer) -> Data?) -> Bool {
             let lock = openat(directory, "listener.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
             var info = stat()
             guard lock >= 0, fstat(lock, &info) == 0, info.st_uid == getuid(),

@@ -545,11 +545,15 @@ def main() -> int:
     if "AppStoreRelease" in project:
         required_configuration_names.add("AppStoreRelease")
     broker_configurations_safe = all(
-        "CODE_SIGN_ENTITLEMENTS = BlocksClipboardBroker/BlocksClipboardBroker.entitlements;" in block
-        and "PRODUCT_NAME = BlocksClipboardBroker;" in block
+        "PRODUCT_NAME = BlocksClipboardBroker;" in block
         and "SKIP_INSTALL = YES;" in block
         for name, block in broker_build_configurations.items()
         if name in required_configuration_names
+    )
+    broker_inherits_sandbox = all(
+        "CODE_SIGN_ENTITLEMENTS = BlocksClipboardBroker/BlocksClipboardBroker.entitlements;"
+        in broker_build_configurations.get(name, "")
+        for name in {"Debug", "DebugTesting", "AppStoreRelease"}
     )
     add_check(
         checks,
@@ -563,8 +567,9 @@ def main() -> int:
         and "dstSubfolderSpec = 6;" in project
         and "remoteInfo = BlocksClipboardBroker;" in project
         and required_configuration_names <= set(broker_build_configurations)
-        and broker_configurations_safe,
-        "Sandboxed distribution configurations must embed the signed inherit-only ClipboardBroker.",
+        and broker_configurations_safe
+        and broker_inherits_sandbox,
+        "The app must embed a signed ClipboardBroker that inherits its sandbox in Debug, DebugTesting, and AppStoreRelease.",
         [PROJECT],
     )
 
@@ -602,13 +607,15 @@ def main() -> int:
     add_check(
         checks,
         failures,
-        "local_broker_matches_nonsandboxed_host",
+        "broker_matches_nonsandboxed_host",
         local_policy == {}
-        and 'CODE_SIGN_ENTITLEMENTS = "BlocksApp/Blocks-LocalDevelopment.entitlements";'
-            in broker_build_configurations.get("LocalDevelopment", "")
-        and r'if [ \"${CONFIGURATION}\" = \"LocalDevelopment\" ]; then' in project
-        and r'entitlements=\"${SRCROOT}/BlocksApp/Blocks-LocalDevelopment.entitlements\"' in project,
-        "Only LocalDevelopment uses empty Broker entitlements, matching its nonsandboxed host; the final normalization must select that policy too.",
+        and all(
+            'CODE_SIGN_ENTITLEMENTS = "BlocksApp/Blocks-LocalDevelopment.entitlements";'
+            in broker_build_configurations.get(name, "")
+            for name in {"Release", "LocalDevelopment"}
+        )
+        and r'case \"${CONFIGURATION}\" in\n    Release|LocalDevelopment) entitlements=\"${SRCROOT}/BlocksApp/Blocks-LocalDevelopment.entitlements\"' in project,
+        "Release and LocalDevelopment must embed the ClipboardBroker with empty entitlements, matching their unsandboxed host.",
         [PROJECT, local_entitlements],
     )
 
