@@ -82,6 +82,16 @@ enum BlocksVisualTokens {
     static let panelShadowY: CGFloat = 8
   }
 
+  enum SettingsNavigation {
+    static let rowHeight: CGFloat = 32
+    static let groupGap = Spacing.lg
+    static let iconSide: CGFloat = 20
+    static let iconSpacing: CGFloat = 10
+    static let overviewIconSide: CGFloat = 40
+    static let selectionRadius: CGFloat = 9
+    static let selectionInset: CGFloat = 10
+  }
+
   enum Layout {
     static let settingsGroupCornerRadius: CGFloat = 10
     static let settingsFormContentMaxWidth: CGFloat = 640

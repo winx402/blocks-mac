@@ -720,21 +720,15 @@ final class PinnedScreenshotController: NSObject, NSWindowDelegate {
             case .success:
                 self.imageView.clearSaveFailureFeedback()
                 self.imageView.showSaveTransientConfirmation(systemImage: "checkmark")
-            case let .failure(error):
-                let message = self.saveFailureMessage(for: error)
+            case .failure:
+                let message = [
+                    L10n.string("screenshot.result.saveFailed"),
+                    L10n.string("screenshot.result.saveFailedDetail"),
+                    L10n.string("screenshot.pin.save"),
+                ].joined(separator: " ")
                 self.imageView.showSaveFailureFeedback(message)
             }
         }
-    }
-
-    private func saveFailureMessage(for error: Error) -> String {
-        [
-            L10n.string("screenshot.result.saveFailed"),
-            L10n.string("screenshot.result.saveFailedDetail"),
-            L10n.string("screenshot.result.saveCancelledDetail"),
-            error.localizedDescription,
-            L10n.string("screenshot.result.saveAs"),
-        ].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     @objc func recognizeText() {
@@ -1020,6 +1014,8 @@ final class PinnedScreenshotController: NSObject, NSWindowDelegate {
             )
             textView.textContainer?.widthTracksTextView = true
             textView.textContainerInset = NSSize(width: 10, height: 10)
+            textView.setAccessibilityLabel(L10n.string("screenshot.ocr.result"))
+            textView.setAccessibilityHelp(L10n.string("screenshot.editor.accessibility.editText"))
             scrollView.documentView = textView
             contentView.addSubview(scrollView)
             actionBar.addArrangedSubview(copyButton)

@@ -26,10 +26,7 @@ struct PermissionRecoveryView: View {
                     .accessibilityIdentifier("permissionRecovery.stage")
                     if state.isInFlight { ProgressView().controlSize(.small) }
                     if state.stage == .needsReauthorization {
-                        Text(L10n.string("settings.permissionRecovery.readd"))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        PermissionDragDropCard()
+                        PermissionDragDropCard(detail: L10n.string("settings.permissionRecovery.readd"))
                         HStack {
                             Button(L10n.string("settings.permissionRecovery.openSettings")) {
                                 openSettings(for: state.kind)
@@ -48,10 +45,12 @@ struct PermissionRecoveryView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("permissionRecovery.failure")
                     }
-                    Text(L10n.string("settings.permissionRecovery.helperSeparate"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if state.kind == .accessibility && state.stage != .recovered {
+                        Text(L10n.string("settings.permissionRecovery.helperSeparate"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         } actions: {

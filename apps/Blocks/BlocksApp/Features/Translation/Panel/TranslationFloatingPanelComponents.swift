@@ -893,11 +893,18 @@ struct TranslationResultCard: View {
 
             if TranslationResultHeaderStatusLayout
                 .showsStateTitle(for: result.state) {
-                Text(stateTitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(stateTextColor)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+                    if isActive {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .accessibilityHidden(true)
+                    }
+                    Text(stateTitle)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(stateTextColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
 
             Spacer(minLength: BlocksVisualTokens.Spacing.xs)
@@ -1078,10 +1085,8 @@ struct TranslationResultCard: View {
 
                 HStack(spacing: 8) {
                     if canRetry {
-                        Button(L10n.format(
-                            "translation.result.retryService",
-                            result.service.displayName
-                        ), action: onRetry)
+                        Button(L10n.string("common.retry"), action: onRetry)
+                            .accessibilityLabel(L10n.format("translation.result.retryService", result.service.displayName))
                     }
                     if let onPrepareAppleLanguage {
                         Button(
@@ -1107,14 +1112,6 @@ struct TranslationResultCard: View {
                     }
                 }
             }
-        } else if isActive {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                Text(stateTitle).font(.callout).foregroundStyle(.secondary)
-            }
-        } else if result.state == .cancelled {
-            Text(L10n.string("translation.result.cancelled"))
-                .foregroundStyle(.secondary)
         }
     }
 

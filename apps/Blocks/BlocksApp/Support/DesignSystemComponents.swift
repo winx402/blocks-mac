@@ -15,89 +15,85 @@ extension EnvironmentValues {
 }
 
 struct BlocksSettingsCategoryIcon: View {
-    let systemImage: String
-    let tint: Color
-    var size: CGFloat = 40
+    let section: AppSection
+    private let size = BlocksVisualTokens.SettingsNavigation.overviewIconSide
 
     var body: some View {
-        SettingsCategoryIconRepresentable(systemImage: systemImage, tint: NSColor(tint), pointSize: size * 0.60)
+        SettingsCategoryIconRepresentable(section: section, size: size)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }
 
 private struct SettingsCategoryIconRepresentable: NSViewRepresentable {
-    let systemImage: String
-    let tint: NSColor
-    let pointSize: CGFloat
+    let section: AppSection
+    let size: CGFloat
 
     func makeNSView(context: Context) -> BlocksSettingsIconView { BlocksSettingsIconView() }
     func updateNSView(_ view: BlocksSettingsIconView, context: Context) {
-        view.configure(systemImage: systemImage, tint: tint, pointSize: pointSize)
+        view.configure(section: section, size: size)
     }
 }
 
-/// Settings-only artwork shared by the AppKit sidebar and SwiftUI overview.
-/// Native source-list selection and focus remain outside this decorative view.
+/// The sidebar, overview and status menu use the same non-template artwork.
+/// Resolve colors in the drawing appearance, including menu tracking and inactive windows.
+enum SettingsCategoryArtwork {
+    static func image(for section: AppSection, size: CGFloat) -> NSImage {
+        let pointSize = section.settingsIconPointSize(for: size)
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { bounds in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let tint = section.settingsGroup.iconColor(dark: dark)
+            let radius = size * 0.265
+            let tile = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+            tint.withAlphaComponent(dark ? 0.16 : 0.10).setFill()
+            tile.fill()
+            let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+                .applying(.init(paletteColors: [tint]))
+            guard let symbol = NSImage(systemSymbolName: section.settingsIconSystemImage,
+                                       accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
+            else { return false }
+            let scale = min(1, size / max(symbol.size.width, symbol.size.height))
+            let w = symbol.size.width * scale
+            let h = symbol.size.height * scale
+            symbol.draw(in: NSRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h))
+            return true
+        }
+        image.cacheMode = .never
+        return image
+    }
+}
+
 final class BlocksSettingsIconView: NSView {
     private let symbol = NSImageView()
-    private var tint: NSColor = .systemGray
-    private var contrastObserver: NSObjectProtocol?
+    private var section: AppSection?
+    private var side: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        // Source-list cells are reused inside a layer-backed native sidebar.
-        // Give the artwork its own backing so an initially offscreen/reused
-        // cell does not depend on another row invalidating the ancestor.
         wantsLayer = true
         setAccessibilityElement(false)
         symbol.setAccessibilityElement(false)
         symbol.imageScaling = .scaleProportionallyDown
-        symbol.contentTintColor = .white
         addSubview(symbol)
-        contrastObserver = NotificationCenter.default.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.needsDisplay = true }
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit {
-        if let contrastObserver { NotificationCenter.default.removeObserver(contrastObserver) }
-    }
 
-    func configure(systemImage: String, tint: NSColor, pointSize: CGFloat) {
-        self.tint = tint
-        symbol.image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: pointSize, weight: .medium))
-        needsDisplay = true
-        needsLayout = true
+    func configure(section: AppSection, size: CGFloat) {
+        guard self.section != section || side != size else { return }
+        self.section = section
+        side = size
+        symbol.image = SettingsCategoryArtwork.image(for: section, size: size)
     }
 
     override func layout() {
         super.layout()
-        symbol.frame = bounds.insetBy(dx: bounds.width * 0.1, dy: bounds.height * 0.1)
+        symbol.frame = bounds
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let radius = bounds.width * 0.23
-        let shape = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
-        let top = tint.blended(withFraction: 0.10, of: .white) ?? tint
-        let bottom = tint.blended(withFraction: 0.08, of: .black) ?? tint
-        NSGradient(starting: bottom, ending: top)?.draw(in: shape, angle: 90)
-        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        NSColor.white.withAlphaComponent(contrast ? 0.55 : 0.18).setStroke()
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
-                                   xRadius: radius, yRadius: radius)
-        outline.lineWidth = 0.5
-        outline.stroke()
+        symbol.needsDisplay = true
     }
 }
 

@@ -265,7 +265,9 @@ def main() -> int:
         swift_file = directory_path / "ClipboardCLIParserSelfTest.swift"
         executable = directory_path / "ClipboardCLIParserSelfTest"
         swift_file.write_text(
-            PREAMBLE + "\n" + output_destination_source() + "\n" + parser_source() + "\n" + stable_encoding_source() + "\n" + TESTS,
+            PREAMBLE + "\n" + SOURCE.with_name("CLILocalization.swift").read_text(encoding="utf-8")
+            + "\n" + output_destination_source() + "\n" + parser_source()
+            + "\n" + stable_encoding_source() + "\n" + TESTS,
             encoding="utf-8",
         )
         subprocess.run([swiftc, str(swift_file), "-o", str(executable)], check=True)

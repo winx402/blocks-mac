@@ -6,7 +6,6 @@ struct GeneralSettingsPane: View {
     @EnvironmentObject private var appearanceStore: AppAppearanceStore
     @AppStorage(AppLanguageSessionSnapshot.preferenceKey) private var selectedLanguageRawValue = AppLanguagePreference.system.rawValue
     @State private var didChangeLanguage = false
-    @State private var glassDiagnosticsExpanded = false
     @ObservedObject private var appUpdates = AppUpdateCoordinator.shared
     @ObservedObject private var menuBar = AppDelegate.menuBarController
 
@@ -29,7 +28,6 @@ struct GeneralSettingsPane: View {
         applicationSettingsSection
         releaseSettingsSection
         FeedbackSettingsSection()
-        diagnosticsSettingsSection
     }
 
     private var applicationSettingsSection: some View {
@@ -37,8 +35,7 @@ struct GeneralSettingsPane: View {
             title: L10n.string("settings.general.application")
         ) {
             SettingsFormRow(
-                title: L10n.string("settings.appearance.picker"),
-                detail: L10n.string("settings.appearance.detail")
+                title: L10n.string("settings.appearance.picker")
             ) {
                 Picker(
                     L10n.string("settings.appearance.picker"),
@@ -104,7 +101,7 @@ struct GeneralSettingsPane: View {
         ) {
             SettingsFormRow(
                 title: L10n.string("release.version.title"),
-                detail: BlocksReleaseMetadata.releaseName
+                detail: BlocksReleaseMetadata.releaseName == BlocksReleaseMetadata.version ? nil : BlocksReleaseMetadata.releaseName
             ) {
                 Text("\(BlocksReleaseMetadata.version) (\(BlocksReleaseMetadata.build))")
                     .font(.caption.monospacedDigit())
@@ -121,98 +118,66 @@ struct GeneralSettingsPane: View {
                     .foregroundStyle(.secondary)
             }
 
-            SettingsRowDivider()
-
-            SettingsStatusRow(
-                title: L10n.string("updates.title"),
-                detail: L10n.string("updates.detail"),
-                status: SettingsRowStatus(
-                    kind: UpdateSettingsStatusPresentation.kind(
-                        unavailableReasonKey: appUpdates.unavailableReasonKey,
-                        statusKey: appUpdates.statusKey
-                    ),
-                    message: appUpdates.statusText
-                )
-            ) {
-                Button(appUpdates.checkButtonTitle) {
-                    appUpdates.checkForUpdates()
-                }
-                .disabled(!appUpdates.canCheckForUpdates)
-                .help(appUpdates.statusText)
+            if DistributionChannel.current.supportsInAppUpdates {
+                updateRows
             }
-
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                title: L10n.string("updates.automatic.title"),
-                detail: L10n.string("updates.automatic.detail"),
-                isOn: Binding(
-                    get: { appUpdates.automaticallyChecksForUpdates },
-                    set: { appUpdates.setAutomaticallyChecksForUpdates($0) }
-                )
-            )
-            .disabled(!appUpdates.canChangePreferences)
-            .accessibilityIdentifier("updates.automatic")
-
-            SettingsRowDivider()
-
-            SettingsToggleRow(
-                title: L10n.string("updates.beta.title"),
-                detail: L10n.string("updates.beta.detail"),
-                isOn: Binding(
-                    get: { appUpdates.receivesBetaUpdates },
-                    set: { appUpdates.setReceivesBetaUpdates($0) }
-                )
-            )
-            .disabled(!appUpdates.canChangePreferences)
-            .accessibilityIdentifier("updates.beta")
         }
     }
 
-    private var diagnosticsSettingsSection: some View {
-        SettingsSection(
-            title: L10n.string("settings.general.advanced")
+    @ViewBuilder
+    private var updateRows: some View {
+        SettingsRowDivider()
+
+        SettingsStatusRow(
+            title: L10n.string("updates.title"),
+            detail: nil,
+            status: SettingsRowStatus(
+                kind: UpdateSettingsStatusPresentation.kind(
+                    unavailableReasonKey: appUpdates.unavailableReasonKey,
+                    statusKey: appUpdates.statusKey
+                ),
+                message: appUpdates.statusText
+            )
         ) {
-            DisclosureGroup(isExpanded: $glassDiagnosticsExpanded) {
-                VStack(spacing: 0) {
-                    SettingsFormRow(
-                        title: L10n.string("settings.glassDiagnostics.system"),
-                        detail: SystemTransparencyDiagnostics.reduceTransparencyEnabled
-                            ? L10n.string("settings.glassDiagnostics.reduceOnDetail")
-                            : L10n.string("settings.glassDiagnostics.reduceOffDetail")
-                    ) {
-                        Text(SystemTransparencyDiagnostics.reduceTransparencyEnabled ? L10n.string("settings.glassDiagnostics.reduceOn") : L10n.string("settings.glassDiagnostics.reduceOff"))
-                            .foregroundStyle(SystemTransparencyDiagnostics.reduceTransparencyEnabled ? .orange : .secondary)
-                    }
-
-                    SettingsRowDivider()
-
-                    SettingsFormRow(
-                        title: L10n.string("settings.glassDiagnostics.materialNote"),
-                        detail: nil
-                    ) {
-                        Text("macOS")
-                            .fontDesign(.monospaced)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.top, 6)
-            } label: {
-                Label(L10n.string("settings.diagnostics.disclosure"), systemImage: "circle.lefthalf.filled")
-                    .font(.subheadline.weight(.medium))
+            Button(appUpdates.checkButtonTitle) {
+                appUpdates.checkForUpdates()
             }
-            .padding(.vertical, SettingsLayout.rowVerticalPadding)
+            .disabled(!appUpdates.canCheckForUpdates)
         }
+
+        SettingsRowDivider()
+
+        SettingsToggleRow(
+            title: L10n.string("updates.automatic.title"),
+            detail: L10n.string("updates.automatic.detail"),
+            isOn: Binding(
+                get: { appUpdates.automaticallyChecksForUpdates },
+                set: { appUpdates.setAutomaticallyChecksForUpdates($0) }
+            )
+        )
+        .disabled(!appUpdates.canChangePreferences)
+        .accessibilityIdentifier("updates.automatic")
+
+        SettingsRowDivider()
+
+        SettingsToggleRow(
+            title: L10n.string("updates.beta.title"),
+            detail: L10n.string("updates.beta.detail"),
+            isOn: Binding(
+                get: { appUpdates.receivesBetaUpdates },
+                set: { appUpdates.setReceivesBetaUpdates($0) }
+            )
+        )
+        .disabled(!appUpdates.canChangePreferences)
+        .accessibilityIdentifier("updates.beta")
     }
 
-    private var channelDetail: String {
+    private var channelDetail: String? {
         switch DistributionChannel.current {
         case .development, .localDevelopment:
             L10n.string("release.channel.developmentDetail")
-        case .directStable:
-            L10n.string("updates.distribution.official")
-        case .directBeta:
-            L10n.string("release.channel.directBetaDetail")
+        case .directStable, .directBeta:
+            nil
         case .appStoreBeta:
             L10n.string("release.channel.appStoreBetaDetail")
         }

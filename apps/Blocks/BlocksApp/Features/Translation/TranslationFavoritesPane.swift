@@ -9,8 +9,10 @@ enum TranslationFavoritesLayoutMode: Equatable {
     case stacked
     case compact
 
+    // The list minimum includes its count and export footer.
     static let minimumListHeight: CGFloat = 150
     static let minimumDetailHeight: CGFloat = 210
+    static let splitterAllowance: CGFloat = 10
 
     static func resolve(
         availableWidth: CGFloat,
@@ -21,7 +23,7 @@ enum TranslationFavoritesLayoutMode: Equatable {
         if availableWidth >= 760, availableHeight >= minimumDetailHeight {
             return .columns
         }
-        if availableHeight >= minimumListHeight + minimumDetailHeight + 10 {
+        if availableHeight >= minimumListHeight + minimumDetailHeight + splitterAllowance {
             return .stacked
         }
         return .compact
@@ -62,7 +64,6 @@ struct TranslationFavoritesPane: View {
     @FocusState private var focusedControl: FocusedControl?
 
     private enum FocusedControl: Hashable {
-        case search
         case row(String)
         case back
     }
@@ -75,14 +76,25 @@ struct TranslationFavoritesPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
+            SettingsDirectorySearchField(
+                prompt: L10n.string("translation.favorite.searchPlaceholder"),
+                text: $query,
+                accessibilityID: "translation.favorites.search"
+            )
+            .frame(maxWidth: .infinity)
+            .settingsGeometryProbe("translation.favorites.search")
+            .padding(.bottom, BlocksVisualTokens.Spacing.sm)
             Divider()
+            // The settings overview and search field have already taken their
+            // natural height. Size the split view only to the remaining space.
             GeometryReader { proxy in
                 favoriteLayout(
                     availableWidth: proxy.size.width,
                     availableHeight: proxy.size.height
                 )
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                 .clipped()
+                .settingsGeometryProbe("translation.favorites.layout")
                 .overlay(alignment: .topTrailing) {
                     if notificationState.current != nil {
                         BlocksNotificationHost(state: notificationState)
@@ -146,11 +158,23 @@ struct TranslationFavoritesPane: View {
                     .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
             }
         case .stacked:
+            let minimumListHeight = TranslationFavoritesLayoutMode.minimumListHeight
+            let minimumDetailHeight = TranslationFavoritesLayoutMode.minimumDetailHeight
             VSplitView {
                 sidebar(opensDetail: false)
-                    .frame(minHeight: TranslationFavoritesLayoutMode.minimumListHeight, idealHeight: 220)
+                    .frame(
+                        minHeight: minimumListHeight,
+                        idealHeight: min(
+                            220,
+                            availableHeight - minimumDetailHeight - TranslationFavoritesLayoutMode.splitterAllowance
+                        ),
+                        maxHeight: availableHeight - minimumDetailHeight
+                    )
                 stableDetail
-                    .frame(minHeight: TranslationFavoritesLayoutMode.minimumDetailHeight, maxHeight: .infinity)
+                    .frame(
+                        minHeight: minimumDetailHeight,
+                        maxHeight: availableHeight - minimumListHeight
+                    )
             }
         case .compact:
             if showsCompactDetail, selectedFavoriteID != nil {
@@ -182,32 +206,6 @@ struct TranslationFavoritesPane: View {
                     }
             }
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(L10n.string("translation.favorite.searchPlaceholder"), text: $query)
-                .textFieldStyle(.plain)
-                .focused($focusedControl, equals: .search)
-                .accessibilityIdentifier("translation.favorites.search")
-            if !query.isEmpty {
-                BlocksCompactIconButton(
-                    systemImage: "xmark.circle.fill",
-                    label: L10n.string("translation.favorite.clearSearch"),
-                    density: .micro
-                ) {
-                    query = ""
-                    focusedControl = .search
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .blocksSurface(.interactive, cornerRadius: BlocksVisualTokens.CornerRadius.control)
-        .padding(10)
     }
 
     private func sidebar(opensDetail: Bool) -> some View {
@@ -243,12 +241,8 @@ struct TranslationFavoritesPane: View {
                             ),
                     detail:
                         query.isEmpty
-                            ? L10n.string(
-                                "translation.favorite.emptyDetail"
-                            )
-                            : L10n.string(
-                                "translation.favorite.noSearchResultsDetail"
-                            )
+                            ? L10n.string("translation.favorite.emptyDetail")
+                            : nil
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -317,41 +311,48 @@ struct TranslationFavoritesPane: View {
                 }
             }
 
-            Divider()
+            // Export still applies to the entire library when a search
+            // matches nothing, but a genuinely empty library needs no footer.
+            if translationStore.favoriteTotalCount > 0 {
+                Divider()
 
-            HStack(spacing: 8) {
-                Text(
-                    L10n.format(
-                        "translation.favorite.count",
-                        String(translationStore.favoriteSummaries.count)
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                Spacer()
-                Menu {
-                    Button(L10n.string("translation.favorite.exportMarkdown")) {
-                        exportFavorites(format: .markdown)
+                HStack(spacing: 8) {
+                    if !translationStore.favoriteSummaries.isEmpty {
+                        Text(
+                            L10n.format(
+                                translationStore.favoriteSummaries.count == 1
+                                    ? "translation.favorite.count.one" : "translation.favorite.count",
+                                String(translationStore.favoriteSummaries.count)
+                            )
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
-                    Button(L10n.string("translation.favorite.exportJSON")) {
-                        exportFavorites(format: .json)
+                    Spacer()
+                    Menu {
+                        Button(L10n.string("translation.favorite.exportMarkdown")) {
+                            exportFavorites(format: .markdown)
+                        }
+                        Button(L10n.string("translation.favorite.exportJSON")) {
+                            exportFavorites(format: .json)
+                        }
+                    } label: {
+                        Label(
+                            L10n.string("translation.favorite.exportAll"),
+                            systemImage: "square.and.arrow.up"
+                        )
                     }
-                } label: {
-                    Label(
-                        L10n.string("translation.favorite.exportAll"),
-                        systemImage: "square.and.arrow.up"
-                    )
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help(L10n.string("translation.favorite.exportAllHelp"))
+                    .accessibilityHint(L10n.string("translation.favorite.exportAllHelp"))
+                    .accessibilityIdentifier("translation.favorites.export")
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help(L10n.string("translation.favorite.exportAllHelp"))
-                .accessibilityHint(L10n.string("translation.favorite.exportAllHelp"))
-                .disabled(translationStore.favoriteTotalCount == 0)
-                .accessibilityIdentifier("translation.favorites.export")
+                .padding(.horizontal, 12)
+                .frame(height: 40)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
         }
+        .settingsGeometryProbe("translation.favorites.list")
     }
 
     @ViewBuilder
@@ -430,10 +431,7 @@ struct TranslationFavoritesPane: View {
         } else {
             BlocksStateView(
                 kind: .empty,
-                title: L10n.string("translation.favorite.select"),
-                detail: L10n.string(
-                    "translation.favorite.selectDetail"
-                )
+                title: L10n.string("translation.favorite.select")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -445,6 +443,7 @@ struct TranslationFavoritesPane: View {
                 .id(detailPresentationID)
                 .transition(.opacity)
         }
+        .settingsGeometryProbe("translation.favorites.detail")
         .blocksAnimation(.selection, value: detailPresentationID)
     }
 
@@ -635,33 +634,43 @@ private struct TranslationFavoriteLoadMoreFailureRow: View {
 }
 
 private struct TranslationFavoriteSummaryRow: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.backgroundProminence) private var prominence
     let summary: TranslationFavoriteSummary
+
+    // These values distinguish otherwise identical entries. System secondary
+    // labels lose contrast on the inactive list-selection background.
+    private var metadataOpacity: Double {
+        contrast == .increased || prominence == .increased ? 1 : 0.8
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(summary.sourceText)
-                .font(.subheadline.weight(.medium))
+                .font(.body.weight(.medium))
                 .lineLimit(2)
-            if let result = summary.firstTranslatedText, !result.isEmpty {
-                Text(result)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                    Text(languageDirection).fontWeight(.medium).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(formattedDate).foregroundStyle(.primary.opacity(metadataOpacity)).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+                    Text(languageDirection).fontWeight(.medium)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(formattedDate).foregroundStyle(.primary.opacity(metadataOpacity))
+                }
             }
-            HStack(spacing: 5) {
-                Text(languageDirection)
-                Text("·")
-                Text(
-                    L10n.format(
-                        "translation.favorite.resultCount",
-                        String(summary.resultCount)
-                    )
-                )
-                Spacer(minLength: 4)
-                Text(summary.updatedAt.formatted(.dateTime.year().month(.abbreviated).day().locale(.current)))
+            .font(.callout)
+            HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+                if let result = summary.firstTranslatedText, !result.isEmpty {
+                    Text(result).lineLimit(2)
+                    Text("·")
+                }
+                Text(resultCount).fixedSize()
             }
-            .font(.caption2)
-            .foregroundStyle(.tertiary)
+            .font(.callout)
+            .foregroundStyle(.primary.opacity(metadataOpacity))
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .ignore)
@@ -678,6 +687,19 @@ private struct TranslationFavoriteSummaryRow: View {
         return "\(source) → \(target)"
     }
 
+    private var resultCount: String {
+        L10n.format(
+            summary.resultCount == 1 ? "translation.favorite.resultCount.one" : "translation.favorite.resultCount",
+            String(summary.resultCount)
+        )
+    }
+
+    private var formattedDate: String {
+        summary.updatedAt.formatted(
+            .dateTime.year().month(.abbreviated).day().locale(L10n.languageDisplayLocale)
+        )
+    }
+
     var accessibilitySummary: String {
         let source = TranslationFavoriteAccessibilitySummary.compact(
             summary.sourceText
@@ -692,10 +714,7 @@ private struct TranslationFavoriteSummaryRow: View {
             source,
             result,
             languageDirection,
-            L10n.format(
-                "translation.favorite.resultCount",
-                String(summary.resultCount)
-            )
+            "\(resultCount), \(formattedDate)"
         )
     }
 }
@@ -820,7 +839,7 @@ private struct TranslationFavoriteDetail: View {
         let target = TranslationLanguagePreferences.localizedName(
             for: favorite.targetLanguage, locale: L10n.languageDisplayLocale
         )
-        return "\(source) → \(target) · \(favorite.updatedAt.formatted(date: .abbreviated, time: .shortened))"
+        return "\(source) → \(target) · \(favorite.updatedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute().locale(L10n.languageDisplayLocale)))"
     }
 
     private func serviceMetadata(_ result: TranslationFavoriteResult) -> String {

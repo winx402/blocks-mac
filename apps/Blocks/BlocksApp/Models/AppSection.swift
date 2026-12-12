@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 enum AppSection: String, CaseIterable, Identifiable {
     case screenshot
@@ -80,40 +79,20 @@ enum AppSection: String, CaseIterable, Identifiable {
         }
     }
 
-    var iconColor: Color {
+    var settingsGroup: SettingsSidebarGroupID {
         switch self {
-        case .screenshot:
-            .orange
-        case .clipboardSettings:
-            .mint
-        case .clipboardPrivacy:
-            .green
-        case .translationSettings:
-            .indigo
-        case .translationFavorites:
-            .yellow
-        case .shortcuts:
-            .purple
-        case .permissions:
-            .red
-        case .providers:
-            .teal
-        case .agentCLI:
-            .cyan
-        case .hooks:
-            .pink
-        case .devices:
-            .teal
-        case .dataAudit:
-            .blue
-        case .settings:
-            .gray
+        case .screenshot, .clipboardSettings, .clipboardPrivacy, .devices,
+             .translationSettings, .translationFavorites: .tools
+        case .shortcuts, .permissions: .system
+        case .providers, .agentCLI, .hooks: .intelligence
+        case .dataAudit: .data
+        case .settings: .app
         }
     }
 
-    /// Settings-only artwork: do not change floating-panel or menu icons.
     var settingsIconSystemImage: String {
         switch self {
+        case .screenshot: "camera"
         case .clipboardSettings: "clipboard"
         case .translationSettings: "character.bubble"
         case .translationFavorites: "star"
@@ -124,38 +103,27 @@ enum AppSection: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Optical sizing, rather than stretching every SF Symbol into one box.
-    var settingsIconPointSize: CGFloat {
+    func settingsIconPointSize(for side: CGFloat) -> CGFloat {
         switch self {
-        case .screenshot, .shortcuts, .agentCLI, .dataAudit: 14
-        case .settings, .translationSettings, .hooks: 13
-        default: 12
+        case .devices, .shortcuts, .agentCLI, .dataAudit: side * 0.58
+        default: side * 0.64
         }
     }
+}
 
-    var settingsIconColor: Color {
-        let base: NSColor = switch self {
-        case .screenshot: .systemOrange
-        case .clipboardSettings: .systemTeal
-        case .clipboardPrivacy: .systemGreen
-        case .translationSettings: .systemIndigo
-        case .translationFavorites: .systemOrange
-        case .shortcuts: .systemPurple
-        case .permissions: .systemRed
-        case .providers: .systemTeal
-        case .agentCLI: .systemBlue
-        case .hooks: .systemPink
-        case .devices: .systemTeal
-        case .dataAudit: .systemBlue
-        case .settings: .systemGray
+enum SettingsSidebarGroupID: String, CaseIterable {
+    case tools, system, intelligence, data, app
+
+    func iconColor(dark: Bool) -> NSColor {
+        let rgb: Int = switch self {
+        case .tools: dark ? 0x72B9FF : 0x216AC1
+        case .system: dark ? 0xF8AC76 : 0xAB531D
+        case .intelligence: dark ? 0xB7A1FF : 0x714AC0
+        case .data: dark ? 0x68CFC0 : 0x09786E
+        case .app: dark ? 0xBEC8D6 : 0x4F6077
         }
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            var resolved = base
-            appearance.performAsCurrentDrawingAppearance {
-                let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                resolved = base.blended(withFraction: dark ? 0.24 : 0.12, of: .darkGray) ?? base
-            }
-            return resolved
-        })
+        return NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
+                       green: CGFloat((rgb >> 8) & 255) / 255,
+                       blue: CGFloat(rgb & 255) / 255, alpha: 1)
     }
 }

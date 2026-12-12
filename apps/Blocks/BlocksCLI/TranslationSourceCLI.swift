@@ -61,7 +61,7 @@ func runTranslationSourceCLI(
                 throw TranslationSourceCLIError(
                     code: "invalid_broker_response",
                     message:
-                        "The action host did not return the scaffold files."
+                        cliText("The action host did not return the scaffold files.", "操作宿主未返回模板文件。", "アクションホストからひな形ファイルが返されませんでした。")
                 )
             }
             try writeScaffold(
@@ -70,7 +70,7 @@ func runTranslationSourceCLI(
             )
         }
         emit(
-            response,
+            CLITerminalOutput(response),
             exitCode: response.status == .completed
                 ? 0
                 : response.error?.code == "confirmation_required" ? 3 : 1
@@ -88,7 +88,7 @@ func runTranslationSourceCLI(
             requestID: requestID,
             action: brokerAction,
             code: "plugin_package_invalid",
-            message: error.localizedDescription,
+            message: error.cliMessage,
             exitCode: 2
         )
     } catch let error as TranslationSourceActionValidationError {
@@ -96,7 +96,7 @@ func runTranslationSourceCLI(
             requestID: requestID,
             action: brokerAction,
             code: "plugin_package_invalid",
-            message: error.localizedDescription,
+            message: error.cliMessage,
             exitCode: 2
         )
     } catch let error as BlocksCLITransportError {
@@ -154,7 +154,7 @@ private func executeLocalPackageCommand(
         guard tail.count == 1 else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks \(pluginScope ? "plugin" : "translation-source") validate PATH.blocksplugin"
+                    cliUsage("blocks \(pluginScope ? "plugin" : "translation-source") validate PATH.blocksplugin")
             )
         }
         return try localInspectionResult(
@@ -253,7 +253,7 @@ func runPluginCLI(args: [String]) -> Never {
             command: canonicalCommand,
             operationID: operationID,
             code: "plugin_package_invalid",
-            message: error.localizedDescription,
+            message: error.cliMessage,
             exitCode: 2
         )
     } catch {
@@ -261,7 +261,7 @@ func runPluginCLI(args: [String]) -> Never {
             command: canonicalCommand,
             operationID: operationID,
             code: "plugin_command_failed",
-            message: "The plugin command failed unexpectedly.",
+            message: cliText("The plugin command failed unexpectedly.", "插件命令失败。", "プラグインコマンドが失敗しました。"),
             exitCode: 4
         )
     }
@@ -423,7 +423,7 @@ private func executePluginDevelopmentCommand(
               tail.count == filtered.count + (tail.contains("--strict") ? 1 : 0) else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin validate PATH.blocksplugin [--strict]"
+                cliUsage("blocks plugin validate PATH.blocksplugin [--strict]")
             )
         }
         let package = try BlocksNativePluginPackageValidator().validate(
@@ -443,7 +443,7 @@ private func executePluginDevelopmentCommand(
         guard tail.isEmpty else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin doctor"
+                cliUsage("blocks plugin doctor")
             )
         }
         return try pluginDoctor(operationID: operationID)
@@ -461,7 +461,7 @@ private func executePluginDevelopmentCommand(
         guard tail.isEmpty || tail == ["--json"] else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin list [--json]"
+                cliUsage("blocks plugin list [--json]")
             )
         }
         return try brokerPluginExecution(
@@ -473,7 +473,7 @@ private func executePluginDevelopmentCommand(
         guard tail.count == 1 else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin inspect PLUGIN_ID"
+                cliUsage("blocks plugin inspect PLUGIN_ID")
             )
         }
         return try brokerPluginExecution(
@@ -498,7 +498,7 @@ private func executePluginDevelopmentCommand(
               tail[3] == "--stdin" else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin secret set PLUGIN_ID FIELD_ID --stdin"
+                cliUsage("blocks plugin secret set PLUGIN_ID FIELD_ID --stdin")
             )
         }
         var data = try readBounded(
@@ -511,7 +511,7 @@ private func executePluginDevelopmentCommand(
               !secret.isEmpty else {
             throw PluginCLICommandError(
                 "invalid_secret",
-                "Secret input must be non-empty UTF-8 read from stdin."
+                cliText("Secret input must be non-empty UTF-8 read from stdin.", "请通过标准输入提供非空的 UTF-8 密钥。", "標準入力から空でない UTF-8 のシークレットを渡してください。")
             )
         }
         return try brokerPluginExecution(
@@ -528,7 +528,7 @@ private func executePluginDevelopmentCommand(
         guard tail.count == 1 else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin \(command) PLUGIN_ID"
+                cliUsage("blocks plugin \(command) PLUGIN_ID")
             )
         }
         return try brokerPluginExecution(
@@ -547,7 +547,7 @@ private func executePluginDevelopmentCommand(
               ["on", "off"].contains(tail[1]) else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin debug PLUGIN_ID on|off"
+                cliUsage("blocks plugin debug PLUGIN_ID on|off")
             )
         }
         return try brokerPluginExecution(
@@ -566,7 +566,7 @@ private func executePluginDevelopmentCommand(
         guard tail.count == 2, tail[1] == "--confirm" else {
             throw PluginCLICommandError(
                 "confirmation_required",
-                "Usage: blocks plugin safety-reset PLUGIN_ID --confirm",
+                cliUsage("blocks plugin safety-reset PLUGIN_ID --confirm"),
                 exitCode: 3
             )
         }
@@ -586,7 +586,7 @@ private func executePluginDevelopmentCommand(
         guard tail.count == 2, tail[1] == "--confirm" else {
             throw PluginCLICommandError(
                 "confirmation_required",
-                "Usage: blocks plugin remove PLUGIN_ID --confirm",
+                cliUsage("blocks plugin remove PLUGIN_ID --confirm"),
                 exitCode: 3
             )
         }
@@ -602,7 +602,7 @@ private func executePluginDevelopmentCommand(
     default:
         throw PluginCLICommandError(
             "unknown_command",
-            "Unknown plugin command: \(command).\n\(pluginUsage)"
+            cliText("Unknown plugin command: \(command).\n\(pluginUsage)", "未知插件命令：\(command)。\n\(pluginUsage)", "不明なプラグインコマンド: \(command)\n\(pluginUsage)")
         )
     }
 }
@@ -748,7 +748,7 @@ private func pluginAPICommand(
     guard args.first == "list" || args.first == "show" else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin api list [--json] | show CAPABILITY_ID"
+            cliUsage("blocks plugin api list [--json] | show CAPABILITY_ID")
         )
     }
     let actions = BlocksPluginHostAPIV2.actionIDs.sorted()
@@ -758,7 +758,7 @@ private func pluginAPICommand(
         guard args.count == 1 || args == ["list", "--json"] else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin api list [--json]"
+                cliUsage("blocks plugin api list [--json]")
             )
         }
         return .init(
@@ -777,7 +777,7 @@ private func pluginAPICommand(
     guard args.count == 2 else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin api show CAPABILITY_ID"
+            cliUsage("blocks plugin api show CAPABILITY_ID")
         )
     }
     let id = args[1]
@@ -788,7 +788,7 @@ private func pluginAPICommand(
     else {
         throw PluginCLICommandError(
             "capability_not_found",
-            "No public plugin capability named \(id)."
+            cliText("No public plugin capability named \(id).", "找不到公开的插件能力 \(id)。", "公開プラグイン機能 \(id) が見つかりません。")
         )
     }
     return .init(
@@ -837,7 +837,7 @@ private struct EmbeddedPluginDoctorRunnerProbe: PluginDoctorRunnerProbing {
             networkBroker: { _ in
                 throw PluginCLICommandError(
                     "network_disabled",
-                    "Doctor does not perform network requests.",
+                    cliText("Doctor does not perform network requests.", "doctor 不发送网络请求。", "doctor はネットワークに接続しません。"),
                     exitCode: 4
                 )
             }
@@ -847,7 +847,7 @@ private struct EmbeddedPluginDoctorRunnerProbe: PluginDoctorRunnerProbing {
               response.output?.text == Self.expectedText else {
             throw PluginCLICommandError(
                 "javascript_runner_probe_failed",
-                "The isolated JavaScript runner probe did not complete.",
+                cliText("The isolated JavaScript runner probe did not complete.", "隔离 JavaScript 运行器的检查未完成。", "分離された JavaScript ランナーの確認が完了しませんでした。"),
                 exitCode: 4
             )
         }
@@ -889,7 +889,7 @@ private func testPluginPackage(
     guard let path = args.first, !path.hasPrefix("--") else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin test PATH.blocksplugin --event FIXTURE [--expect EXPECTED]"
+            cliUsage("blocks plugin test PATH.blocksplugin --event FIXTURE [--expect EXPECTED]")
         )
     }
     var eventPath: String?
@@ -899,7 +899,7 @@ private func testPluginPackage(
         guard args.indices.contains(index + 1) else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Missing value for \(args[index])."
+                cliText("Missing value for \(args[index]).", "\(args[index]) 缺少值。", "\(args[index]) の値を指定してください。")
             )
         }
         switch args[index] {
@@ -908,7 +908,7 @@ private func testPluginPackage(
         default:
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Unknown plugin test option: \(args[index])"
+                cliText("Unknown plugin test option: \(args[index])", "未知插件测试选项：\(args[index])", "不明なプラグインテストオプション: \(args[index])")
             )
         }
         index += 2
@@ -916,7 +916,7 @@ private func testPluginPackage(
     guard let eventPath else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Plugin test requires --event FIXTURE."
+            cliText("Plugin test requires --event FIXTURE.", "插件测试需要 --event FIXTURE。", "プラグインのテストには --event FIXTURE が必要です。")
         )
     }
     let package = try BlocksNativePluginPackageValidator().validate(
@@ -942,7 +942,7 @@ private func testPluginPackage(
               }) else {
             throw PluginCLICommandError(
                 "fixture_event_not_subscribed",
-                "The package does not subscribe to the fixture event.",
+                cliText("The package does not subscribe to the fixture event.", "插件包未订阅测试事件。", "パッケージはテスト用のイベントを購読していません。"),
                 exitCode: 4
             )
         }
@@ -960,7 +960,7 @@ private func testPluginPackage(
               }) else {
             throw PluginCLICommandError(
                 "fixture_action_not_declared",
-                "The package does not declare the fixture action.",
+                cliText("The package does not declare the fixture action.", "插件包未声明测试操作。", "パッケージにテスト用のアクションが宣言されていません。"),
                 exitCode: 4
             )
         }
@@ -974,7 +974,7 @@ private func testPluginPackage(
               }) else {
             throw PluginCLICommandError(
                 "fixture_schedule_not_declared",
-                "The package does not declare the fixture schedule.",
+                cliText("The package does not declare the fixture schedule.", "插件包未声明测试计划。", "パッケージにテスト用のスケジュールが宣言されていません。"),
                 exitCode: 4
             )
         }
@@ -994,7 +994,7 @@ private func testPluginPackage(
         networkBroker: { _ in
             throw PluginCLICommandError(
                 "fixture_network_not_stubbed",
-                "The isolated test fixture did not provide a network stub.",
+                cliText("The isolated test fixture did not provide a network stub.", "隔离测试样例缺少模拟网络响应。", "分離テスト用のフィクスチャにネットワークのスタブがありません。"),
                 exitCode: 4
             )
         },
@@ -1018,7 +1018,7 @@ private func testPluginPackage(
     guard response.status == .completed, let result = response.result else {
         throw PluginCLICommandError(
             response.errorCode ?? "plugin_test_failed",
-            response.errorMessage ?? "The isolated plugin test failed.",
+            response.errorMessage ?? cliText("The isolated plugin test failed.", "隔离插件测试失败。", "分離環境でのプラグインのテストが失敗しました。"),
             exitCode: 4
         )
     }
@@ -1041,7 +1041,7 @@ private func testPluginPackage(
     if let expected, expected != actual {
         throw PluginCLICommandError(
             "fixture_expectation_failed",
-            "Plugin output did not match the expected fixture.",
+            cliText("Plugin output did not match the expected fixture.", "插件输出与预期不一致。", "プラグインの出力が期待値と一致しませんでした。"),
             exitCode: 4
         )
     }
@@ -1064,13 +1064,13 @@ private func packPlugin(_ args: [String]) throws -> PluginCLIExecution {
     guard let path = args.first, !path.hasPrefix("--") else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin pack PATH.blocksplugin --output OUTPUT.blocksplugin"
+            cliUsage("blocks plugin pack PATH.blocksplugin --output OUTPUT.blocksplugin")
         )
     }
     guard args.count == 3, args[1] == "--output" else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin pack PATH.blocksplugin --output OUTPUT.blocksplugin"
+            cliUsage("blocks plugin pack PATH.blocksplugin --output OUTPUT.blocksplugin")
         )
     }
     let source = URL(fileURLWithPath: path).standardizedFileURL
@@ -1080,7 +1080,7 @@ private func packPlugin(_ args: [String]) throws -> PluginCLIExecution {
           !FileManager.default.fileExists(atPath: destination.path) else {
         throw PluginCLICommandError(
             "invalid_output",
-            "The output must be a new .blocksplugin directory."
+            cliText("The output must be a new .blocksplugin directory.", "输出路径必须是新的 .blocksplugin 目录。", "出力先には新しい .blocksplugin ディレクトリを指定してください。")
         )
     }
     let package = try BlocksNativePluginPackageValidator().validate(
@@ -1094,7 +1094,7 @@ private func packPlugin(_ args: [String]) throws -> PluginCLIExecution {
         guard packed.packageSHA256 == package.packageSHA256 else {
             throw PluginCLICommandError(
                 "pack_hash_mismatch",
-                "The packed package hash changed during copy.",
+                cliText("The packed package hash changed during copy.", "复制时插件包的哈希值发生了变化。", "コピー中にパッケージのハッシュが変わりました。"),
                 exitCode: 4
             )
         }
@@ -1138,21 +1138,21 @@ private func readPluginFixture(
         throw TranslationSourceCLIError(
             code: "\(label)_invalid_path",
             message:
-                "The \(label) path must be a non-empty relative file path inside the plugin package."
+                cliText("The \(label) path must be a non-empty relative file path inside the plugin package.", "\(label) 必须是插件包内文件的非空相对路径。", "\(label) には、プラグインパッケージ内のファイルへの空でない相対パスを指定してください。")
         )
     }
     let relativePath = components.map(String.init).joined(separator: "/")
     guard let data = package.files[relativePath] else {
         throw TranslationSourceCLIError(
             code: "\(label)_read_failed",
-            message: "Unable to open the \(label) file."
+            message: cliText("Unable to open the \(label) file.", "无法打开 \(label) 文件。", "\(label) ファイルを開けませんでした。")
         )
     }
     guard data.count <= pluginFixtureMaximumBytes else {
         throw TranslationSourceCLIError(
             code: "\(label)_too_large",
             message:
-                "The \(label) input exceeds \(pluginFixtureMaximumBytes) bytes."
+                cliText("The \(label) input exceeds \(pluginFixtureMaximumBytes) bytes.", "\(label) 输入超过 \(pluginFixtureMaximumBytes) 字节。", "\(label) の入力が \(pluginFixtureMaximumBytes) バイトを超えています。")
         )
     }
     return data
@@ -1177,7 +1177,7 @@ private func installPluginCommand(
                 .init(
                     level: "info",
                     code: "confirmation_required",
-                    message: "Review the plan, then use --apply with --confirm-hash."
+                    message: cliText("Review the plan, then use --apply with --confirm-hash.", "检查计划后，同时使用 --apply 和 --confirm-hash。", "計画を確認してから --apply と --confirm-hash を指定してください。")
                 ),
             ]
         )
@@ -1187,7 +1187,7 @@ private func installPluginCommand(
           args[2] == "--confirm-hash" else {
         throw PluginCLICommandError(
             "confirmation_required",
-            "Usage: blocks plugin install --plan PATH | --apply PATH --confirm-hash SHA256",
+            cliUsage("blocks plugin install --plan PATH | --apply PATH --confirm-hash SHA256"),
             exitCode: 3
         )
     }
@@ -1208,7 +1208,7 @@ private func installPluginCommand(
 private func invokePluginCommand(
     _ args: [String]
 ) throws -> PluginCLIExecution {
-    let usage = "Usage: blocks plugin invoke PLUGIN_ID ACTION_ID [--file PATH | --stdin] [--confirm]"
+    let usage = cliUsage("blocks plugin invoke PLUGIN_ID ACTION_ID [--file PATH | --stdin] [--confirm]")
     let parsed: PluginDevelopmentInvokeArguments
     do {
         parsed = try PluginDevelopmentInvokeArguments.parse(args)
@@ -1264,7 +1264,7 @@ private func pluginLogsCommand(
     guard let command = args.first else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin logs show|follow|export|clear ..."
+            cliUsage("blocks plugin logs show|follow|export|clear ...")
         )
     }
     switch command {
@@ -1272,7 +1272,7 @@ private func pluginLogsCommand(
         guard args.count == 2 else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin logs show PLUGIN_ID"
+                cliUsage("blocks plugin logs show PLUGIN_ID")
             )
         }
         return try brokerPluginExecution(
@@ -1286,7 +1286,7 @@ private func pluginLogsCommand(
         guard args.count == 4, args[2] == "--output" else {
             throw PluginCLICommandError(
                 "invalid_arguments",
-                "Usage: blocks plugin logs export PLUGIN_ID --output PATH"
+                cliUsage("blocks plugin logs export PLUGIN_ID --output PATH")
             )
         }
         let result = try submitPluginBroker(.init(
@@ -1298,7 +1298,7 @@ private func pluginLogsCommand(
         guard !FileManager.default.fileExists(atPath: output.path) else {
             throw PluginCLICommandError(
                 "output_exists",
-                "The log export destination already exists."
+                cliText("The log export destination already exists.", "日志导出文件已存在。", "ログの書き出し先がすでにあります。")
             )
         }
         try Data((result.logs ?? "").utf8).write(
@@ -1313,7 +1313,7 @@ private func pluginLogsCommand(
         guard args.count == 3, args[2] == "--confirm" else {
             throw PluginCLICommandError(
                 "confirmation_required",
-                "Usage: blocks plugin logs clear PLUGIN_ID --confirm",
+                cliUsage("blocks plugin logs clear PLUGIN_ID --confirm"),
                 exitCode: 3
             )
         }
@@ -1328,7 +1328,7 @@ private func pluginLogsCommand(
     default:
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin logs show|follow|export|clear ..."
+            cliUsage("blocks plugin logs show|follow|export|clear ...")
         )
     }
 }
@@ -1340,7 +1340,7 @@ private func followPluginLogs(
     guard args.count == 1 else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin logs follow PLUGIN_ID"
+            cliUsage("blocks plugin logs follow PLUGIN_ID")
         )
     }
     let pluginID = args[0]
@@ -1381,7 +1381,7 @@ private func pluginCatalogCommand(
     guard args.first == "install", args.count >= 2 else {
         throw PluginCLICommandError(
             "invalid_arguments",
-            "Usage: blocks plugin catalog list [--json] | install CATALOG_ID --plan | install CATALOG_ID --apply --confirm-hash SHA256"
+            cliUsage("blocks plugin catalog list [--json] | install CATALOG_ID --plan | install CATALOG_ID --apply --confirm-hash SHA256")
         )
     }
     let catalogID = args[1]
@@ -1401,7 +1401,7 @@ private func pluginCatalogCommand(
                 .init(
                     level: "info",
                     code: "confirmation_required",
-                    message: "Review the plan, then use --apply with --confirm-hash."
+                    message: cliText("Review the plan, then use --apply with --confirm-hash.", "检查计划后，同时使用 --apply 和 --confirm-hash。", "計画を確認してから --apply と --confirm-hash を指定してください。")
                 ),
             ]
         )
@@ -1412,7 +1412,7 @@ private func pluginCatalogCommand(
         let exitCode: Int32 = args.dropFirst(2).first == "--apply" ? 3 : 2
         throw PluginCLICommandError(
             exitCode == 3 ? "confirmation_required" : "invalid_arguments",
-            "Usage: blocks plugin catalog install CATALOG_ID --plan | --apply --confirm-hash SHA256",
+            cliUsage("blocks plugin catalog install CATALOG_ID --plan | --apply --confirm-hash SHA256"),
             exitCode: exitCode
         )
     }
@@ -1461,7 +1461,7 @@ private func submitPluginBroker(
         } else { exitCode = 4 }
         throw PluginCLICommandError(
             code,
-            response.error?.message ?? "The plugin operation failed.",
+            response.error?.localizedForCLI(actionID: response.actionID).message ?? cliText("The plugin operation failed.", "插件操作失败。", "プラグインの操作が失敗しました。"),
             exitCode: exitCode
         )
     }
@@ -1497,7 +1497,7 @@ private func parseTranslationSourceInvocation(
         guard tail.isEmpty || tail == ["--json"] else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source list [--json]"
+                    cliUsage("blocks translation-source list [--json]")
             )
         }
         return invocation(.init(operation: .list))
@@ -1525,14 +1525,14 @@ private func parseTranslationSourceInvocation(
         guard !tail.isEmpty else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source inspect SOURCE_ID | --package PATH"
+                    cliUsage("blocks translation-source inspect SOURCE_ID | --package PATH")
             )
         }
         if tail.first == "--package" {
             guard tail.count == 2 else {
                 throw TranslationSourceCLIError(
                     message:
-                        "Usage: blocks translation-source inspect PATH.blocksplugin | SOURCE_ID"
+                        cliUsage("blocks translation-source inspect PATH.blocksplugin | SOURCE_ID")
                 )
             }
             return invocation(.init(
@@ -1543,7 +1543,7 @@ private func parseTranslationSourceInvocation(
         guard tail.count == 1 else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source inspect SOURCE_ID"
+                    cliUsage("blocks translation-source inspect SOURCE_ID")
             )
         }
         if isTranslationSourcePackagePath(tail[0]) {
@@ -1596,7 +1596,7 @@ private func parseTranslationSourceInvocation(
         guard tail.count == 1 else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source \(command) SOURCE_ID"
+                    cliUsage("blocks translation-source \(command) SOURCE_ID")
             )
         }
         return invocation(.init(
@@ -1608,7 +1608,7 @@ private func parseTranslationSourceInvocation(
         guard !tail.isEmpty else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source reorder SOURCE_ID [SOURCE_ID ...]"
+                    cliUsage("blocks translation-source reorder SOURCE_ID [SOURCE_ID ...]")
             )
         }
         return invocation(.init(
@@ -1621,7 +1621,7 @@ private func parseTranslationSourceInvocation(
               tail[1] == "--redact-secrets" else {
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source export SOURCE_ID --redact-secrets"
+                    cliUsage("blocks translation-source export SOURCE_ID --redact-secrets")
             )
         }
         return invocation(.init(
@@ -1633,7 +1633,7 @@ private func parseTranslationSourceInvocation(
         guard tail.count == 2,
               ["on", "off"].contains(tail[1]) else {
             throw TranslationSourceCLIError(
-                message: "Usage: blocks plugin debug PLUGIN_ID on|off"
+                message: cliUsage("blocks plugin debug PLUGIN_ID on|off")
             )
         }
         return invocation(.init(
@@ -1648,7 +1648,7 @@ private func parseTranslationSourceInvocation(
               tail[2] == "--confirm" else {
             throw TranslationSourceCLIError(
                 code: "confirmation_required",
-                message: "Usage: blocks plugin logs clear PLUGIN_ID --confirm"
+                message: cliUsage("blocks plugin logs clear PLUGIN_ID --confirm")
             )
         }
         return invocation(.init(
@@ -1661,7 +1661,7 @@ private func parseTranslationSourceInvocation(
         guard tail.count == 2, tail[1] == "--confirm" else {
             throw TranslationSourceCLIError(
                 code: "confirmation_required",
-                message: "Usage: blocks plugin safety-reset PLUGIN_ID --confirm"
+                message: cliUsage("blocks plugin safety-reset PLUGIN_ID --confirm")
             )
         }
         return invocation(.init(
@@ -1676,7 +1676,7 @@ private func parseTranslationSourceInvocation(
             throw TranslationSourceCLIError(
                 code: "confirmation_required",
                 message:
-                    "Usage: blocks translation-source remove SOURCE_ID --confirm"
+                    cliUsage("blocks translation-source remove SOURCE_ID --confirm")
             )
         }
         return invocation(.init(
@@ -1688,7 +1688,7 @@ private func parseTranslationSourceInvocation(
     default:
         throw TranslationSourceCLIError(
             message:
-                "Unknown translation-source command: \(command).\n\(translationSourceUsage)"
+                cliText("Unknown translation-source command: \(command).\n\(translationSourceUsage)", "未知翻译源命令：\(command)。\n\(translationSourceUsage)", "不明な翻訳ソースコマンド: \(command)\n\(translationSourceUsage)")
         )
     }
 }
@@ -1732,7 +1732,7 @@ private func parseScaffoldOptions(
         let option = args[index]
         guard ["--id", "--name", "--output"].contains(option) else {
             throw TranslationSourceCLIError(
-                message: "Unknown scaffold option: \(option)"
+                message: cliText("Unknown scaffold option: \(option)", "未知模板选项：\(option)", "不明なひな形オプション: \(option)")
             )
         }
         try rejectDuplicateSourceOption(option, seen: &seen)
@@ -1757,7 +1757,7 @@ private func parseScaffoldOptions(
     ).appendingPathComponent(defaultOutputName, isDirectory: true)
     guard outputURL.pathExtension == "blocksplugin" else {
         throw TranslationSourceCLIError(
-            message: "The scaffold output must end in .blocksplugin."
+            message: cliText("The scaffold output must end in .blocksplugin.", "模板输出路径必须以 .blocksplugin 结尾。", "ひな形の出力先には拡張子 .blocksplugin が必要です。")
         )
     }
     return ScaffoldOptions(
@@ -1778,7 +1778,7 @@ private func parseInstallOptions(
     guard let path = args.first, !path.hasPrefix("--") else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source install PATH.blocksplugin --confirm-hash SHA256"
+                cliUsage("blocks translation-source install PATH.blocksplugin --confirm-hash SHA256")
         )
     }
     var confirmationSHA256: String?
@@ -1788,7 +1788,7 @@ private func parseInstallOptions(
         let option = args[index]
         guard option == "--confirm-hash" else {
             throw TranslationSourceCLIError(
-                message: "Unknown install option: \(option)"
+                message: cliText("Unknown install option: \(option)", "未知安装选项：\(option)", "不明なインストールオプション: \(option)")
             )
         }
         try rejectDuplicateSourceOption(option, seen: &seen)
@@ -1805,7 +1805,7 @@ private func parseInstallOptions(
         throw TranslationSourceCLIError(
             code: "confirmation_required",
             message:
-                "Review `validate` or `inspect --package`, then pass its 64-character SHA-256 with --confirm-hash."
+                cliText("Review `validate` or `inspect --package`, then pass its 64-character SHA-256 with --confirm-hash.", "检查 `validate` 或 `inspect --package` 的结果后，用 --confirm-hash 提供 64 字符的 SHA-256。", "`validate` または `inspect --package` の結果を確認し、64 文字の SHA-256 を --confirm-hash で指定してください。")
         )
     }
     return InstallOptions(
@@ -1826,7 +1826,7 @@ private func parseConfigureOptions(
     guard let sourceID = args.first, !sourceID.hasPrefix("--") else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source configure SOURCE_ID (--file PATH | --stdin)"
+                cliUsage("blocks translation-source configure SOURCE_ID (--file PATH | --stdin)")
         )
     }
     let options = Array(args.dropFirst())
@@ -1847,7 +1847,7 @@ private func parseConfigureOptions(
     } else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source configure SOURCE_ID (--file PATH | --stdin)"
+                cliUsage("blocks translation-source configure SOURCE_ID (--file PATH | --stdin)")
         )
     }
     let configuration: [String: JSONValue]
@@ -1860,7 +1860,7 @@ private func parseConfigureOptions(
         throw TranslationSourceCLIError(
             code: "invalid_configuration",
             message:
-                "Configuration input must be one JSON object."
+                cliText("Configuration input must be one JSON object.", "配置输入必须是一个 JSON 对象。", "設定の入力には、単一の JSON オブジェクトを指定してください。")
         )
     }
     return ConfigureOptions(
@@ -1877,7 +1877,7 @@ private func parseSecretInvocation(
           args[3] == "--stdin" else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source secret set SOURCE_ID SECRET_ID --stdin"
+                cliUsage("blocks translation-source secret set SOURCE_ID SECRET_ID --stdin")
         )
     }
     var data = try readBounded(
@@ -1896,7 +1896,7 @@ private func parseSecretInvocation(
         throw TranslationSourceCLIError(
             code: "invalid_secret",
             message:
-                "Secret input must be non-empty UTF-8 read from stdin."
+                cliText("Secret input must be non-empty UTF-8 read from stdin.", "请通过标准输入提供非空的 UTF-8 密钥。", "標準入力から空でない UTF-8 のシークレットを渡してください。")
         )
     }
     return invocation(.init(
@@ -1920,7 +1920,7 @@ private func parseTestOptions(
     guard let sourceID = args.first, !sourceID.hasPrefix("--") else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source test SOURCE_ID [--stdin] [--image PATH] [--capability translation|ocr]"
+                cliUsage("blocks translation-source test SOURCE_ID [--stdin] [--image PATH] [--capability translation|ocr]")
         )
     }
     let tail = Array(args.dropFirst())
@@ -1954,7 +1954,7 @@ private func parseTestOptions(
             ) else {
                 throw TranslationSourceCLIError(
                     message:
-                        "Capability must be translation or ocr."
+                        cliText("Capability must be translation or ocr.", "能力类型必须是 translation 或 ocr。", "機能には translation または ocr を指定してください。")
                 )
             }
             capability = parsed
@@ -1962,7 +1962,7 @@ private func parseTestOptions(
         default:
             throw TranslationSourceCLIError(
                 message:
-                    "Usage: blocks translation-source test SOURCE_ID [--stdin] [--image PATH] [--capability translation|ocr]"
+                    cliUsage("blocks translation-source test SOURCE_ID [--stdin] [--image PATH] [--capability translation|ocr]")
             )
         }
     }
@@ -1983,7 +1983,7 @@ private func parseTestOptions(
             throw TranslationSourceCLIError(
                 code: "invalid_test_text",
                 message:
-                    "Test input must be non-empty UTF-8 read from stdin."
+                    cliText("Test input must be non-empty UTF-8 read from stdin.", "请通过标准输入提供非空的 UTF-8 测试内容。", "標準入力から空でない UTF-8 のテストデータを渡してください。")
             )
         }
         testText = value
@@ -2004,7 +2004,7 @@ private func parseTestOptions(
         } catch let error as TranslationSourceImageEncodingError {
             throw TranslationSourceCLIError(
                 code: "invalid_test_image",
-                message: error.localizedDescription
+                message: error.cliMessage
             )
         }
     } else {
@@ -2038,7 +2038,7 @@ private func parseSinglePackage(
     guard args.count == 1 else {
         throw TranslationSourceCLIError(
             message:
-                "Usage: blocks translation-source \(command) PATH.blocksplugin"
+                cliUsage("blocks translation-source \(command) PATH.blocksplugin")
         )
     }
     return try loadPackage(at: args[0])
@@ -2059,7 +2059,7 @@ private func requireNoArguments(
     guard args.isEmpty else {
         throw TranslationSourceCLIError(
             message:
-                "`\(command)` does not accept arguments."
+                cliText("`\(command)` does not accept arguments.", "`\(command)` 不接受参数。", "`\(command)` に引数は指定できません。")
         )
     }
 }
@@ -2072,7 +2072,7 @@ private func sourceOptionValue(
     guard args.indices.contains(index + 1),
           !args[index + 1].hasPrefix("--") else {
         throw TranslationSourceCLIError(
-            message: "Missing value for \(option)."
+            message: cliText("Missing value for \(option).", "\(option) 缺少值。", "\(option) の値を指定してください。")
         )
     }
     return args[index + 1]
@@ -2084,7 +2084,7 @@ private func rejectDuplicateSourceOption(
 ) throws {
     guard seen.insert(option).inserted else {
         throw TranslationSourceCLIError(
-            message: "Duplicate option: \(option)"
+            message: cliText("Duplicate option: \(option)", "选项重复：\(option)", "オプションが重複しています: \(option)")
         )
     }
 }
@@ -2102,7 +2102,7 @@ private func readBounded(
             throw TranslationSourceCLIError(
                 code: "\(label)_too_large",
                 message:
-                    "The \(label) input exceeds \(maximumBytes) bytes."
+                    cliText("The \(label) input exceeds \(maximumBytes) bytes.", "\(label) 输入超过 \(maximumBytes) 字节。", "\(label) の入力が \(maximumBytes) バイトを超えています。")
             )
         }
         return data
@@ -2111,7 +2111,7 @@ private func readBounded(
     } catch {
         throw TranslationSourceCLIError(
             code: "\(label)_read_failed",
-            message: "Unable to read \(label) input."
+            message: cliText("Unable to read \(label) input.", "无法读取 \(label) 输入。", "\(label) の入力を読み込めませんでした。")
         )
     }
 }
@@ -2127,7 +2127,7 @@ private func readBoundedFile(
     guard descriptor >= 0 else {
         throw TranslationSourceCLIError(
             code: "\(label)_read_failed",
-            message: "Unable to open the \(label) file."
+            message: cliText("Unable to open the \(label) file.", "无法打开 \(label) 文件。", "\(label) ファイルを開けませんでした。")
         )
     }
     var metadata = stat()
@@ -2137,7 +2137,7 @@ private func readBoundedFile(
         throw TranslationSourceCLIError(
             code: "\(label)_read_failed",
             message:
-                "The \(label) path must be a regular file."
+                cliText("The \(label) path must be a regular file.", "\(label) 路径必须指向普通文件。", "\(label) のパスには通常のファイルを指定してください。")
         )
     }
     let handle = FileHandle(
@@ -2164,7 +2164,7 @@ private func writeScaffold(
         throw TranslationSourceCLIError(
             code: "output_exists",
             message:
-                "The scaffold destination already exists."
+                cliText("The scaffold destination already exists.", "模板输出目录已存在。", "ひな形の出力先がすでにあります。")
         )
     }
     do {
@@ -2187,7 +2187,7 @@ private func writeScaffold(
                 throw TranslationSourceCLIError(
                     code: "invalid_scaffold",
                     message:
-                        "The action host returned an invalid scaffold path."
+                        cliText("The action host returned an invalid scaffold path.", "操作宿主返回的模板路径无效。", "アクションホストから無効なひな形のパスが返されました。")
                 )
             }
             let destination = outputURL.appendingPathComponent(
@@ -2235,7 +2235,7 @@ private func emitTranslationSourceFailure(
 }
 
 let translationSourceUsage = """
-translation sources:
+\(cliText("Translation sources", "翻译源", "翻訳ソース"))
   blocks translation-source list [--json]
   blocks translation-source scaffold [--id ID --name NAME --output PATH.blocksplugin]
   blocks translation-source validate PATH.blocksplugin
@@ -2253,7 +2253,7 @@ translation sources:
 """
 
 let pluginUsage = """
-Blocks plugin development and management
+\(cliText("Blocks plugins", "Blocks 插件", "Blocks プラグイン"))
 
   blocks plugin init [--id ID --name NAME --output PATH.blocksplugin]
   blocks plugin api list [--json]
@@ -2282,10 +2282,175 @@ Blocks plugin development and management
   blocks plugin catalog install CATALOG_ID --apply --confirm-hash SHA256
   blocks plugin remove PLUGIN_ID --confirm
 
-Init, API discovery, validation, fixture tests, and packing work offline in an
-isolated runner. Installed operations use the same broker-backed lifecycle as
-the plugin center. Every command emits a stable JSON envelope. Secrets are
-accepted only through stdin and never emitted by list, inspect, logs, or tests.
-For `plugin test`, relative fixture paths are resolved inside the validated
-plugin package; absolute paths must name a regular, non-symlink file.
+\(cliText(
+    "Init, API discovery, validation, fixture tests, and packing work offline. Installed operations use the Blocks action host. Commands emit JSON. Pass secrets through stdin. Relative test fixture paths must stay inside the package. Absolute paths must be regular files, with no symlinks.",
+    "初始化、查询 API、验证、测试和打包可离线运行。已安装插件的操作通过 Blocks 应用执行。命令输出 JSON。请从标准输入提供密钥。测试样例的相对路径必须位于插件包内，绝对路径必须指向普通文件，不能是符号链接。",
+    "初期化、API の確認、検証、テスト、パッケージ化はオフラインで実行できます。インストール済みプラグインの操作には Blocks を使います。出力は JSON です。シークレットは標準入力から渡してください。テスト用ファイルの相対パスはパッケージ内に限ります。絶対パスはシンボリックリンクを使わず通常のファイルを指定してください。"
+))
 """
+
+
+private extension BlocksNativePluginValidationError {
+    var cliMessage: String {
+        let english = localizedDescription
+        switch self {
+        case .invalidPackageExtension:
+            return cliText(english, "插件包必须使用 .blocksplugin 扩展名。", "プラグインパッケージには拡張子 .blocksplugin が必要です。")
+        case .packageIsSymbolicLink:
+            return cliText(english, "插件包不能是符号链接。", "プラグインパッケージにシンボリックリンクは指定できません。")
+        case .packageIsNotDirectory:
+            return cliText(english, "插件包必须是目录。", "プラグインパッケージにはディレクトリを指定してください。")
+        case let .fileCountExceeded(count):
+            return cliText(english, "插件包的文件数过多（\(count)）。", "パッケージのファイル数が多すぎます（\(count) 件）。")
+        case let .directoryCountExceeded(count):
+            return cliText(english, "插件包的目录数过多（\(count)）。", "パッケージのディレクトリ数が多すぎます（\(count) 件）。")
+        case let .pathDepthExceeded(path):
+            return cliText(english, "插件包的路径嵌套过深：\(path)", "パッケージ内のパスが深すぎます: \(path)")
+        case let .totalSizeExceeded(size):
+            return cliText(english, "插件包过大（\(size) 字节）。", "パッケージのサイズが大きすぎます（\(size) バイト）。")
+        case let .symbolicLinkNotAllowed(path):
+            return cliText(english, "插件包内不能使用符号链接：\(path)", "パッケージ内にシンボリックリンクは置けません: \(path)")
+        case let .unsupportedFileType(path):
+            return cliText(english, "插件包内的文件类型不受支持：\(path)", "パッケージ内に未対応のファイル形式があります: \(path)")
+        case let .pathEscapesPackage(path):
+            return cliText(english, "插件路径指向插件包之外：\(path)", "プラグインのパスがパッケージの外を指しています: \(path)")
+        case .missingManifest:
+            return cliText(english, "插件包缺少 manifest.json。", "パッケージに manifest.json がありません。")
+        case let .manifestTooLarge(size):
+            return cliText(english, "插件清单过大（\(size) 字节）。", "プラグインマニフェストが大きすぎます（\(size) バイト）。")
+        case let .malformedManifest(message):
+            return cliText(english, "插件清单无效：\(message)", "プラグインマニフェストが無効です: \(message)")
+        case let .unsupportedSchemaVersion(version):
+            return cliText(english, "不支持插件清单的架构版本 \(version)。", "マニフェストのスキーマバージョン \(version) には対応していません。")
+        case .invalidPluginID:
+            return cliText(english, "插件 ID 必须使用小写的反向域名格式。", "プラグイン ID には小文字の逆ドメイン形式を使ってください。")
+        case .invalidDisplayName:
+            return cliText(english, "插件显示名称必须包含 1 到 80 个可见字符。", "プラグインの表示名には 1〜80 文字の表示可能な文字を使ってください。")
+        case .invalidVersion:
+            return cliText(english, "插件版本必须使用语义化版本格式。", "プラグインのバージョンにはセマンティックバージョニングを使ってください。")
+        case .invalidEntryPoint:
+            return cliText(english, "插件入口必须是插件包内 .js 文件的相对路径。", "プラグインのエントリポイントにはパッケージ内の .js ファイルへの相対パスを指定してください。")
+        case let .entryPointMissing(path):
+            return cliText(english, "找不到插件入口文件：\(path)", "エントリポイントのファイルが見つかりません: \(path)")
+        case let .entryPointTooLarge(size):
+            return cliText(english, "插件入口文件过大（\(size) 字节）。", "エントリポイントのファイルが大きすぎます（\(size) バイト）。")
+        case .entryPointIsNotUTF8:
+            return cliText(english, "插件入口必须是 UTF-8 编码的 JavaScript 文件。", "エントリポイントには UTF-8 の JavaScript ファイルを指定してください。")
+        case .entryPointContainsNullByte:
+            return cliText(english, "插件入口文件含有空字节。", "エントリポイントのファイルにヌルバイトが含まれています。")
+        case .capabilitiesMissing:
+            return cliText(english, "插件至少要声明一项能力。", "プラグインには機能を 1 つ以上宣言してください。")
+        case let .duplicateCapability(capability):
+            return cliText(english, "插件能力重复：\(capability)", "プラグインの機能が重複しています: \(capability)")
+        case .translationConfigurationWithoutCapability:
+            return cliText(english, "声明翻译语言需要启用 translation 能力。", "翻訳言語を宣言するには translation 機能が必要です。")
+        case .translationConfigurationRequiredForSchemaV3:
+            return cliText(english, "架构版本 3 的翻译插件必须声明翻译契约。", "スキーマバージョン 3 の翻訳プラグインには翻訳仕様の宣言が必要です。")
+        case let .tooManyTranslationLanguages(count):
+            return cliText(english, "声明的翻译语言过多（\(count)）。", "宣言された翻訳言語が多すぎます（\(count) 件）。")
+        case let .duplicateTranslationLanguage(language):
+            return cliText(english, "声明的翻译语言重复：\(language)", "宣言された翻訳言語が重複しています: \(language)")
+        case .translationContractRequiresSchemaV3:
+            return cliText(english, "翻译输入、上下文和状态声明需要清单架构版本 3。", "翻訳の入力、コンテキスト、状態を宣言するにはマニフェストのスキーマバージョン 3 が必要です。")
+        case .translationAcceptedInputsMissing:
+            return cliText(english, "架构版本 3 的翻译插件至少要接收一种输入类型。", "スキーマバージョン 3 の翻訳プラグインは 1 種類以上の入力を受け付ける必要があります。")
+        case let .duplicateTranslationAcceptedInput(input):
+            return cliText(english, "翻译输入类型重复：\(input)", "翻訳の入力形式が重複しています: \(input)")
+        case let .duplicateTranslationContextField(field):
+            return cliText(english, "翻译上下文字段重复：\(field)", "翻訳のコンテキストフィールドが重複しています: \(field)")
+        case .dataPermissionsRequireSchemaV3:
+            return cliText(english, "插件数据权限需要清单架构版本 3。", "プラグインのデータ権限にはマニフェストのスキーマバージョン 3 が必要です。")
+        case let .duplicateDataPermission(permission):
+            return cliText(english, "声明的数据权限重复：\(permission)", "宣言されたデータ権限が重複しています: \(permission)")
+        case .screenshotInputPermissionMismatch:
+            return cliText(english, "必须同时声明 screenshot_image 输入及其数据权限。", "screenshot_image の入力とデータ権限は一緒に宣言してください。")
+        case let .invalidSecretID(secretID):
+            return cliText(english, "插件密钥 ID 无效：\(secretID)", "プラグインのシークレット ID が無効です: \(secretID)")
+        case let .duplicateSecretID(secretID):
+            return cliText(english, "插件密钥 ID 重复：\(secretID)", "プラグインのシークレット ID が重複しています: \(secretID)")
+        case let .invalidSecretDisplayName(secretID):
+            return cliText(english, "插件密钥的显示名称无效：\(secretID)", "プラグインのシークレットの表示名が無効です: \(secretID)")
+        case let .duplicateSecretDisplayName(displayName):
+            return cliText(english, "插件密钥的显示名称重复：\(displayName)", "プラグインのシークレットの表示名が重複しています: \(displayName)")
+        case .configurationFieldsRequireSchemaV2:
+            return cliText(english, "插件配置字段需要清单架构版本 2。", "プラグインの設定フィールドにはマニフェストのスキーマバージョン 2 が必要です。")
+        case let .tooManyConfigurationFields(count):
+            return cliText(english, "插件配置字段过多（\(count)）。", "プラグインの設定フィールドが多すぎます（\(count) 件）。")
+        case let .invalidConfigurationFieldID(fieldID):
+            return cliText(english, "插件配置字段 ID 无效：\(fieldID)", "プラグインの設定フィールド ID が無効です: \(fieldID)")
+        case let .reservedConfigurationFieldID(fieldID):
+            return cliText(english, "插件配置字段使用了宿主保留的 ID：\(fieldID)", "プラグインの設定フィールドにホストの予約 ID が使われています: \(fieldID)")
+        case let .duplicateConfigurationFieldID(fieldID):
+            return cliText(english, "插件配置字段 ID 重复：\(fieldID)", "プラグインの設定フィールド ID が重複しています: \(fieldID)")
+        case let .invalidConfigurationFieldTitle(fieldID):
+            return cliText(english, "插件配置字段的标题无效：\(fieldID)", "プラグインの設定フィールドのタイトルが無効です: \(fieldID)")
+        case let .invalidConfigurationFieldDetail(fieldID):
+            return cliText(english, "插件配置字段的说明无效：\(fieldID)", "プラグインの設定フィールドの説明が無効です: \(fieldID)")
+        case let .invalidConfigurationFieldDefault(fieldID):
+            return cliText(english, "插件配置字段的默认值无效：\(fieldID)", "プラグインの設定フィールドのデフォルト値が無効です: \(fieldID)")
+        case let .invalidConfigurationFieldChoices(fieldID):
+            return cliText(english, "插件配置字段的选项无效：\(fieldID)", "プラグインの設定フィールドの選択肢が無効です: \(fieldID)")
+        case let .invalidConfigurationFieldMaximumLength(fieldID):
+            return cliText(english, "插件配置字段的最大长度无效：\(fieldID)", "プラグインの設定フィールドの最大長が無効です: \(fieldID)")
+        case let .invalidConfigurationFieldHelpURL(fieldID):
+            return cliText(english, "插件配置字段的帮助网址无效：\(fieldID)", "プラグインの設定フィールドのヘルプ URL が無効です: \(fieldID)")
+        case let .sensitiveConfigurationFieldNotDeclared(fieldID):
+            return cliText(english, "敏感配置字段尚未声明为插件密钥：\(fieldID)", "機密設定フィールドがプラグインのシークレットとして宣言されていません: \(fieldID)")
+        case let .secretDeclarationMissingSensitiveConfigurationField(secretID):
+            return cliText(english, "插件密钥必须对应一个敏感配置字段：\(secretID)", "プラグインのシークレットには対応する機密設定フィールドが 1 つ必要です: \(secretID)")
+        case let .sensitiveConfigurationRequiredMismatch(fieldID):
+            return cliText(english, "敏感配置字段与密钥声明的必填设置不一致：\(fieldID)", "機密設定フィールドとシークレット宣言の必須設定が一致しません: \(fieldID)")
+        case let .invalidSessionCredentialDomain(domain):
+            return cliText(english, "插件会话凭证的 HTTPS 域名无效。请指定完整域名：\(domain)", "プラグインのセッション認証情報に無効な HTTPS ドメインが指定されています。完全なドメイン名を指定してください: \(domain)")
+        case .networkDomainsMissing:
+            return cliText(english, "网络权限至少要声明一个域名。", "ネットワーク権限にはドメインを 1 つ以上宣言してください。")
+        case let .invalidNetworkDomain(domain):
+            return cliText(english, "插件的网络域名无效：\(domain)", "プラグインのネットワークドメインが無効です: \(domain)")
+        case let .duplicateNetworkDomain(domain):
+            return cliText(english, "插件的网络域名重复：\(domain)", "プラグインのネットワークドメインが重複しています: \(domain)")
+        case .networkMethodsMissing:
+            return cliText(english, "网络权限至少要声明一种 HTTP 方法。", "ネットワーク権限には HTTP メソッドを 1 つ以上宣言してください。")
+        case let .duplicateNetworkMethod(method):
+            return cliText(english, "插件的 HTTP 方法重复：\(method)", "プラグインの HTTP メソッドが重複しています: \(method)")
+        case let .invalidMaximumRequestBytes(size):
+            return cliText(english, "插件声明的请求大小上限无效：\(size)", "プラグインの最大リクエストサイズが無効です: \(size)")
+        case .platformRequiresSchemaV4:
+            return cliText(english, "钩子、操作、宿主界面、存储、计划任务和共享状态需要清单架构版本 4。", "フック、アクション、ホスト UI、ストレージ、スケジュール、共有状態にはマニフェストのスキーマバージョン 4 が必要です。")
+        case .platformConfigurationRequired:
+            return cliText(english, "使用钩子、操作或界面的架构版本 4 插件必须声明平台契约。", "フック、アクション、UI を使うスキーマバージョン 4 のプラグインにはプラットフォーム仕様の宣言が必要です。")
+        case let .secureFieldNotSupported(componentID):
+            return cliText(english, "插件组件 \(componentID) 使用了不支持的 secure_field。请通过明确声明的 Secret/Keychain 配置字段保存敏感信息。", "プラグインの UI コンポーネント \(componentID) は未対応の secure_field を使っています。機密情報には明示的に宣言した Secret/Keychain 設定フィールドを使ってください。")
+        case let .invalidPlatformDeclaration(message):
+            return cliText(english, "插件的平台声明无效：\(message)", "プラグインのプラットフォーム宣言が無効です: \(message)")
+        }
+    }
+}
+
+private extension TranslationSourceActionValidationError {
+    var cliMessage: String {
+        switch self {
+        case .invalidPackageSnapshot:
+            return cliText(localizedDescription, "翻译源插件包快照无效。", "翻訳ソースのパッケージスナップショットが無効です。")
+        }
+    }
+}
+
+private extension TranslationSourceImageEncodingError {
+    var cliMessage: String {
+        let english = localizedDescription
+        switch self {
+        case .sourceTooLarge:
+            return cliText(english, "原图超过 20 MB。", "元の画像が 20 MB を超えています。")
+        case .unsupportedFormat:
+            return cliText(english, "请选择 PNG、JPEG 或 HEIC 图像。", "PNG、JPEG、HEIC のいずれかの画像を指定してください。")
+        case .invalidDimensions:
+            return cliText(english, "原图尺寸无效或超过 4000 万像素。", "元の画像のサイズが無効か、4000 万画素を超えています。")
+        case .decodeFailed:
+            return cliText(english, "无法读取图像。", "画像を読み込めませんでした。")
+        case .encodeFailed:
+            return cliText(english, "无法安全编码图像。", "画像を安全にエンコードできませんでした。")
+        case .encodedImageTooLarge:
+            return cliText(english, "处理后的图像超过插件的 2.5 MB 输入上限。", "処理後の画像がプラグインの入力上限 2.5 MB を超えています。")
+        }
+    }
+}

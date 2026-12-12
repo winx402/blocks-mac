@@ -93,7 +93,8 @@ struct TranslationPluginConfigurationEditorSheet: View {
 
     private var localizedPluginName: String {
         manifest?.presentation?.localized(
-            fallbackName: plugin.displayName
+            fallbackName: plugin.displayName,
+            locale: L10n.languageDisplayLocale
         ).name ?? plugin.displayName
     }
 
@@ -143,19 +144,15 @@ struct TranslationPluginConfigurationEditorSheet: View {
                     SettingsStateView(
                         kind: .loading,
                         title: L10n.string(
-                            "translation.plugin.configuration"
-                        ),
-                        detail: localizedPluginName
+                            "translation.plugin.configurationLoading"
+                        )
                     )
                     .frame(minHeight: 180)
-                } else if fields.isEmpty {
+                } else if fields.isEmpty && !loadFailed {
                     SettingsStateView(
                         kind: .empty,
                         title: L10n.string(
                             "translation.plugin.configurationEmpty"
-                        ),
-                        detail: L10n.string(
-                            "translation.plugin.configurationEmpty.detail"
                         )
                     )
                     .frame(minHeight: 180)
@@ -166,7 +163,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
                             if index > 0 {
                                 SettingsRowDivider()
                             }
-                            let localizedField = field.localized()
+                            let localizedField = field.localized(locale: L10n.languageDisplayLocale)
                             SettingsFormRow(
                                 title: localizedField.title,
                                 detail: localizedField.detail
@@ -180,7 +177,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
                 }
             }
             SettingsFeedbackSlot(feedback: feedback)
-            if !isLoading, !fields.isEmpty {
+            if !isLoading, !loadFailed, !fields.isEmpty {
                 SettingsSectionNote(text: mutationNote)
             }
         } actions: {
@@ -258,7 +255,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
                 ),
                 detail: L10n.format(
                     "translation.plugin.configurationRequired.detail",
-                    invalidField.localized().title
+                    invalidField.localized(locale: L10n.languageDisplayLocale).title
                 )
             )
         }
@@ -283,7 +280,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
     private func fieldControl(
         _ field: BlocksNativePluginConfigurationField
     ) -> some View {
-        let localizedField = field.localized()
+        let localizedField = field.localized(locale: L10n.languageDisplayLocale)
         switch field.type {
         case .text, .url, .file, .tag:
             HStack(spacing: 8) {
@@ -327,13 +324,13 @@ struct TranslationPluginConfigurationEditorSheet: View {
             TextField(
                 localizedField.placeholder ?? "",
                 value: numberBinding(field),
-                format: .number
+                format: .number.locale(L10n.languageDisplayLocale)
             )
             .accessibilityLabel(localizedField.title)
         case .slider:
             HStack(spacing: 8) {
                 Slider(value: numberBinding(field), in: 0...1)
-                Text(numberBinding(field).wrappedValue, format: .number.precision(.fractionLength(2)))
+                Text(numberBinding(field).wrappedValue, format: .number.precision(.fractionLength(2)).locale(L10n.languageDisplayLocale))
                     .monospacedDigit()
                     .frame(width: 44, alignment: .trailing)
             }
@@ -362,7 +359,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
     private func secretControl(
         _ field: BlocksNativePluginConfigurationField
     ) -> some View {
-        let localizedField = field.localized()
+        let localizedField = field.localized(locale: L10n.languageDisplayLocale)
         let descriptor = secretDescriptor(field)
         let isConfigured = configuredSecretKeys.contains(
             descriptor.storageKey
@@ -587,7 +584,7 @@ struct TranslationPluginConfigurationEditorSheet: View {
         let snapshot = secretDrafts[field.id, default: ""]
         let descriptor = secretDescriptor(field)
         performChange(
-            item: field.localized().title,
+            item: field.localized(locale: L10n.languageDisplayLocale).title,
             successKey: "translation.plugin.operationSaved"
         ) {
             try await sourceManagementService.savePluginSecret(

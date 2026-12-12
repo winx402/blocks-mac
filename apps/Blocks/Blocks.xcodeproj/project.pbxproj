@@ -38,6 +38,7 @@
 		B909F0000000000000000003 /* FeedbackGitHubClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000003; };
 		B909F0000000000000000004 /* FeedbackService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000004; };
 		B909F0000000000000000005 /* ShutdownPrivateProcesses.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000005; };
+		B909F0000000000000000026 /* CLILocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000026 /* CLILocalization.swift */; };
 		B909F0000000000000000006 /* FeedbackCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000006; };
 		B909F0000000000000000007 /* SettingsSidebarRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000007; };
 		B909F0000000000000000008 /* TranslationInlineFeedbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F909F0000000000000000008; };
@@ -624,6 +625,7 @@
 		F909F0000000000000000003 /* FeedbackGitHubClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackGitHubClient.swift; sourceTree = "<group>"; };
 		F909F0000000000000000004 /* FeedbackService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackService.swift; sourceTree = "<group>"; };
 		F909F0000000000000000005 /* ShutdownPrivateProcesses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShutdownPrivateProcesses.swift; sourceTree = "<group>"; };
+		F909F0000000000000000026 /* CLILocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLILocalization.swift; sourceTree = "<group>"; };
 		F909F0000000000000000006 /* FeedbackCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackCLI.swift; sourceTree = "<group>"; };
 		F909F0000000000000000007 /* SettingsSidebarRegressionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSidebarRegressionTests.swift; sourceTree = "<group>"; };
 		F909F0000000000000000008 /* TranslationInlineFeedbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationInlineFeedbackTests.swift; sourceTree = "<group>"; };
@@ -1329,6 +1331,7 @@
 			children = (
 				F20100000000000000000001 /* main.swift */,
 				F20100000000000000000002 /* PrivacyCLIService.swift */,
+				F909F0000000000000000026 /* CLILocalization.swift */,
 				F909F0000000000000000006 /* FeedbackCLI.swift */,
 				F05700000000000000000003 /* SourceUpgradeCLI.swift */,
 				F32S00000000000000000002 /* TranslationSourceCLI.swift */,
@@ -2356,6 +2359,7 @@
 			files = (
 				B00200000000000000000001 /* main.swift in Sources */,
 				B00200000000000000000003 /* PrivacyCLIService.swift in Sources */,
+				B909F0000000000000000026 /* CLILocalization.swift in Sources */,
 				B909F0000000000000000006 /* FeedbackCLI.swift in Sources */,
 				B05700000000000000000003 /* SourceUpgradeCLI.swift in Sources */,
 				B32S00000000000000000002 /* TranslationSourceCLI.swift in Sources */,

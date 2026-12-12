@@ -234,7 +234,7 @@ struct DeviceAddForm: View {
     private var checkFeedback: some View {
         if checkTask != nil {
             HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text(L10n.string("devices.ssh.checking")).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
@@ -277,19 +277,15 @@ struct DeviceAddForm: View {
                     }
                 }
             }
-            SettingsInlineFeedback(
-                kind: .warning,
-                title: candidate.reviewStatus.message,
-                detail: L10n.string(candidate.conflictingEvidence ? "devices.ownership.conflict" : "devices.ownership.weak")
+            SettingsSectionNote(
+                text: L10n.string(candidate.conflictingEvidence ? "devices.ownership.conflict" : "devices.ownership.weak")
             )
         }
 
         if let matchedID = candidate.matchedEntryID,
            let entry = model.entries.first(where: { $0.id == matchedID }) {
-            SettingsInlineFeedback(
-                kind: .success,
-                title: L10n.string("devices.entry.saved"),
-                detail: L10n.format("devices.entry.saved.detail", ownerName(for: entry))
+            SettingsSectionNote(
+                text: L10n.format("devices.entry.saved.detail", ownerName(for: entry))
             )
         } else if candidate.hasAmbiguousSSHIdentity {
             SettingsInlineFeedback(
@@ -310,11 +306,13 @@ struct DeviceAddForm: View {
         let savedEntry = chosenEntry(for: candidate)
 
         return VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
-            SettingsInlineFeedback(
-                kind: .warning,
-                title: L10n.string("devices.identity.review"),
-                detail: L10n.string("devices.identity.changed")
+            Label(
+                L10n.string("devices.identity.changed"),
+                systemImage: "exclamationmark.triangle"
             )
+            .font(.callout)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("devices.ssh.identityConflict")
 
             if !isCurrentReview(candidate) {
@@ -383,7 +381,7 @@ struct DeviceAddForm: View {
     }
 
     private func confirmSameEntry(_ candidate: DeviceCandidate, entry: DeviceServiceEntry) -> some View {
-        SettingsSection(title: L10n.string("devices.entry.useSaved")) {
+        SettingsSection(title: "") {
             SettingsActionRow(title: ownerName(for: entry), detail: L10n.string("devices.entry.useSaved.detail")) {
                 Button(L10n.string("devices.entry.useSaved.action")) {
                     save { try model.confirm(candidate, replacing: entry.id) }
@@ -395,7 +393,7 @@ struct DeviceAddForm: View {
     }
 
     private var saveOptions: some View {
-        SettingsSection(title: L10n.string("devices.ownership.title")) {
+        SettingsSection(title: "") {
             SettingsFormRow(title: L10n.string("devices.add.saveTo")) {
                 Picker(L10n.string("devices.add.saveTo"), selection: $selectedDeviceID) {
                     Text(L10n.string("devices.ownership.move.create")).tag(nil as UUID?)

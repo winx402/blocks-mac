@@ -12,20 +12,25 @@ struct SettingsShellView: View {
         let restorationID = routeStateStore.scrollRestorationID(for: mode)
         Group {
             if mode == .translationFavorites {
-                VStack(spacing: SettingsLayout.sectionSpacing) {
-                    SettingsPageHeader(mode: mode)
-                    TranslationFavoritesPane { favorite in
-                        appModel.showTranslationFavorite(favorite)
+                // Measure the entire catalog in the detail viewport. Otherwise
+                // a localized header's fitting height can enlarge the split
+                // view itself and displace both columns into the toolbar.
+                GeometryReader { viewport in
+                    VStack(spacing: SettingsLayout.sectionSpacing) {
+                        SettingsPageHeader(mode: mode)
+                        TranslationFavoritesPane { favorite in
+                            appModel.showTranslationFavorite(favorite)
+                        }
                     }
+                    .frame(maxWidth: mode.layoutProfile.maximumWidth)
+                    .padding(
+                        .horizontal,
+                        BlocksVisualTokens.Layout.settingsPageHorizontalPadding
+                    )
+                    .padding(.top, BlocksVisualTokens.Spacing.md)
+                    .padding(.bottom, BlocksVisualTokens.Spacing.xl)
+                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .top)
                 }
-                .frame(maxWidth: mode.layoutProfile.maximumWidth)
-                .padding(
-                    .horizontal,
-                    BlocksVisualTokens.Layout.settingsPageHorizontalPadding
-                )
-                .padding(.top, BlocksVisualTokens.Spacing.md)
-                .padding(.bottom, BlocksVisualTokens.Spacing.xl)
-                .frame(maxWidth: .infinity, alignment: .top)
             } else if mode == .hooks {
                 HooksSettingsPane()
             } else {
@@ -146,6 +151,9 @@ struct SettingsShellView: View {
 }
 
 extension SettingsViewMode {
+    // Keep the existing non-secret form draft, scroll and focus identity.
+    static let providerConfigurationToken = "details"
+
     var showsRootOverview: Bool {
         // Every sidebar destination has the same category overview. Privacy
         // is a nested clipboard route, not a separate sidebar category.
@@ -157,15 +165,15 @@ extension SettingsViewMode {
 struct SettingsPageHeader<Trailing: View>: View {
     let mode: SettingsViewMode
     var compact = false
+    let summary: String?
     @ViewBuilder var trailing: () -> Trailing
 
-    init(mode: SettingsViewMode, compact: Bool = false, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
+    init(mode: SettingsViewMode, compact: Bool = false, summary: String? = nil, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }) {
         self.mode = mode
         self.compact = compact
+        self.summary = summary
         self.trailing = trailing
     }
-
-    private var summary: String { L10n.string("settings.overview.\(mode.pluginContextID)") }
 
     var body: some View {
         Group {
@@ -187,11 +195,13 @@ struct SettingsPageHeader<Trailing: View>: View {
                 VStack(spacing: 6) {
                     icon
                     title
-                    Text(summary)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -207,10 +217,12 @@ struct SettingsPageHeader<Trailing: View>: View {
             VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xs) {
                 title
                     .fixedSize(horizontal: true, vertical: true)
-                Text(summary)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let summary, !summary.isEmpty {
+                    Text(summary)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -219,8 +231,7 @@ struct SettingsPageHeader<Trailing: View>: View {
         Text(mode.title).font(.title2.weight(.semibold)).accessibilityHeading(.h1)
     }
     private var icon: some View {
-        BlocksSettingsCategoryIcon(systemImage: mode.appSection?.settingsIconSystemImage ?? "gearshape",
-            tint: mode.appSection?.settingsIconColor ?? .gray, size: compact ? 32 : 40)
+        BlocksSettingsCategoryIcon(section: mode.appSection)
     }
 }
 
@@ -244,7 +255,7 @@ struct SettingsNavigationLocation: Equatable {
         case .screenshot: return ["root", "watermarks"].contains(routeToken)
         case .clipboard: return ["root", "tags"].contains(routeToken)
         case .translation: return ["root", "services", "languageResources", "compatibilitySelection"].contains(routeToken)
-        case .providers: return ["overview", "details"].contains(routeToken)
+        case .providers: return routeToken == SettingsViewMode.providerConfigurationToken
         default: return routeToken == "root"
         }
     }
@@ -257,14 +268,13 @@ struct SettingsNavigationLocation: Equatable {
         case (.translation, "services"): return L10n.string("translation.services.manage")
         case (.translation, "languageResources"): return L10n.string("translation.languageResources.title")
         case (.translation, "compatibilitySelection"): return L10n.string("translation.selection.compatibility.title")
-        case (.providers, "details"): return L10n.string("settings.providerDefault")
         case (.hooks, _):
             switch PluginCenterRoute(token: routeToken) {
             case .catalog: return section.title
             case .installed(let id):
-                return appModel.translationPluginManager.plugins.first { $0.id == id }?.displayName ?? section.title
+                return appModel.translationPluginManager.localizedDisplayName(pluginID: id) ?? section.title
             case .builtIn(let id):
-                return SettingsNavigationCatalog.entries.first { $0.id == id }?.localized().name ?? section.title
+                return SettingsNavigationCatalog.entries.first { $0.id == id }?.localized(locale: L10n.languageDisplayLocale).name ?? section.title
             }
         default: return section.title
         }
@@ -342,7 +352,7 @@ final class SettingsRouteStateStore: ObservableObject {
 
     func location(for mode: SettingsViewMode) -> SettingsNavigationLocation {
         SettingsNavigationLocation(
-            section: mode.appSection ?? .settings,
+            section: mode.appSection,
             routeToken: secondaryRouteTokens[mode] ?? defaultSecondaryRouteToken(for: mode)
         )
     }
@@ -413,7 +423,7 @@ final class SettingsRouteStateStore: ObservableObject {
     private func defaultSecondaryRouteToken(for mode: SettingsViewMode) -> String {
         switch mode {
         case .providers:
-            "overview"
+            SettingsViewMode.providerConfigurationToken
         case .hooks:
             "catalog"
         default:
@@ -562,7 +572,6 @@ enum SettingsSecondaryRouteAnchor {
     static let translationServices = "settings.secondary.translation.services"
     static let translationLanguageResources = "settings.secondary.translation.languages"
     static let translationCompatibility = "settings.secondary.translation.compatibility"
-    static let providerDetails = "settings.secondary.provider.details"
 }
 
 struct SettingsScrollPositionBridge: NSViewRepresentable {

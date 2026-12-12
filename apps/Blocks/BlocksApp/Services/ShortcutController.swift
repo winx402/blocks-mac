@@ -245,7 +245,10 @@ enum ShortcutCommand: String, CaseIterable, Identifiable {
     }
 
     var localizedTitle: String {
-        L10n.string(titleKey)
+        if let quickPasteIndex {
+            return L10n.format("clipboard.quickPaste.number", quickPasteIndex)
+        }
+        return L10n.string(titleKey)
     }
 }
 

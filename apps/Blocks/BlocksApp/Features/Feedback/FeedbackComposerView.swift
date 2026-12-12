@@ -6,10 +6,13 @@ struct FeedbackComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var controller = FeedbackController.shared
     @State private var draft = FeedbackComposerDraft()
-    @State private var validationFailed = false
+    @State private var validationMessage: String?
 
     var body: some View {
-        SettingsSheetScaffold(title: L10n.string("feedback.manual.title"), detail: L10n.string("feedback.consent.public")) {
+        SettingsSheetScaffold(
+            title: L10n.string(report == nil ? "feedback.manual.title" : "feedback.latest.title"),
+            detail: L10n.string("feedback.consent.public")
+        ) {
             SettingsFormRow(
                 title: FeedbackPolicy.repositoryURL,
                 detail: L10n.format("feedback.consent.account",
@@ -17,7 +20,7 @@ struct FeedbackComposerView: View {
             ) {
                 Button(L10n.string("feedback.refreshAccount")) {
                     draft.invalidatePreview()
-                    validationFailed = false
+                    validationMessage = nil
                     Task { await controller.refreshComposerAccount() }
                 }
                 .disabled(controller.isBusy || controller.issueURL != nil)
@@ -34,8 +37,9 @@ struct FeedbackComposerView: View {
                     .accessibilityLabel(L10n.string("feedback.composer.body"))
                     .frame(minHeight: SettingsLayout.rowMinHeight * 3)
             }
-            SettingsFeedbackSlot(feedback: validationFailed ? SettingsFeedbackDescriptor(kind: .warning,
-                title: L10n.string("feedback.section"), detail: L10n.string("feedback.status.credential")) : controller.composerFeedback)
+            SettingsFeedbackSlot(feedback: validationMessage.map {
+                SettingsFeedbackDescriptor(kind: .warning, title: L10n.string("feedback.section"), detail: $0)
+            } ?? controller.composerFeedback)
             if let url = controller.issueURL, let destination = URL(string: url) {
                 Link(L10n.string("feedback.openIssue"), destination: destination)
             }
@@ -66,6 +70,8 @@ struct FeedbackComposerView: View {
             controller.prepareComposer()
             if report != nil { showPreview() }
         }
+        .onChange(of: draft.title) { _, _ in validationMessage = nil }
+        .onChange(of: draft.body) { _, _ in validationMessage = nil }
         .onChange(of: controller.composerStatusCode) { _, code in
             if code == "account_changed" || code == "authentication_required" || code == "gh_missing" {
                 draft.invalidatePreview()
@@ -82,9 +88,12 @@ struct FeedbackComposerView: View {
                 preview = try controller.preview(title: draft.title, body: draft.body)
             }
             draft.confirm(preview, account: controller.account)
-            validationFailed = false
+            validationMessage = nil
         } catch {
-            validationFailed = true
+            validationMessage = FeedbackController.statusText(
+                for: (error as? FeedbackFailure)?.code ?? "feedback_unavailable",
+                fromComposer: true
+            )
         }
     }
 }

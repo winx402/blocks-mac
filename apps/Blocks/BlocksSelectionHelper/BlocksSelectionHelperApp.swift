@@ -3356,6 +3356,7 @@ private struct SelectionHelperContentView: View {
                     .foregroundStyle(
                         model.isPaired ? .green : .secondary
                     )
+                    .accessibilityHidden(true)
                 }
                 .padding(8)
             }
@@ -3374,11 +3375,12 @@ private struct SelectionHelperContentView: View {
                 )
             )
 
-            Text(model.pairingResetError ?? " ")
-                .font(.caption)
-                .foregroundStyle(.red)
-                .lineLimit(2, reservesSpace: true)
-                .accessibilityHidden(model.pairingResetError == nil)
+            if let error = model.pairingResetError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             GroupBox(
                 String(localized: "selectionHelper.accessibility")
@@ -3399,6 +3401,7 @@ private struct SelectionHelperContentView: View {
                     if model.accessibilityTrusted {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
+                            .accessibilityHidden(true)
                     } else {
                         Button(
                             String(
@@ -3422,9 +3425,12 @@ private struct SelectionHelperContentView: View {
             )
 
             HStack {
-                Text(serverStatus)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let serverStatus {
+                    Text(serverStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer()
                 Button(String(localized: "selectionHelper.recheck")) {
                     model.refreshPermission()
@@ -3467,22 +3473,14 @@ private struct SelectionHelperContentView: View {
         }
     }
 
-    private var serverStatus: String {
+    private var serverStatus: String? {
         switch model.serverState {
         case .starting:
             String(localized: "selectionHelper.connection.starting")
         case .ready:
-            model.isPaired
-                ? String(localized: "selectionHelper.connection.paired")
-                : String(localized: "selectionHelper.connection.waitingForPairing")
-        case let .failed(message):
-            String(
-                format: String(
-                    localized:
-                        "selectionHelper.connection.failed"
-                ),
-                message
-            )
+            model.isPaired ? nil : String(localized: "selectionHelper.connection.waitingForPairing")
+        case .failed:
+            String(localized: "selectionHelper.connection.retry")
         }
     }
 }

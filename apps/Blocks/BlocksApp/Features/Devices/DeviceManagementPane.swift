@@ -27,24 +27,24 @@ struct DeviceManagementPane: View {
             if let error = model.storageError {
                 SettingsInlineFeedback(kind: .error, title: L10n.string("devices.directory.error"), detail: error)
             } else {
-                HStack(spacing: 8) {
-                    Text(L10n.string("devices.saved"))
-                        .font(.headline).accessibilityHeading(.h2)
-                    Text(model.profiles.count, format: .number)
-                        .font(.caption.monospacedDigit().weight(.medium))
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(.secondary.opacity(0.12), in: Capsule())
-                }
                 if model.profiles.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "laptopcomputer.and.iphone")
                             .font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
                         Text(L10n.string("devices.cards.empty")).font(.headline)
-                        Text(L10n.string("devices.cards.empty.detail")).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, minHeight: 180)
                     .blocksSurface(.section, cornerRadius: BlocksVisualTokens.CornerRadius.large)
                 } else {
+                    HStack(spacing: 8) {
+                        Text(L10n.string("devices.saved"))
+                            .font(.headline).accessibilityHeading(.h2)
+                        Text(model.profiles.count, format: .number)
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.secondary.opacity(0.12), in: Capsule())
+                    }
                     DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: model.entries)) { now in
                         let conflicts = Set(model.pendingReviews.filter(\.hasSSHIdentityConflict).flatMap(\.candidateEntryIDs))
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 16) {
@@ -143,7 +143,7 @@ struct DeviceManagementPane: View {
         .controlSize(.large)
         .disabled(!canCheckStatus)
         .help(hint)
-        .accessibilityHint(hint)
+        .accessibilityHint(isChecking ? "" : hint)
         .accessibilityValue(isChecking ? L10n.string("devices.status.checking") : "")
         .accessibilityIdentifier("devices.status.check")
     }

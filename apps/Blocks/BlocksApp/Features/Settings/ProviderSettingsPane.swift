@@ -1,11 +1,6 @@
 import BlocksCore
 import SwiftUI
 
-private enum ProviderSettingsRoute: String {
-    case overview
-    case details
-}
-
 private enum ProviderDetailsFocusField: String, Hashable {
     case accountAlias = "settings.providers.details.account-alias"
     case baseURL = "settings.providers.details.base-url"
@@ -39,11 +34,6 @@ struct ProviderSettingsPane: View {
     @State private var showsUserSecretDeletionConfirmation = false
     @State private var connectionTestTask: Task<Void, Never>?
     @State private var activeConnectionTestID: UUID?
-    @SceneStorage("settings.provider.plannedLLM.expanded")
-    private var showsPlannedLLM = false
-    @SceneStorage("settings.provider.plannedOCR.expanded")
-    private var showsPlannedOCR = false
-
     private var secretLifecycleState: ProviderSecretLifecycleState {
         let persisted = ProviderSecretLifecycleState(
             rawValue: secretLifecycleStateRawValue
@@ -154,6 +144,12 @@ struct ProviderSettingsPane: View {
             && !isRunningUserSecretGate
     }
 
+    private var testAvailabilityHint: String? {
+        guard openAITestConnectionReady else { return L10n.string("settings.openAITestConnectionUnavailable") }
+        guard connectionFeedback == nil else { return nil }
+        return L10n.string("settings.providerAwaitingTest")
+    }
+
     private var connectionConfigurationFingerprint: ProviderConnectionConfigurationFingerprint {
         ProviderConnectionConfigurationFingerprint(
             baseURL: apiBaseURL,
@@ -183,32 +179,8 @@ struct ProviderSettingsPane: View {
         )
     }
 
-    private var routeBinding: Binding<String> {
-        routeStateStore.secondaryRouteBinding(
-            for: .providers,
-            default: ProviderSettingsRoute.overview.rawValue
-        )
-    }
-
-    private var route: ProviderSettingsRoute {
-        get {
-            ProviderSettingsRoute(rawValue: routeBinding.wrappedValue)
-                ?? .overview
-        }
-        nonmutating set {
-            routeBinding.wrappedValue = newValue.rawValue
-        }
-    }
-
     var body: some View {
         content
-            .transition(.opacity)
-            .blocksAnimation(.selection, value: route.rawValue)
-            .navigationTitle(
-                route == .details
-                    ? L10n.string("settings.providerDefault")
-                    : L10n.string("settings.providerAI")
-            )
             .confirmationDialog(
                 L10n.string("settings.providerUserSecretDeleteConfirmationTitle"),
                 isPresented: $showsUserSecretDeletionConfirmation,
@@ -251,23 +223,11 @@ struct ProviderSettingsPane: View {
                     saveProviderModelNameDraft()
                 }
             }
-            .onChange(of: route) { previousRoute, currentRoute in
-                if previousRoute == .details {
-                    cacheProviderDetailsDraft()
-                    discardSensitiveDrafts()
-                    cleanupConnectionTestForRouteExit()
-                }
-                if currentRoute == .details {
-                    restoreProviderDetailsDraftIfNeeded()
-                }
-            }
             .onChange(of: routeStateStore.focusRestorationRequest?.token) { _, _ in
                 restoreDetailsFocusIfRequested()
             }
             .onDisappear {
-                if route == .details {
-                    cacheProviderDetailsDraft()
-                }
+                cacheProviderDetailsDraft()
                 discardSensitiveDrafts()
                 cleanupConnectionTestForRouteExit()
             }
@@ -275,43 +235,13 @@ struct ProviderSettingsPane: View {
 
     @ViewBuilder
     private var content: some View {
-        if route == .overview {
-            SettingsSection(title: L10n.string("settings.providerDefault")) {
-                SettingsNavigationRow(
-                    title: L10n.string("settings.providerDefault"),
-                    detail: providerConnectionReadiness.summary,
-                    value: providerConnectionReadiness.ready
-                        ? L10n.string("translation.provider.configured")
-                        : L10n.string("translation.provider.notConfigured")
-                ) {
-                    route = .details
-                }
-                .id(SettingsSecondaryRouteAnchor.providerDetails)
-            }
-
-            AICapabilitySettingsSection(
-                title: L10n.string("settings.aiCapabilityGate"),
-                detail: L10n.string("settings.aiCapabilityArchitectureNote"),
-                profiles: providerStore.llmProviderProfiles.map(\.base),
-                showsPlanned: $showsPlannedLLM
-            )
-
-            AICapabilitySettingsSection(
-                title: L10n.string("settings.ocrEngines"),
-                detail: nil,
-                profiles: providerStore.ocrEngineProfiles.map(\.base),
-                showsPlanned: $showsPlannedOCR
-            )
-        }
-
-        if route == .details {
-        SettingsSection(title: L10n.string("settings.providerConfiguration")) {
+        SettingsSection(title: L10n.string("settings.providerDefault")) {
             SettingsFormRow(
-                title: L10n.string("settings.providerKeychainAccount"),
-                detail: L10n.string("settings.providerCredentialName.detail")
+                title: L10n.string("settings.providerKeychainAccount")
             ) {
                 TextField(L10n.string("settings.providerKeychainAccountPlaceholder"), text: $apiKeychainAccountAliasDraft)
                     .textFieldStyle(.roundedBorder)
+                    .help(L10n.string("settings.providerCredentialName.detail"))
                     .focused($focusedDetailsField, equals: .accountAlias)
                     .accessibilityIdentifier(ProviderDetailsFocusField.accountAlias.rawValue)
                     .disabled(isRunningUserSecretGate)
@@ -323,7 +253,7 @@ struct ProviderSettingsPane: View {
                 title: L10n.string("settings.providerBaseURL"),
                 detail: baseURLValidationFailed
                     ? L10n.string("settings.providerConnectionFailure.address")
-                    : L10n.string("settings.providerConnectionRequirement.apiBaseURL.detail")
+                    : nil
             ) {
                 TextField(L10n.string("settings.providerBaseURLPlaceholder"), text: $apiBaseURLDraft)
                     .textFieldStyle(.roundedBorder)
@@ -339,8 +269,7 @@ struct ProviderSettingsPane: View {
             SettingsRowDivider()
 
             SettingsFormRow(
-                title: L10n.string("settings.providerModel"),
-                detail: L10n.string("settings.providerConnectionRequirement.apiModel.detail")
+                title: L10n.string("settings.providerModel")
             ) {
                 TextField(L10n.string("settings.providerModelPlaceholder"), text: $apiModelNameDraft)
                     .textFieldStyle(.roundedBorder)
@@ -356,8 +285,7 @@ struct ProviderSettingsPane: View {
 
         SettingsSection(title: L10n.string("settings.providerCredential")) {
             SettingsFormRow(
-                title: L10n.string("settings.providerSecretCandidate"),
-                detail: L10n.string("settings.providerCredentialKey.detail")
+                title: L10n.string("settings.providerSecretCandidate")
             ) {
                 SecureField(L10n.string("settings.providerSecretCandidatePlaceholder"), text: $secretCandidate)
                     .textFieldStyle(.roundedBorder)
@@ -367,8 +295,7 @@ struct ProviderSettingsPane: View {
             SettingsRowDivider()
 
             SettingsFormRow(
-                title: L10n.string("settings.providerUserSecretConfirmStore"),
-                detail: L10n.string("settings.providerNoSecretRead")
+                title: L10n.string("settings.providerUserSecretConfirmStore")
             ) {
                 SettingsCheckbox(
                     L10n.string("settings.providerUserSecretConfirmStore"),
@@ -381,8 +308,7 @@ struct ProviderSettingsPane: View {
             SettingsRowDivider()
 
             SettingsActionRow(
-                title: L10n.string("settings.providerUserSecretSave"),
-                detail: secretLifecycleState.localizedTitle
+                title: secretLifecycleState.localizedTitle
             ) {
                 Button {
                     guard canStoreProviderUserSecret, !isRunningUserSecretGate else { return }
@@ -460,8 +386,8 @@ struct ProviderSettingsPane: View {
             SettingsRowDivider()
 
             SettingsActionRow(
-                title: L10n.string("settings.openAITestConnectionRun"),
-                detail: openAITestConnectionReady ? L10n.string("settings.openAITestConnectionLastResult") : L10n.string("settings.openAITestConnectionUnavailable")
+                title: L10n.string("settings.providerTestRequest"),
+                detail: testAvailabilityHint
             ) {
                 Button {
                     guard canRunOpenAITestConnection,
@@ -495,9 +421,10 @@ struct ProviderSettingsPane: View {
                 .disabled(!canRunOpenAITestConnection)
             }
 
-            SettingsRowDivider()
-
-            SettingsFeedbackSlot(feedback: connectionFeedback)
+            if let connectionFeedback {
+                SettingsRowDivider()
+                SettingsFeedbackSlot(feedback: connectionFeedback)
+            }
         }
 
         SettingsSection(title: L10n.string("settings.providerTranslationTransfer.title")) {
@@ -513,10 +440,8 @@ struct ProviderSettingsPane: View {
             )
             .disabled((!openAITestConnectionReady && !externalTransferGranted)
                 || isRunningUserSecretGate)
-            if openAITestConnectionReady, !externalTransferGranted {
-                SettingsSectionNote(text: L10n.string(
-                    "settings.providerTranslationTransfer.reauthorization"
-                ))
+            if openAITestConnectionReady {
+                SettingsSectionNote(text: L10n.string("settings.providerTranslationTransfer.reauthorization"))
             }
             SettingsFeedbackSlot(feedback: externalTransferFeedback)
         }
@@ -537,8 +462,6 @@ struct ProviderSettingsPane: View {
             ],
             requiredDataPermission: .providerMetadata
         )
-
-        }
     }
 
     private func runProviderUserSecretGate(action: ProviderUserSecretAction, secretCandidate: String? = nil) {
@@ -598,10 +521,9 @@ struct ProviderSettingsPane: View {
     }
 
     private func restoreProviderDetailsDraftIfNeeded() {
-        guard route == .details,
-              let draft = routeStateStore.providerDetailsDraft(
-                  for: ProviderSettingsRoute.details.rawValue
-              ) else {
+        guard let draft = routeStateStore.providerDetailsDraft(
+            for: SettingsViewMode.providerConfigurationToken
+        ) else {
             apiBaseURLDraft = apiBaseURL
             apiKeychainAccountAliasDraft = apiKeychainAccountAlias
             apiModelNameDraft = apiModelName
@@ -616,8 +538,7 @@ struct ProviderSettingsPane: View {
     private func handleDetailsFocusChange(
         _ focusedField: ProviderDetailsFocusField?
     ) {
-        guard route == .details else { return }
-        let routeToken = ProviderSettingsRoute.details.rawValue
+        let routeToken = SettingsViewMode.providerConfigurationToken
         if let focusedField {
             routeStateStore.recordFocusTarget(
                 focusedField.rawValue,
@@ -629,7 +550,6 @@ struct ProviderSettingsPane: View {
         Task { @MainActor in
             await Task.yield()
             guard appModel.selectedSection.settingsViewMode == .providers,
-                  route == .details,
                   focusedDetailsField == nil else {
                 return
             }
@@ -650,16 +570,15 @@ struct ProviderSettingsPane: View {
               routeStateStore.shouldRestoreFocus(
                   for: request,
                   mode: .providers,
-                  routeToken: ProviderSettingsRoute.details.rawValue,
+                  routeToken: SettingsViewMode.providerConfigurationToken,
                   voiceOverEnabled: accessibilityVoiceOverEnabled
               ),
-              let field = ProviderDetailsFocusField(rawValue: request.target),
-              route == .details else {
+              let field = ProviderDetailsFocusField(rawValue: request.target) else {
             return
         }
         Task { @MainActor in
             await Task.yield()
-            guard route == .details,
+            guard appModel.selectedSection == .providers,
                   focusedDetailsField == nil else {
                 return
             }
@@ -673,7 +592,7 @@ struct ProviderSettingsPane: View {
                 || apiKeychainAccountAliasDraft != apiKeychainAccountAlias
                 || apiModelNameDraft != apiModelName else {
             routeStateStore.clearProviderDetailsDraft(
-                for: ProviderSettingsRoute.details.rawValue
+                for: SettingsViewMode.providerConfigurationToken
             )
             return
         }
@@ -684,7 +603,7 @@ struct ProviderSettingsPane: View {
                 modelNameDraft: apiModelNameDraft,
                 baseURLValidationFailed: baseURLValidationFailed
             ),
-            for: ProviderSettingsRoute.details.rawValue
+            for: SettingsViewMode.providerConfigurationToken
         )
     }
 
@@ -743,111 +662,6 @@ struct ProviderSettingsPane: View {
         externalTransferGranted = ProviderSettingsPersistence.hasCurrentExternalTransferGrant()
     }
 
-}
-
-private struct AICapabilitySettingsSection: View {
-    let title: String
-    let detail: String?
-    let profiles: [AICapabilityProfile]
-    @Binding var showsPlanned: Bool
-
-    private var availableProfiles: [AICapabilityProfile] {
-        profiles.filter(\.implemented)
-    }
-
-    private var plannedProfiles: [AICapabilityProfile] {
-        profiles.filter { !$0.implemented }
-    }
-
-    var body: some View {
-        SettingsSection(title: title) {
-            if let detail {
-                SettingsSectionNote(text: detail)
-            }
-
-            ForEach(Array(availableProfiles.enumerated()), id: \.element.id) { index, profile in
-                if index > 0 || detail != nil {
-                    SettingsRowDivider()
-                }
-                AICapabilityProfileRow(profile: profile)
-            }
-
-            if !plannedProfiles.isEmpty {
-                if !availableProfiles.isEmpty || detail != nil {
-                    SettingsRowDivider()
-                }
-                DisclosureGroup(isExpanded: $showsPlanned) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(plannedProfiles.enumerated()), id: \.element.id) { index, profile in
-                            if index > 0 { SettingsRowDivider() }
-                            AICapabilityProfileRow(profile: profile)
-                        }
-                    }
-                    .padding(.top, BlocksVisualTokens.Spacing.xs)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.string("settings.aiCapabilityPlanned"))
-                            .font(.body)
-                        Text(
-                            L10n.format(
-                                "settings.aiCapabilityPlannedDetail",
-                                Int64(plannedProfiles.count)
-                            )
-                        )
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, BlocksVisualTokens.Spacing.sm)
-                .blocksAnimation(.reveal, value: showsPlanned)
-            }
-        }
-    }
-}
-
-struct AICapabilityProfileRow: View {
-    let profile: AICapabilityProfile
-
-    var body: some View {
-        SettingsFormRow(
-            title: profile.localizedName,
-            detail: profileDetail
-        ) {
-            Label(statusTitle, systemImage: statusSymbol)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(statusColor)
-        }
-    }
-
-    private var profileDetail: String {
-        ([profile.localizedSummary] + profile.boundaryTags)
-            .joined(separator: " ")
-    }
-
-    private var statusTitle: String {
-        if !profile.implemented {
-            return L10n.string("settings.aiCapabilityNotImplemented")
-        }
-        return profile.configured
-            ? L10n.string("translation.provider.configured")
-            : L10n.string("translation.provider.notConfigured")
-    }
-
-    private var statusSymbol: String {
-        if !profile.implemented {
-            return "clock"
-        }
-        return profile.configured
-            ? "checkmark.circle.fill"
-            : "exclamationmark.circle.fill"
-    }
-
-    private var statusColor: Color {
-        if !profile.implemented {
-            return .secondary
-        }
-        return profile.configured ? .green : .orange
-    }
 }
 
 struct ProviderConnectionReadiness {

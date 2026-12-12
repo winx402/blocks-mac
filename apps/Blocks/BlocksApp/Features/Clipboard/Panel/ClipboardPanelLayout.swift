@@ -283,11 +283,13 @@ struct ClipboardPanelLayout<Header: View, BottomRecord: View, SideRecord: View>:
                         .fixedSize(horizontal: false, vertical: true)
                         .blocksInteractionGeometryProbe("clipboard.empty.title")
 
-                    Text(values.emptyStatePresentation.detail)
-                        .blocksFont(size: BlocksVisualTokens.Typography.body)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .blocksInteractionGeometryProbe("clipboard.empty.detail")
+                    if let detail = values.emptyStatePresentation.detail {
+                        Text(detail)
+                            .blocksFont(size: BlocksVisualTokens.Typography.body)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .blocksInteractionGeometryProbe("clipboard.empty.detail")
+                    }
 
                     if let onClearFilters = actions.onClearFilters {
                         BlocksActionButton(

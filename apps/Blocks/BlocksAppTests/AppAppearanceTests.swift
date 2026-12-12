@@ -1363,25 +1363,65 @@ final class AppAppearanceTests: XCTestCase {
         )
     }
 
-    func testSettingsRouteStateKeepsProviderOverviewAndDetailOffsetsIndependent() {
+    func testSettingsFeedbackUsesLocalizedActionableReasonsWithoutRawCodes() {
+        let reasons = ["credential_detected", "invalid_content", "store_unsafe", "submission_busy",
+                       "gh_missing", "authentication_required", "report_not_found", "submission_unknown"]
+        let messages = reasons.map { FeedbackController.statusText(for: $0, fromComposer: true) }
+        XCTAssertEqual(Set(messages).count, reasons.count)
+        for (code, message) in zip(reasons, messages) {
+            XCTAssertFalse(message.isEmpty || message.contains(code) || message.hasPrefix("feedback.status."))
+        }
+        let secret = "/Users/private/unknown_error"
+        XCTAssertFalse(FeedbackController.statusText(for: secret, fromComposer: false).contains(secret))
+        XCTAssertNotEqual(FeedbackController.statusText(for: "account_changed", fromComposer: true),
+                          FeedbackController.statusText(for: "account_changed", fromComposer: false))
+    }
+
+    func testSettingsLocalizedServiceFieldsAndDisclosures() {
+        for field in ["auth_key", "api_key", "subscription_key", "base_url", "region"] {
+            let key = "translation.services.profile.field.\(field)"
+            XCTAssertNotEqual(L10n.string(key), key)
+        }
+        for key in ["translation.services.profile.enableDisclosure", "translation.services.profile.editDisclosure"] {
+            let message = L10n.format(key, "example.test")
+            XCTAssertTrue(message.contains("example.test"))
+            XCTAssertFalse(message.contains("%@"))
+        }
+    }
+
+    func testSettingsManagedCommandPromptNamesTheActualCommand() {
+        for command in ["blocks-dev", "blocks"] {
+            for key in ["settings.agentCLI.install.command", "settings.agentCLI.uninstall.command",
+                        "settings.agentCLI.install.toPath", "settings.agentCLI.install.reinstallCommand"] {
+                let value = L10n.format(key, command)
+                XCTAssertNotEqual(value, key)
+                XCTAssertTrue(value.contains(command))
+                XCTAssertFalse(value.contains("%@"))
+            }
+        }
+        XCTAssertTrue(L10n.format("clipboard.preview.textLength", Int64(42)).contains("42"))
+    }
+
+    func testSettingsAIConfigurationIsTheOnlyProviderDestination() {
         let store = SettingsRouteStateStore()
-        let route = store.secondaryRouteBinding(
-            for: .providers,
-            default: "overview"
-        )
-        let overview = store.scrollOffsetBinding(for: .providers)
-        overview.wrappedValue = 412
+        let app = AppModel()
+        store.recordSectionSelection(.translationSettings)
+        store.recordSectionSelection(.providers)
+        let destination = store.location(for: .providers)
+        XCTAssertEqual(destination.routeToken, "details")
+        XCTAssertTrue(destination.isAvailable(appModel: app))
+        XCTAssertEqual(destination.title(appModel: app), AppSection.providers.title)
+        XCTAssertFalse(SettingsNavigationLocation(section: .providers, routeToken: "overview").isAvailable(appModel: app))
+        XCTAssertFalse(store.isSecondaryPage(for: .providers))
+        store.scrollOffsetBinding(for: .providers).wrappedValue = 412
+        XCTAssertEqual(store.navigate(backward: true), .translationSettings)
+        XCTAssertEqual(store.scrollOffsetBinding(for: .translation).wrappedValue, 0)
+        XCTAssertEqual(store.navigate(backward: false), .providers)
+        XCTAssertEqual(store.scrollOffsetBinding(for: .providers).wrappedValue, 412)
+    }
 
-        route.wrappedValue = "details"
-        let detail = store.scrollOffsetBinding(for: .providers)
-        XCTAssertEqual(detail.wrappedValue, 0)
-        detail.wrappedValue = 86
-
-        route.wrappedValue = "overview"
-        XCTAssertEqual(
-            store.scrollOffsetBinding(for: .providers).wrappedValue,
-            412
-        )
+    func testSettingsUpdateOptionsRespectDistribution() {
+        XCTAssertEqual(DistributionChannel.allCases.filter(\.supportsInAppUpdates), [.directStable, .directBeta])
     }
 
     func testSettingsRouteStateKeepsEveryFormSecondaryPageOffsetIndependent() {
@@ -1434,11 +1474,7 @@ final class AppAppearanceTests: XCTestCase {
 
     func testSettingsRouteStateRestoresFocusedProviderDetailOnlyAfterSidebarSelection() throws {
         let store = SettingsRouteStateStore()
-        let route = store.secondaryRouteBinding(
-            for: .providers,
-            default: "overview"
-        )
-        route.wrappedValue = "details"
+        store.recordSectionSelection(.providers)
         store.recordFocusTarget(
             "settings.providers.details.base-url",
             for: .providers,
@@ -1466,11 +1502,7 @@ final class AppAppearanceTests: XCTestCase {
 
     func testSettingsRouteStateRejectsFocusRestoreForRouteMismatchAndVoiceOver() throws {
         let store = SettingsRouteStateStore()
-        let route = store.secondaryRouteBinding(
-            for: .providers,
-            default: "overview"
-        )
-        route.wrappedValue = "details"
+        store.recordSectionSelection(.providers)
         store.recordFocusTarget(
             "settings.providers.details.model",
             for: .providers,
@@ -1665,16 +1697,16 @@ final class AppAppearanceTests: XCTestCase {
             for: .hooks,
             default: "catalog"
         )
-        let providers = store.secondaryRouteBinding(
-            for: .providers,
-            default: "overview"
+        let translations = store.secondaryRouteBinding(
+            for: .translation,
+            default: "root"
         )
 
         XCTAssertEqual(plugins.wrappedValue, "catalog")
-        XCTAssertEqual(providers.wrappedValue, "overview")
+        XCTAssertEqual(translations.wrappedValue, "root")
 
         plugins.wrappedValue = "installed:sample"
-        providers.wrappedValue = "details"
+        translations.wrappedValue = "services"
 
         XCTAssertEqual(
             store.secondaryRouteBinding(
@@ -1685,10 +1717,10 @@ final class AppAppearanceTests: XCTestCase {
         )
         XCTAssertEqual(
             store.secondaryRouteBinding(
-                for: .providers,
-                default: "overview"
+                for: .translation,
+                default: "root"
             ).wrappedValue,
-            "details"
+            "services"
         )
     }
 
@@ -1978,6 +2010,26 @@ final class AppAppearanceTests: XCTestCase {
                 "sheet",
             ])
         )
+    }
+
+    func testClipboardSuccessFeedbackUsesOneLocalizedLine() throws {
+        let coordinator = ClipboardNotificationCoordinator()
+        coordinator.setHostVisible(true)
+        defer { coordinator.shutdown() }
+        func check(_ key: String) throws {
+            let notification = try XCTUnwrap(coordinator.presentationState.current?.descriptor)
+            XCTAssertNotEqual(notification.title, key)
+            XCTAssertEqual(notification.title, L10n.string(key))
+            XCTAssertNil(notification.detail)
+        }
+        coordinator.favoriteChanged(recordID: "item", isFavorite: true)
+        try check("status.clipboardFavorite.title")
+        coordinator.favoriteChanged(recordID: "item", isFavorite: false)
+        try check("status.clipboardFavoriteRemoved.title")
+        coordinator.plainTextCopied()
+        try check("status.clipboardPlainTextCopied.title")
+        coordinator.recordRemoved()
+        try check("status.clipboardRemoved.title")
     }
 
     func testNotificationLevelsUseStableDefaultDismissPolicies() {

@@ -426,7 +426,7 @@ private struct DeviceConnectionRow: View {
 
     var body: some View {
         let status = DeviceReachabilityIndicator(result: reachability)
-        let summary = identityWarning ?? status.summary
+        let summary = identityWarning.map { L10n.format("devices.entry.fact", $0, status.summary) } ?? status.summary
         let expansion = L10n.string(isExpanded ? "devices.profile.expanded" : "devices.profile.collapsed")
 
         VStack(alignment: .leading, spacing: 0) {
@@ -697,15 +697,10 @@ private struct DeviceEntryOwnershipPage: View {
         ) {
             EmptyView()
         } content: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.string("devices.profile.move.target"))
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                HStack(spacing: 8) {
-                    targetButton(.existing, key: "devices.profile.move.existing")
-                        .disabled(alternatives.isEmpty)
-                    targetButton(.new, key: "devices.ownership.move.create")
-                }
+            HStack(spacing: 8) {
+                targetButton(.existing, key: "devices.profile.move.existing")
+                    .disabled(alternatives.isEmpty)
+                targetButton(.new, key: "devices.ownership.move.create")
             }
 
             if mode == .existing {
@@ -867,15 +862,8 @@ private struct DeviceEntryEvidence: View {
     let observation: DeviceObservation
 
     var body: some View {
-        if observation.kind != .ssh {
+        if observation.kind != .ssh && !observation.evidence.isEmpty {
             VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
-                Text(L10n.string("devices.evidence"))
-                    .font(.callout.weight(.medium))
-                if observation.evidence.isEmpty {
-                    Text(L10n.string("devices.evidence.empty"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
                 ForEach(Array(observation.evidence.enumerated()), id: \.offset) { _, item in
                     Text(evidenceLabel(item.kind))
                         .font(.callout)

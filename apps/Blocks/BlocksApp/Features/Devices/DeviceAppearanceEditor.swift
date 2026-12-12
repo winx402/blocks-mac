@@ -7,15 +7,9 @@ struct DeviceProfileBanner: View {
     var body: some View {
         HStack(spacing: 16) {
             DeviceCardEmblem(appearance: appearance, size: 64)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.string("devices.profile.mine"))
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(name)
-                    .font(.title2.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(name)
+                .font(.title2.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)

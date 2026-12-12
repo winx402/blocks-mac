@@ -4681,6 +4681,53 @@ final class BlocksPluginPlatformContractTests: XCTestCase {
         )
     }
 
+    func testPlatformRunnerReceivesOptionalLanguageOnlyInJavaScriptContext() throws {
+        let manifest = BlocksNativePluginManifest(
+            schemaVersion: 4,
+            id: "com.blocks.builtin.language-fixture",
+            displayName: "Language Fixture",
+            version: "1.0.0",
+            entryPoint: "plugin.js",
+            capabilities: [.actions],
+            platform: .init(actions: [.init(id: "read-language", displayName: "Read language")])
+        )
+        let runner = BlocksNativePluginJavaScriptRunner(networkBroker: { _ in
+            XCTFail("Language rendering must not request the network.")
+            throw BlocksNativePluginRunnerError.invalidRequest
+        })
+
+        let languages: [BlocksPluginUILanguage?] = [nil, .zhHans, .english, .japanese]
+        for language in languages {
+            let request = BlocksPluginRunnerRequest(
+                manifest: manifest,
+                entrySource: """
+                function performAction(input, context) {
+                  return { output: {
+                    displayedLanguage: context.uiLanguage || "en",
+                    languageProvided: Object.prototype.hasOwnProperty.call(context, "uiLanguage"),
+                    inputHasLanguage: Object.prototype.hasOwnProperty.call(input, "uiLanguage"),
+                    frozen: Object.isFrozen(context)
+                  } };
+                }
+                """,
+                invocation: .init(pluginID: manifest.id, kind: .action, entryFunction: "performAction"),
+                executionTimeLimitSeconds: 1,
+                uiLanguage: language
+            )
+            let wireData = try JSONEncoder().encode(request)
+            let decoded = try JSONDecoder().decode(BlocksPluginRunnerRequest.self, from: wireData)
+            XCTAssertEqual(decoded, request)
+            let response = runner.executePlatform(decoded)
+            XCTAssertEqual(response.status, .completed, response.errorMessage ?? "")
+            XCTAssertEqual(response.result?.output, [
+                "displayedLanguage": .string(language?.rawValue ?? "en"),
+                "languageProvided": .bool(language != nil),
+                "inputHasLanguage": .bool(false),
+                "frozen": .bool(true),
+            ])
+        }
+    }
+
     func testPlatformHookRunnerReturnsTypedMutationsActionsAndUIState()
         throws
     {
@@ -8960,6 +9007,41 @@ final class BlocksNativePluginRunnerWatchdogTests: XCTestCase {
 }
 
 final class BlocksNativePluginXPCExecutionClientIntegrationTests: XCTestCase {
+    func testPlatformLanguageRequiresAuthoritativeBuiltInInstallation() async throws {
+        let fixture = try makeRuntimeFixture(
+            id: "com.blocks.builtin.language-access-fixture",
+            capability: .actions,
+            entrySource: """
+            function performAction(input, context) {
+              return { output: { language: context.uiLanguage ?? null } };
+            }
+            """,
+            platform: .init(actions: [.init(id: "read-language", displayName: "Read language")])
+        )
+        let external = fixture.metadata
+        let builtIn = pluginMetadata(
+            external, isEnabled: true, installationOrigin: .builtIn, builtInCatalogVersion: "fixture"
+        )
+        let unverified = pluginMetadata(external, isEnabled: true, installationOrigin: .builtIn)
+        let appLanguage = BlocksPluginUILanguage(locale: L10n.languageDisplayLocale)
+        let cases: [(BlocksNativePluginMetadata, BlocksNativePluginMetadata, JSONValue)] = [
+            (builtIn, external, .string(appLanguage.rawValue)),
+            (external, builtIn, .null),
+            (unverified, builtIn, .null),
+        ]
+        for (authoritative, requested, expected) in cases {
+            let client = makeClient(metadata: [authoritative.id: authoritative], timeoutSeconds: 5)
+            let result = try await client.executePlatform(
+                package: fixture.package,
+                metadata: requested,
+                invocation: .init(pluginID: requested.id, kind: .action, entryFunction: "performAction"),
+                timeoutSeconds: 5,
+                progress: { _ in }
+            )
+            XCTAssertEqual(result.output["language"], expected)
+        }
+    }
+
     func testApprovedDisabledPluginCanOnlyRunExplicitConnectionTest()
         async throws
     {
@@ -9595,14 +9677,17 @@ final class BlocksNativePluginXPCExecutionClientIntegrationTests: XCTestCase {
     private func makeRuntimeFixture(
         id: String,
         capability: BlocksNativePluginCapability,
-        entrySource: String
+        entrySource: String,
+        platform: BlocksPluginPlatformConfiguration? = nil
     ) throws -> RuntimeFixture {
         let manifest = BlocksNativePluginManifest(
+            schemaVersion: platform == nil ? 2 : 4,
             id: id,
             displayName: id,
             version: "1.0.0",
             entryPoint: "plugin.js",
-            capabilities: [capability]
+            capabilities: [capability],
+            platform: platform
         )
         let manifestData = try JSONEncoder().encode(manifest)
         let packageHash = Data(id.utf8).base64EncodedString()
@@ -9646,7 +9731,9 @@ final class BlocksNativePluginXPCExecutionClientIntegrationTests: XCTestCase {
     private func pluginMetadata(
         _ metadata: BlocksNativePluginMetadata,
         isEnabled: Bool,
-        safetyDisabled: Bool = false
+        safetyDisabled: Bool = false,
+        installationOrigin: BlocksNativePluginInstallationOrigin? = nil,
+        builtInCatalogVersion: String? = nil
     ) -> BlocksNativePluginMetadata {
         BlocksNativePluginMetadata(
             id: metadata.id,
@@ -9656,6 +9743,8 @@ final class BlocksNativePluginXPCExecutionClientIntegrationTests: XCTestCase {
             manifestJSON: metadata.manifestJSON,
             capabilities: metadata.capabilities,
             installedRelativePath: metadata.installedRelativePath,
+            installationOrigin: installationOrigin ?? metadata.installationOrigin,
+            builtInCatalogVersion: builtInCatalogVersion ?? metadata.builtInCatalogVersion,
             isEnabled: isEnabled,
             approvalStatus: metadata.approvalStatus,
             approvedPermissions: metadata.approvedPermissions,
@@ -21347,24 +21436,33 @@ final class PluginCenterCatalogPolicyTests: XCTestCase {
         )
     }
 
-    func testCatalogSearchUsesLocalizedNameAndSummary() throws {
+    func testCatalogSearchUsesTheRequestedLanguageForNameAndSummary() throws {
         let catalog = try BlocksBuiltInPluginCatalog.load()
         let first = try XCTUnwrap(catalog.document.entries.first)
-        let localization = first.localized()
-        let query = String(
-            try XCTUnwrap(
-                (localization.name.isEmpty
-                    ? localization.summary
-                    : localization.name).first
-            )
-        )
+        let expectedLanguages: [(String, BlocksPluginUILanguage)] = [
+            ("zh_CN", .zhHans),
+            ("ja_JP", .japanese),
+            ("en_GB", .english),
+            ("de_DE", .english),
+        ]
+        for (identifier, expectedLanguage) in expectedLanguages {
+            let locale = Locale(identifier: identifier)
+            XCTAssertEqual(BlocksPluginUILanguage(locale: locale), expectedLanguage)
+            let localization = try XCTUnwrap(first.localizations[expectedLanguage.rawValue])
+            for query in [localization.name, localization.summary] {
+                let visible = PluginCenterCatalogPolicy.visibleEntries(
+                    catalog.document.entries,
+                    installedPluginIDs: [],
+                    query: query,
+                    locale: locale
+                )
+                XCTAssertTrue(visible.contains { $0.id == first.id }, identifier)
+            }
+        }
 
-        let visible = PluginCenterCatalogPolicy.visibleEntries(
-            catalog.document.entries,
-            installedPluginIDs: [],
-            query: query
-        )
-
-        XCTAssertTrue(visible.contains { $0.id == first.id })
+        let japanese = try XCTUnwrap(first.localizations["ja"])
+        XCTAssertTrue(PluginCenterCatalogPolicy.visibleEntries(
+            [first], installedPluginIDs: [], query: japanese.name, locale: Locale(identifier: "en")
+        ).isEmpty)
     }
 }

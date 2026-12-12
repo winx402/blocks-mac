@@ -32,14 +32,15 @@ struct SelectionHelperSetupView: View {
 
     var body: some View {
         SettingsSheetScaffold(
-            title: L10n.string("translation.selectionHelper.setup.title"),
-            detail: L10n.string("translation.selectionHelper.setup.detail")
+            title: L10n.string("translation.selectionHelper.setup.title")
         ) {
             VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.md) {
                 GroupBox {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text(L10n.string("translation.selectionHelper.setup.step.\(stepKey)"))
-                            .fixedSize(horizontal: false, vertical: true)
+                        if step != .pair && step != .ready && step != .checking {
+                            Text(L10n.string("translation.selectionHelper.setup.step.\(stepKey)"))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         stepActions
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,7 +85,8 @@ struct SelectionHelperSetupView: View {
     @ViewBuilder private var stepActions: some View {
         switch step {
         case .checking:
-            ProgressView().controlSize(.small)
+            ProgressView(L10n.string("translation.selectionHelper.setup.step.checking"))
+                .controlSize(.small)
         case .install, .update:
             Button(L10n.string("translation.selectionHelper.download")) { controller.openDownloadPage() }
         case .open, .pair:

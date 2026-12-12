@@ -512,7 +512,6 @@ final class ClipboardDetailStore: ObservableObject {
         pendingNavigationAction = action
         dirtyNavigation = true
         status = .dirtyNavigation
-        validationMessage = L10n.string("clipboard.detail.unsaved.message")
     }
 
     private func performNavigation(_ action: ClipboardDetailPendingNavigationAction) {

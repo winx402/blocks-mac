@@ -336,8 +336,9 @@ def run_file_safety_fixture(failures: list[dict[str, str]]) -> None:
         add_failure(failures, "file_safety_fixture_markers_missing", "production extraction markers")
         return
     production = begin + cli_source.split(begin, 1)[1].split(end, 1)[0]
+    localization = CLI.with_name("CLILocalization.swift").read_text(encoding="utf-8")
     source = textwrap.dedent(FILE_SAFETY_FIXTURE).replace(
-        "__PRODUCTION_FILE_SAFETY__", production
+        "__PRODUCTION_FILE_SAFETY__", localization + "\n" + production
     )
     with tempfile.TemporaryDirectory(prefix="blocks_p15e_file_") as temporary:
         fixture = Path(temporary) / "FileSafetyFixture.swift"

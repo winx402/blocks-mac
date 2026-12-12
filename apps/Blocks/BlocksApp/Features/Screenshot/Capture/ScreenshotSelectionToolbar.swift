@@ -685,9 +685,9 @@ final class ScreenshotSelectionToolbarView: BlocksAppKitGlassSurfaceView, NSPopo
 
     @objc private func showDelayMenu() {
         let menu = NSMenu()
-        for (index, value) in Self.delays.enumerated() {
+        for value in Self.delays {
             let item = NSMenuItem(
-                title: Self.delayTitles[index],
+                title: Self.delayTitle(for: value),
                 action: #selector(selectDelayFromMenu(_:)),
                 keyEquivalent: ""
             )
@@ -822,13 +822,14 @@ final class ScreenshotSelectionToolbarView: BlocksAppKitGlassSurfaceView, NSPopo
         L10n.format("screenshot.selection.parameter.labelFormat", L10n.string(key))
     }
 
-    private static func delayTitle(for value: Double) -> String {
-        guard let index = delays.firstIndex(of: value) else { return delayTitles[0] }
-        return delayTitles[index]
+    nonisolated static func delayTitle(for value: Double) -> String {
+        guard delays.contains(value), value > 0 else {
+            return L10n.string("screenshot.selection.delay.immediate")
+        }
+        return L10n.format("screenshot.selection.delay.seconds", Int(value))
     }
 
-    private static let delays: [Double] = [0, 3, 5, 10]
-    private static let delayTitles = ["0s", "3s", "5s", "10s"]
+    nonisolated static let delays: [Double] = [0, 3, 5, 10]
 }
 
 enum ScreenshotConstraintToolbarMetrics {

@@ -2,7 +2,9 @@ import BlocksCore
 import Darwin
 import Foundation
 import XCTest
+#if !BLOCKS_FEEDBACK_CLI_FIXTURE
 @testable import Blocks
+#endif
 
 final class FeedbackTests: XCTestCase {
     private var directory: URL!
@@ -120,6 +122,7 @@ final class FeedbackTests: XCTestCase {
         XCTAssertFalse(data.contains("private draft"))
     }
 
+    #if !BLOCKS_FEEDBACK_CLI_FIXTURE
     @MainActor
     func testManualAccountRefreshPreservesDraftAndRequiresReviewBeforeAnotherSubmission() async throws {
         let client = FakeFeedbackGitHub()
@@ -156,6 +159,8 @@ final class FeedbackTests: XCTestCase {
         XCTAssertTrue(confirmation.preview.body.hasPrefix(draft.body))
         XCTAssertEqual(client.creates, 0)
     }
+
+    #endif
 
     func testRejectsSymlinkAndPublicDirectory() throws {
         let target = directory.appendingPathComponent("target")

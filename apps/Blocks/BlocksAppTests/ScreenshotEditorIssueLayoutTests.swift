@@ -40,7 +40,7 @@ final class ScreenshotEditorIssueLayoutTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
 
         let selectionSize = host.fittingSize
-        XCTAssertGreaterThan(selectionSize.width, 0)
+        XCTAssertEqual(selectionSize, .zero, "No selected object means there is no property strip.")
 
         store.selectTool(.rectangle)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -48,8 +48,18 @@ final class ScreenshotEditorIssueLayoutTests: XCTestCase {
 
         XCTAssertGreaterThan(
             host.fittingSize.width, selectionSize.width + 100,
-            "The actual rectangle controls must replace the compact selection hint without rebuilding the host."
+            "The rectangle controls must appear without rebuilding the host."
         )
+
+        store.selectTool(.select)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(host.fittingSize, .zero)
+        let pluginOnly = NSHostingView(rootView: ScreenshotEditorPropertiesContentLayout(
+            maximumWidth: 480, maximumPluginInspectorHeight: 180,
+            propertyContent: nil, pluginContent: AnyView(Text("Example"))
+        ))
+        XCTAssertGreaterThan(pluginOnly.fittingSize.height, 0)
     }
 
     func testDisplayCaptureKeepsEveryPixelInFullCanvasWithChromeInside() {

@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "selectionHelper.connection.retry": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"本机连接失败，请重新检测。"}},"en":{"stringUnit":{"state":"translated","value":"Local connection failed. Check again."}},"ja":{"stringUnit":{"state":"translated","value":"ローカル接続に失敗しました。再確認してください。"}}}},
     "selectionHelper.accessibility" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Accessibility" } },
@@ -10,58 +11,58 @@
     },
     "selectionHelper.accessibility.permissionRequired" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission required" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Permission Required" } },
         "ja" : { "stringUnit" : { "state" : "translated", "value" : "権限が必要です" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "需要辅助功能权限" } }
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未授权" } }
       }
     },
     "selectionHelper.accessibility.ready" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Ready" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "準備完了" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已就绪" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allowed" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "許可済み" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已授权" } }
       }
     },
     "selectionHelper.accessibility.request" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Request Permission" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "権限を許可" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请求授权" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Allow Accessibility" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "アクセシビリティを許可" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "开启辅助功能" } }
       }
     },
     "selectionHelper.connection.failed" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Local communication service failed: %@" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル通信サービスに失敗しました：%@" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本机通信服务失败：%@" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Local connection service failed: %@" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル接続サービスのエラー：%@" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "本机连接服务失败：%@" } }
       }
     },
     "selectionHelper.connection.paired" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Paired. Check connection and permissions in Blocks." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ペアリング済み。Blocks で接続と権限を確認してください。" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已配对，请在积木工具中检查连接与权限" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Check the connection and permissions in Blocks." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks で接続と権限を確認してください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请在积木工具中检查连接与权限。" } }
       }
     },
     "selectionHelper.connection.waitingForPairing" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting to connect to Blocks. Enter the code in Permissions → Selection Helper → Complete Setup." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks への接続を待っています。権限 → 選択ヘルパー → 設定を完了でコードを入力してください。" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "等待连接积木工具，请在权限 → 划词助手 → 完成设置中输入配对码" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Connect in the Selection Helper settings in Blocks." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks の選択翻訳ヘルパー設定で接続してください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在积木工具的「划词助手」设置中连接。" } }
       }
     },
     "selectionHelper.connection.starting" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Starting local communication service…" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル通信サービスを起動しています…" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在启动本机通信服务…" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Starting the local connection…" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ローカル接続を開始中…" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在启动本机连接…" } }
       }
     },
     "selectionHelper.detail" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This helper reads only the text selection requested by Blocks. It does not access the clipboard or network." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このヘルパーは Blocks が要求した選択テキストだけを読み取ります。クリップボードやネットワークにはアクセスしません。" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此助手只读取积木工具请求的选中文字，不访问剪贴板或网络。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Reads only selected text requested by Blocks. It never accesses the clipboard or the internet." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks が要求した選択テキストだけを読み取ります。クリップボードやインターネットにはアクセスしません。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "只读取积木工具请求的选中文字。不会访问剪贴板或互联网。" } }
       }
     },
     "selectionHelper.launchAtLogin" : {
@@ -80,9 +81,9 @@
     },
     "selectionHelper.pairing.code" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enter this code in Blocks" } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "このコードを Blocks に入力してください" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请在积木工具中输入此配对码" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Manual Pairing Code" } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "手動ペアリングコード" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "手动配对码" } }
       }
     },
     "selectionHelper.pairing.paired" : {
@@ -122,9 +123,9 @@
     },
     "selectionHelper.pairing.reset.confirmation.message" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "This immediately disconnects Blocks and creates a new pairing code. It cannot be undone; pair Blocks again with the new code." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks との接続を直ちに解除し、新しいペアリングコードを作成します。この操作は元に戻せません。新しいコードで Blocks をもう一度ペアリングしてください。" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "此操作会立即断开与积木工具的配对，并创建新的配对码，且无法撤销。请使用新配对码重新连接积木工具。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "This immediately disconnects Blocks and generates a new pairing code. You’ll need to reconnect. This can’t be undone." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "Blocks とのペアリングを解除し、新しいコードをすぐに発行します。再接続が必要です。この操作は取り消せません。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "将立即断开与积木工具的配对并生成新码。此操作无法撤销，需重新连接。" } }
       }
     },
     "selectionHelper.pairing.reset.confirmation.title" : {
@@ -136,9 +137,9 @@
     },
     "selectionHelper.pairing.reset.error" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Pairing could not be reset. Your current pairing was kept; try again." } },
-        "ja" : { "stringUnit" : { "state" : "translated", "value" : "ペアリングをリセットできませんでした。現在のペアリングは保持されています。もう一度試してください。" } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法重置配对，当前配对已保留。请重试。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t reset. The current pairing is still in place. Try again." } },
+        "ja" : { "stringUnit" : { "state" : "translated", "value" : "リセットできませんでした。現在のペアリングは保持されています。もう一度お試しください。" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未能重置，现有配对仍有效。请重试。" } }
       }
     },
     "selectionHelper.recheck" : {

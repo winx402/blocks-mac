@@ -55,7 +55,7 @@ struct AppUpdateConfiguration {
         let isLocalDevelopment = false
         #endif
         return Self(
-            isOfficialDistribution: [.directStable, .directBeta].contains(DistributionChannel.current),
+            isOfficialDistribution: DistributionChannel.current.supportsInAppUpdates,
             isLocalDevelopment: isLocalDevelopment,
             isUnitTestHost: BlocksRuntimeEnvironment.isUnitTestHost,
             bundleIdentifier: Bundle.main.bundleIdentifier,

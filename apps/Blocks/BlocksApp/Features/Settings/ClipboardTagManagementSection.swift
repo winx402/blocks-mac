@@ -50,7 +50,6 @@ struct ClipboardTagManagementSection: View {
                 title: L10n.string("settings.clipboardTagsNew"),
                 detail: newTagValidationError?.localizedMessage
                     ?? tagStore.operationError?.localizedMessage
-                    ?? L10n.string("settings.clipboardTagsNewDetail")
             ) {
                 TextField(L10n.string("settings.clipboardTagsNamePlaceholder"), text: $newTagName)
                     .textFieldStyle(.roundedBorder)
@@ -152,7 +151,7 @@ struct ClipboardTagManagementSection: View {
                 pendingDeleteTag = nil
             }
         } message: { tag in
-            Text(L10n.format("clipboard.tags.delete.confirmMessage", tag.displayName))
+            Text(L10n.format("clipboard.tags.delete.confirmMessage", tag.localizedDisplayName))
         }
     }
 
@@ -552,11 +551,7 @@ private struct ClipboardTagRow: View {
     let deleteTag: () -> Bool
     var body: some View {
         SettingsCustomLabelRow(
-            detail: tag.isFavorite
-                ? L10n.string("settings.clipboardTagsFavoriteDetail")
-                : tag.isScreenshot
-                    ? L10n.string("clipboard.tags.screenshot.automatic.detail")
-                    : L10n.string("settings.clipboardTagsOrdinaryDetail"),
+            detail: tag.isScreenshot ? L10n.string("clipboard.tags.screenshot.automatic.detail") : nil,
             label: {
                 tagIdentity
             }
@@ -568,12 +563,14 @@ private struct ClipboardTagRow: View {
                             L10n.string("clipboard.tags.screenshot.automatic"),
                             isOn: $screenshotTagEnabled
                         )
+                        .accessibilityHint(L10n.string("clipboard.tags.screenshot.automatic.detail"))
                         .disabled(isSaving)
                     } else {
                         Text(L10n.string("settings.clipboardTagsBuiltIn"))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
-                            .help(L10n.string("settings.clipboardTagsFavoriteImmutable"))
+                            .help(L10n.string("settings.clipboardTagsFavoriteDetail"))
+                            .accessibilityHint(L10n.string("settings.clipboardTagsFavoriteDetail"))
                     }
                 } else {
                     BlocksCompactIconButton(

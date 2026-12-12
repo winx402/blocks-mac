@@ -2,7 +2,7 @@
 """Compile production feedback/CLI sources and run fixture-only tests; never runs gh.
 
 Uses a minimal BlocksCore module containing production feedback sources and the
-actual shared envelope/ID definitions. This is not a replacement for app builds.
+actual shared envelope/ID definitions. The app controller test runs in Xcode.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ do {
 
 
 def main() -> None:
-    platform = pathlib.Path(subprocess.check_output(["xcrun", "--show-sdk-platform-path"], text=True).strip())
+    platform = pathlib.Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"], text=True).strip())
     test_frameworks = platform / "Developer/Library/Frameworks"
     test_libraries = platform / "Developer/usr/lib"
     private_frameworks = platform / "Developer/Library/PrivateFrameworks"
@@ -88,11 +88,13 @@ def main() -> None:
         (directory / "credential.txt").write_text("api_key=fixture-credential-not-real")
         binary = directory / "feedback-fixture-tests"
         subprocess.run([
-            "xcrun", "swiftc", "-swift-version", "5", "-I", str(directory), "-L", str(directory), "-lBlocksCore",
+            "xcrun", "swiftc", "-swift-version", "5", "-DBLOCKS_FEEDBACK_CLI_FIXTURE",
+            "-I", str(directory), "-L", str(directory), "-lBlocksCore",
             "-F", str(test_frameworks), "-Xlinker", "-rpath", "-Xlinker", str(test_frameworks),
             "-I", str(test_libraries), "-L", str(test_libraries), "-Xlinker", "-rpath", "-Xlinker", str(test_libraries),
             "-Xlinker", "-rpath", "-Xlinker", str(private_frameworks),
             "-Xlinker", "-rpath", "-Xlinker", str(directory),
+            str(ROOT / "apps/Blocks/BlocksCLI/CLILocalization.swift"),
             str(ROOT / "apps/Blocks/BlocksCLI/FeedbackCLI.swift"), str(TESTS), str(directory / "main.swift"),
             "-o", str(binary),
         ], check=True, cwd=ROOT)

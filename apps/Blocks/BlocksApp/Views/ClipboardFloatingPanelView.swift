@@ -286,9 +286,7 @@ struct ClipboardFloatingPanelView: View {
             title: displayFilterState.hasActiveFilters
                 ? L10n.string("clipboard.hardening.state.filtered.title")
                 : L10n.string("clipboard.hardening.state.empty.title"),
-            detail: displayFilterState.hasActiveFilters
-                ? L10n.string("clipboard.hardening.state.filtered.detail")
-                : L10n.string("clipboard.hardening.state.empty.detail"),
+            detail: nil,
             systemImage: "tray"
         )
     }

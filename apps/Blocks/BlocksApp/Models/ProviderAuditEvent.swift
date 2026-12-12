@@ -172,20 +172,22 @@ struct ProviderAuditEvent: Identifiable {
         switch outcome {
         case .previewed:
             return L10n.string("providerAudit.result.settingsPreview")
-        case .ready, .completed:
+        case .ready:
             return L10n.string("providerAudit.result.connectionReady")
+        case .completed:
+            return L10n.string("providerAudit.result.completed")
         case .blocked:
             return L10n.string("providerAudit.result.connectionBlocked")
         case .failed:
-            return ProviderErrorCode.invalidResponse.localizedDetail
+            return L10n.string("providerAudit.result.failed")
         }
     }
 
     var warnings: [String] {
         guard warningCount > 0 else { return [] }
-        let warning = errorCode?.localizedTitle
-            ?? L10n.string("providerAudit.warning.noProviderCall")
-        return Array(repeating: warning, count: warningCount)
+        // The audit record contains a count, not the original warning
+        // messages. It cannot establish whether a network request was sent.
+        return [L10n.format("providerAudit.warning.count", warningCount)]
     }
 }
 
@@ -200,12 +202,7 @@ struct ProviderAuditPresentation: Equatable {
         detail = event.resultSummary
         technicalDetail = event.errorCode?.rawValue
             ?? event.confirmationLevel.rawValue
-        warnings = event.warningCount > 0
-            ? [
-                event.errorCode?.localizedTitle
-                    ?? L10n.string("providerAudit.warning.noProviderCall"),
-            ]
-            : []
+        warnings = event.warnings
     }
 }
 

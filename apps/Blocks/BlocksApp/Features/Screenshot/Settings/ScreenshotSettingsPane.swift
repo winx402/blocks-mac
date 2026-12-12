@@ -76,11 +76,8 @@ private struct ScreenshotSettingsWorkbench: View {
             if showsWatermarkLibrary {
                 ScreenshotWatermarkSettingsLibrary(store: store)
             } else {
-                SettingsSection(title: L10n.string("settings.screenshot.feature")) {
-                    SettingsFormRow(
-                        title: L10n.string("settings.screenshot.feature.enabled"),
-                        detail: L10n.string("settings.screenshot.feature.enabled.detail")
-                    ) {
+                SettingsSection(title: "") {
+                    SettingsFormRow(title: L10n.string("settings.screenshot.feature.enabled")) {
                         SettingsBooleanSwitch(
                             L10n.string("settings.screenshot.feature.enabled"),
                             isOn: Binding(
@@ -133,10 +130,7 @@ private struct ScreenshotSettingsWorkbench: View {
                     )
                     .padding(.vertical, 6)
                     SettingsRowDivider()
-                    SettingsFormRow(
-                        title: L10n.string("settings.screenshot.confirmsDiscardBeforeClosing"),
-                        detail: L10n.string("settings.screenshot.confirmsDiscardBeforeClosing.detail")
-                    ) {
+                    SettingsFormRow(title: L10n.string("settings.screenshot.confirmsDiscardBeforeClosing")) {
                         SettingsBooleanSwitch(
                             L10n.string("settings.screenshot.confirmsDiscardBeforeClosing"),
                             isOn: binding(\.confirmsDiscardBeforeClosing)
@@ -144,13 +138,13 @@ private struct ScreenshotSettingsWorkbench: View {
                     }
                 }
 
-                SettingsSection(title: L10n.string("settings.screenshot.watermarks")) {
+                SettingsSection(title: "") {
                     SettingsNavigationRow(
                         title: L10n.string("settings.screenshot.watermarks"),
-                        detail: L10n.string("settings.screenshot.watermarks.default.detail"),
                         value: String(preferences.watermarkPresets.count),
                         action: { setWatermarkLibraryVisible(true) }
                     )
+                    .accessibilityHeading(.h2)
                     .id(SettingsSecondaryRouteAnchor.screenshotWatermarks)
                 }
 
@@ -326,13 +320,8 @@ private struct ScreenshotCaptureDefaultsRows: View {
     let onDeleteConstraint: (UUID) -> Void
     @State private var showsSizePanel = false
 
-    private static let delays: [Double] = [0, 3, 5, 10]
-
     var body: some View {
-        SettingsFormRow(
-            title: L10n.string("screenshot.selection.constraint"),
-            detail: L10n.string("settings.screenshot.size.scope")
-        ) {
+        SettingsFormRow(title: L10n.string("screenshot.selection.constraint")) {
             Button(sizeTitle) {
                 showsSizePanel.toggle()
             }
@@ -352,8 +341,8 @@ private struct ScreenshotCaptureDefaultsRows: View {
         SettingsRowDivider()
         SettingsFormRow(title: L10n.string("screenshot.selection.delay")) {
             Picker("", selection: $defaults.delaySeconds) {
-                ForEach(Self.delays, id: \.self) { delay in
-                    Text(delayTitle(delay)).tag(delay)
+                ForEach(ScreenshotSelectionToolbarView.delays, id: \.self) { delay in
+                    Text(ScreenshotSelectionToolbarView.delayTitle(for: delay)).tag(delay)
                 }
             }
             .labelsHidden()
@@ -362,9 +351,9 @@ private struct ScreenshotCaptureDefaultsRows: View {
             .accessibilityLabel(L10n.string("screenshot.selection.delay"))
         }
         SettingsRowDivider()
-        SettingsFormRow(title: L10n.string("screenshot.selection.freeze")) {
+        SettingsFormRow(title: L10n.string("settings.screenshot.freezeFrame")) {
             SettingsBooleanSwitch(
-                L10n.string("screenshot.selection.freeze"),
+                L10n.string("settings.screenshot.freezeFrame"),
                 isOn: $defaults.freezesFrame
             )
         }
@@ -407,12 +396,6 @@ private struct ScreenshotCaptureDefaultsRows: View {
 
     private var sizeTitle: String {
         ScreenshotAspectControlModel.title(for: defaults.regionConstraint)
-    }
-
-    private func delayTitle(_ value: Double) -> String {
-        value == value.rounded()
-            ? "\(Int(value))s"
-            : "\(value)s"
     }
 }
 

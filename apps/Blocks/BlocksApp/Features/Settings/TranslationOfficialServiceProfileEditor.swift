@@ -115,8 +115,7 @@ struct TranslationServiceProfileEditorSheet: View {
         if saveAndEnable {
             return L10n.format(
                 "translation.services.profile.enableDisclosure",
-                template.transmitsDataTo,
-                template.verifiedOn
+                template.transmitsDataTo
             )
         }
         if existingProfile == nil {
@@ -124,8 +123,7 @@ struct TranslationServiceProfileEditorSheet: View {
         }
         return L10n.format(
             "translation.services.profile.editDisclosure",
-            template.transmitsDataTo,
-            template.verifiedOn
+            template.transmitsDataTo
         )
     }
 
@@ -171,11 +169,20 @@ struct TranslationServiceProfileEditorSheet: View {
                     : L10n.string(
                         "translation.services.profile.editTitle"
                     ),
-            detail: L10n.string(
-                "translation.services.profile.externalDataNotice"
-            ),
             systemImage: "network"
         ) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+                SettingsInlineFeedback(
+                    kind: .information,
+                    title: costTitle,
+                    detail: "\(saveDisclosure) \(L10n.string("translation.services.profile.credential"))"
+                )
+                Link(destination: template.documentationURL) {
+                    Label(L10n.string("translation.services.profile.officialRules"), systemImage: "arrow.up.right")
+                }
+                .help(L10n.format("translation.services.profile.rulesVerifiedOn", template.verifiedOn))
+                .disabled(isSaving)
+            }
             VStack(spacing: 0) {
                 SettingsFormRow(
                     title: L10n.string(
@@ -229,27 +236,8 @@ struct TranslationServiceProfileEditorSheet: View {
                         fieldControl(field)
                     }
                 }
-
-                SettingsRowDivider()
-                SettingsActionRow(
-                    title: L10n.string(
-                        "translation.services.profile.officialRules"
-                    )
-                ) {
-                    Link(
-                        L10n.string(
-                            "translation.services.profile.officialRules"
-                        ),
-                        destination: template.documentationURL
-                    )
-                }
             }
             .disabled(isSaving)
-            SettingsInlineFeedback(
-                kind: .information,
-                title: costTitle,
-                detail: saveDisclosure
-            )
             SettingsFeedbackSlot(
                 feedback: errorMessage.map {
                     SettingsFeedbackDescriptor(
@@ -309,13 +297,7 @@ struct TranslationServiceProfileEditorSheet: View {
             case .secret:
                 VStack(alignment: .leading, spacing: 6) {
                     SecureField(
-                        existingProfile == nil
-                            ? L10n.string(
-                                "translation.services.profile.credential"
-                            )
-                            : L10n.string(
-                                "translation.services.profile.credentialKeep"
-                            ),
+                        "",
                         text: Binding(
                             get: {
                                 credentialDrafts[field.id, default: ""]
@@ -326,8 +308,11 @@ struct TranslationServiceProfileEditorSheet: View {
                                     credentialFieldIDsToDelete.remove(field.id)
                                 }
                             }
-                        )
+                        ),
+                        prompt: existingProfile == nil
+                            ? nil : Text(L10n.string("translation.services.profile.credentialKeep"))
                     )
+                    .labelsHidden()
                     if existingProfile != nil,
                        !field.required,
                        configuredCredentialIDs.contains(field.id)

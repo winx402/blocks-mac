@@ -87,8 +87,8 @@ final class ScreenshotEditorCloseConfirmationCoordinator {
         let alert = NSAlert()
         alert.messageText = L10n.string("screenshot.editor.unsaved.title")
         alert.informativeText = L10n.string("screenshot.editor.unsaved.detail")
-        alert.addButton(withTitle: L10n.string("screenshot.editor.done"))
-        alert.addButton(withTitle: L10n.string("screenshot.editor.discard"))
+        alert.addButton(withTitle: L10n.string("screenshot.editor.unsaved.complete"))
+        alert.addButton(withTitle: L10n.string("screenshot.editor.unsaved.discard"))
         alert.addButton(withTitle: L10n.string("common.cancel"))
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = L10n.string("screenshot.editor.unsaved.suppression")

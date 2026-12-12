@@ -271,4 +271,6 @@ assert_no_matches \
   'PingFangSC|Font\.custom\(' \
   "$app_root" -g '*.swift'
 
+python3 "$root/tools/verification/ui_copy_checks.py"
+
 echo "UI design-system gate passed. Canonical paths are enforced with zero legacy aliases."

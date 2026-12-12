@@ -111,7 +111,6 @@ final class ScreenshotSelectionEventView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel(L10n.string("screenshot.selection.accessibility.canvas"))
-        setAccessibilityValue(L10n.string("screenshot.selection.hint.ready"))
         setAccessibilityHelp(L10n.string("screenshot.selection.hint.ready"))
     }
 

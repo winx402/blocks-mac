@@ -29,26 +29,54 @@ struct FeedbackSettingsSection: View {
                 Button(L10n.string("feedback.refresh")) { controller.refresh() }
                     .disabled(controller.isBusy)
             }
-            SettingsRowDivider()
-            SettingsFormRow(title: L10n.string("feedback.latest.title"), detail: L10n.string("feedback.latest.detail")) {
-                Button(L10n.string("feedback.preview")) { showLatest = true }
-                    .disabled(controller.latest == nil || controller.isBusy)
+            if controller.latest != nil {
+                SettingsRowDivider()
+                SettingsFormRow(title: L10n.string("feedback.latest.title"), detail: L10n.string("feedback.latest.detail")) {
+                    Button(L10n.string("feedback.preview")) { showLatest = true }
+                        .disabled(controller.isBusy)
+                }
             }
             SettingsRowDivider()
-            SettingsFormRow(title: L10n.string("feedback.manual.title"), detail: L10n.string("feedback.manual.detail")) {
+            SettingsFormRow(title: L10n.string("feedback.manual.title")) {
                 Button(L10n.string("feedback.manual.compose")) { showComposer = true }
                     .disabled(controller.isBusy)
             }
         }
         .task { controller.refresh() }
         .sheet(item: $consentContext) { context in
-            SettingsSheetScaffold(title: L10n.string("feedback.consent.title"), detail: L10n.string("feedback.consent.public")) {
-                SettingsReadOnlyRow(title: FeedbackPolicy.repositoryURL, detail: L10n.format("feedback.consent.account", context.account.isEmpty ? L10n.string("feedback.account.none") : context.account))
-                SettingsReadOnlyRow(title: L10n.string("feedback.consent.fields.title"), detail: L10n.string("feedback.consent.fields"))
-                SettingsReadOnlyRow(title: L10n.string("feedback.consent.excludes.title"), detail: L10n.string("feedback.consent.excludes"))
-                SettingsSectionNote(text: L10n.string("feedback.consent.behavior"))
+            SettingsSheetScaffold(
+                title: L10n.string("feedback.consent.title"),
+                detail: L10n.string("feedback.consent.automaticPublic")
+            ) {
+                SettingsReadOnlyRow(
+                    title: FeedbackPolicy.repositoryURL,
+                    detail: L10n.format(
+                        "feedback.consent.account",
+                        context.account.isEmpty ? L10n.string("feedback.account.none") : context.account
+                    )
+                )
+                SettingsReadOnlyRow(
+                    title: L10n.string("feedback.consent.fields.title"),
+                    detail: L10n.string("feedback.consent.fields.summary")
+                )
+                SettingsReadOnlyRow(
+                    title: L10n.string("feedback.consent.excludes.title"),
+                    detail: L10n.string("feedback.consent.excludes")
+                )
+                SettingsReadOnlyRow(
+                    title: L10n.string("feedback.consent.behavior.title"),
+                    detail: L10n.string("feedback.consent.behavior")
+                )
+                DisclosureGroup {
+                    SettingsSectionNote(text: L10n.string("feedback.consent.fields"))
+                    SettingsSectionNote(text: L10n.string("feedback.consent.frequency"))
+                } label: {
+                    Text(L10n.string("feedback.consent.technicalDetails"))
+                }
+                .padding(.vertical, BlocksVisualTokens.Spacing.sm)
             } actions: {
-                Button(L10n.string("feedback.cancel")) { consentContext = nil }.keyboardShortcut(.cancelAction)
+                Button(L10n.string("common.cancel"), role: .cancel) { consentContext = nil }
+                    .keyboardShortcut(.cancelAction)
                 Button(L10n.string("feedback.consent.enable")) {
                     controller.setAutomatic(true, account: context.account)
                     consentContext = nil

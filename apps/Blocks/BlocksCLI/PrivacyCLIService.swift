@@ -7,14 +7,14 @@ enum PrivacyCLIService {
             return failure(
                 command: "privacy",
                 code: "unsupported_sensitive_paths",
-                message: "--include-sensitive-paths is not supported in this version.",
+                message: cliText("--include-sensitive-paths is not supported in this version.", "此版本不支持 --include-sensitive-paths。", "このバージョンは --include-sensitive-paths に対応していません。"),
                 result: ["supported": .bool(false), "mutation_performed": .bool(false)],
                 exitCode: 2
             )
         }
 
         guard let area = args.first else {
-            return failure(command: "privacy", code: "missing_privacy_command", message: "Usage: blocks privacy subjects|policy|action ...", exitCode: 2)
+            return failure(command: "privacy", code: "missing_privacy_command", message: cliUsage("blocks privacy subjects|policy|action ..."), exitCode: 2)
         }
 
         switch area {
@@ -25,13 +25,13 @@ enum PrivacyCLIService {
         case "action":
             return runAction(args: Array(args.dropFirst()))
         default:
-            return failure(command: "privacy", code: "unknown_privacy_command", message: "Unknown privacy command: \(area)", exitCode: 2)
+            return failure(command: "privacy", code: "unknown_privacy_command", message: cliText("Unknown privacy command: \(area)", "未知隐私命令：\(area)", "不明なプライバシーコマンド: \(area)"), exitCode: 2)
         }
     }
 
     private static func runSubjects(args: [String]) -> (ActionEnvelope<[String: JSONValue]>, Int32) {
         guard let subcommand = args.first else {
-            return failure(command: "privacy.subjects", code: "missing_subjects_command", message: "Usage: blocks privacy subjects list|resolve ...", exitCode: 2)
+            return failure(command: "privacy.subjects", code: "missing_subjects_command", message: cliUsage("blocks privacy subjects list|resolve ..."), exitCode: 2)
         }
         switch subcommand {
         case "list":
@@ -56,7 +56,7 @@ enum PrivacyCLIService {
                     ]
                 )
             } catch {
-                return failure(command: "privacy.subjects.list", code: "repository_unavailable", message: "Privacy policy repository is unavailable.", exitCode: 1)
+                return failure(command: "privacy.subjects.list", code: "repository_unavailable", message: cliText("Privacy policy repository is unavailable.", "无法读取隐私规则。", "プライバシールールを読み込めませんでした。"), exitCode: 1)
             }
         case "resolve":
             guard let rawType = value(after: "--type", in: args),
@@ -64,28 +64,28 @@ enum PrivacyCLIService {
                   let identifier = value(after: "--identifier", in: args),
                   !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else {
-                return failure(command: "privacy.subjects.resolve", code: "invalid_subject", message: "Resolve requires --type and --identifier.", exitCode: 2)
+                return failure(command: "privacy.subjects.resolve", code: "invalid_subject", message: cliText("Resolve requires --type and --identifier.", "resolve 需要 --type 和 --identifier。", "resolve には --type と --identifier が必要です。"), exitCode: 2)
             }
             guard let subject = explicitSubject(type: type, identifier: identifier) else {
-                return failure(command: "privacy.subjects.resolve", code: "unsupported_subject", message: "Subject type or identifier is unsupported.", exitCode: 2)
+                return failure(command: "privacy.subjects.resolve", code: "unsupported_subject", message: cliText("Subject type or identifier is unsupported.", "不支持此对象类型或标识符。", "この対象の種類または識別子には対応していません。"), exitCode: 2)
             }
             return success(
                 command: "privacy.subjects.resolve",
                 result: subjectJSON(subject, policy: nil, ambiguous: false)
             )
         default:
-            return failure(command: "privacy.subjects", code: "unknown_subjects_command", message: "Unknown subjects command: \(subcommand)", exitCode: 2)
+            return failure(command: "privacy.subjects", code: "unknown_subjects_command", message: cliText("Unknown subjects command: \(subcommand)", "未知隐私对象命令：\(subcommand)", "不明な対象コマンド: \(subcommand)"), exitCode: 2)
         }
     }
 
     private static func runPolicy(args: [String]) -> (ActionEnvelope<[String: JSONValue]>, Int32) {
         guard let subcommand = args.first else {
-            return failure(command: "privacy.policy", code: "missing_policy_command", message: "Usage: blocks privacy policy get|set ...", exitCode: 2)
+            return failure(command: "privacy.policy", code: "missing_policy_command", message: cliUsage("blocks privacy policy get|set ..."), exitCode: 2)
         }
         switch subcommand {
         case "get":
             guard let subjectRef = value(after: "--subject-ref", in: args) else {
-                return failure(command: "privacy.policy.get", code: "missing_subject_ref", message: "Policy get requires --subject-ref.", exitCode: 2)
+                return failure(command: "privacy.policy.get", code: "missing_subject_ref", message: cliText("Policy get requires --subject-ref.", "policy get 需要 --subject-ref。", "policy get には --subject-ref が必要です。"), exitCode: 2)
             }
             do {
                 let rule = try repository().rule(subjectRef: subjectRef)
@@ -98,24 +98,24 @@ enum PrivacyCLIService {
                     ]
                 )
             } catch {
-                return failure(command: "privacy.policy.get", code: "repository_unavailable", message: "Privacy policy repository is unavailable.", exitCode: 1)
+                return failure(command: "privacy.policy.get", code: "repository_unavailable", message: cliText("Privacy policy repository is unavailable.", "无法读取隐私规则。", "プライバシールールを読み込めませんでした。"), exitCode: 1)
             }
         case "set":
             guard let subjectRef = value(after: "--subject-ref", in: args),
                   let rawPolicy = value(after: "--policy", in: args),
                   let policy = PrivacyPolicyStatus(rawValue: rawPolicy)
             else {
-                return failure(command: "privacy.policy.set", code: "invalid_policy_set", message: "Policy set requires --subject-ref and --policy default|allowed|restricted.", exitCode: 2)
+                return failure(command: "privacy.policy.set", code: "invalid_policy_set", message: cliText("Policy set requires --subject-ref and --policy default|allowed|restricted.", "policy set 需要 --subject-ref 和 --policy default|allowed|restricted。", "policy set には --subject-ref と --policy default|allowed|restricted が必要です。"), exitCode: 2)
             }
             let dryRun = args.contains("--dry-run")
             let confirmed = args.contains("--confirm")
             guard dryRun || confirmed else {
-                return failure(command: "privacy.policy.set", code: "confirmation_required", message: "Policy set requires --dry-run or --confirm.", exitCode: 2)
+                return failure(command: "privacy.policy.set", code: "confirmation_required", message: cliText("Policy set requires --dry-run or --confirm.", "policy set 需要 --dry-run 或 --confirm。", "policy set には --dry-run または --confirm が必要です。"), exitCode: 2)
             }
             do {
                 let repository = try repository()
                 guard let subject = try subject(from: subjectRef, args: args, repository: repository) else {
-                    return failure(command: "privacy.policy.set", code: "invalid_subject_ref", message: "Unsupported subject-ref.", exitCode: 2)
+                    return failure(command: "privacy.policy.set", code: "invalid_subject_ref", message: cliText("Unsupported subject-ref.", "不支持此 --subject-ref。", "この --subject-ref には対応していません。"), exitCode: 2)
                 }
                 let result = try repository.applyPolicy(subject: subject, policy: policy, dryRun: dryRun)
                 return success(
@@ -130,10 +130,10 @@ enum PrivacyCLIService {
                     ]
                 )
             } catch {
-                return failure(command: "privacy.policy.set", code: "repository_unavailable", message: "Privacy policy repository is unavailable.", exitCode: 1)
+                return failure(command: "privacy.policy.set", code: "repository_unavailable", message: cliText("Privacy policy repository is unavailable.", "无法读取隐私规则。", "プライバシールールを読み込めませんでした。"), exitCode: 1)
             }
         default:
-            return failure(command: "privacy.policy", code: "unknown_policy_command", message: "Unknown policy command: \(subcommand)", exitCode: 2)
+            return failure(command: "privacy.policy", code: "unknown_policy_command", message: cliText("Unknown policy command: \(subcommand)", "未知隐私规则命令：\(subcommand)", "不明なポリシーコマンド: \(subcommand)"), exitCode: 2)
         }
     }
 
@@ -141,7 +141,7 @@ enum PrivacyCLIService {
         guard args.first == "blocked",
               let capability = value(after: "--capability", in: args)
         else {
-            return failure(command: "privacy.action", code: "missing_action_probe", message: "Usage: blocks privacy action blocked --capability <name>", exitCode: 2)
+            return failure(command: "privacy.action", code: "missing_action_probe", message: cliUsage("blocks privacy action blocked --capability <name>"), exitCode: 2)
         }
         return success(
             command: "privacy.action.blocked",
@@ -151,7 +151,9 @@ enum PrivacyCLIService {
                 "mutation_performed": .bool(false),
                 "command_execution": .bool(false),
                 "system_action_unlocked": .bool(false),
-                "reason": .string(capability == "tcc_reset" ? "tcc_reset is outside Blocks privacy policy mutation scope." : "System action is outside privacy policy mutation scope."),
+                "reason": .string(capability == "tcc_reset"
+                    ? cliText("tcc_reset is outside Blocks privacy policy mutation scope.", "Blocks 的隐私规则无法执行 tcc_reset。", "Blocks のプライバシー設定では tcc_reset を実行できません。")
+                    : cliText("System action is outside privacy policy mutation scope.", "Blocks 的隐私规则无法执行此系统操作。", "Blocks のプライバシー設定ではこのシステム操作を実行できません。")),
             ]
         )
     }

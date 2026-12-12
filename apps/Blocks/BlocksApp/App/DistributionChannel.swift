@@ -32,6 +32,10 @@ enum DistributionChannel: String, CaseIterable {
         self != .appStoreBeta
     }
 
+    var supportsInAppUpdates: Bool {
+        self == .directStable || self == .directBeta
+    }
+
     var usesSystemManagedUpdates: Bool {
         self == .appStoreBeta
     }

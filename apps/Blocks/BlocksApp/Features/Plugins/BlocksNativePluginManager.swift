@@ -590,6 +590,14 @@ final class BlocksNativePluginManager: ObservableObject {
         )
     }
 
+    /// Use the same localized identity in navigation and confirmation dialogs.
+    func localizedDisplayName(pluginID: String) -> String? {
+        guard let metadata = plugins.first(where: { $0.id == pluginID }) else { return nil }
+        return manifest(pluginID: pluginID)?.presentation?.localized(
+            fallbackName: metadata.displayName, locale: L10n.languageDisplayLocale
+        ).name ?? metadata.displayName
+    }
+
     func hookBindings(pluginID: String) async -> [BlocksPluginHookBinding] {
         guard let updateLease = applicationUpdateGate.begin() else { return [] }
         defer { updateLease.release() }

@@ -92,7 +92,7 @@ struct DeviceNearbyIntake: View {
 
     private var scanning: some View {
         HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small).accessibilityHidden(true)
             Text(L10n.string("devices.scanning")).foregroundStyle(.secondary)
         }
         .padding(.horizontal, BlocksVisualTokens.Spacing.sm)

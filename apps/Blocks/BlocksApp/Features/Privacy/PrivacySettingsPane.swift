@@ -19,24 +19,25 @@ private struct PrivacySettingsPaneContent: View {
         let visibleApps = store.visibleApps
 
         SettingsSection(title: "") {
-            SettingsActionRow(
-                title: L10n.string("privacy.capturePolicy.title"),
-                detail: store.capturePolicyAvailability == .failed
-                    ? L10n.string("privacy.capturePolicy.unavailable")
-                    : L10n.string("privacy.capturePolicy.detail")
-            ) {
-                switch store.capturePolicyAvailability {
-                case .loading:
-                    ProgressView().controlSize(.small)
-                case .failed:
-                    Button(L10n.string("privacy.rules.retry"), action: store.reloadSnapshot)
-                case .ready:
-                    Text(L10n.string("privacy.rules.ready")).foregroundStyle(.secondary)
+            switch store.capturePolicyAvailability {
+            case .loading:
+                SettingsFormRow(title: L10n.string("privacy.rules.loading")) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
                 }
+                SettingsRowDivider()
+            case .failed:
+                SettingsActionRow(
+                    title: L10n.string("privacy.capturePolicy.title"),
+                    detail: L10n.string("privacy.capturePolicy.unavailable")
+                ) {
+                    Button(L10n.string("privacy.rules.retry"), action: store.reloadSnapshot)
+                }
+                SettingsRowDivider()
+            case .ready:
+                EmptyView()
             }
 
             if let failed = store.failedMutation {
-                SettingsRowDivider()
                 SettingsActionRow(
                     title: L10n.string("privacy.rules.saveFailed"),
                     detail: L10n.format("privacy.rules.saveFailed.detail",
@@ -46,25 +47,19 @@ private struct PrivacySettingsPaneContent: View {
                     Button(L10n.string("privacy.retry")) { store.retryLastMutation(id: failed.id) }
                         .disabled(!store.canCaptureClipboard || store.pendingConfirmation != nil)
                 }
+                SettingsRowDivider()
             }
 
-            SettingsRowDivider()
-
-            SettingsFormRow(
-                title: L10n.string("privacy.search.title"),
-                detail: L10n.string("privacy.search.detail")
-            ) {
+            SettingsFormRow(title: L10n.string("privacy.search.title")) {
                 TextField(L10n.string("privacy.search.placeholder"), text: $store.searchQuery)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 220)
+                    .accessibilityLabel(L10n.string("privacy.search.title"))
             }
 
             SettingsRowDivider()
 
-            SettingsFormRow(
-                title: L10n.string("privacy.filters.title"),
-                detail: L10n.format("privacy.filters.detail", visibleApps.count, store.restrictedRuleCount)
-            ) {
+            SettingsFormRow(title: L10n.string("privacy.filters.title")) {
                 HStack(spacing: 8) {
                     Picker(L10n.string("privacy.filter.policy"), selection: $store.policyFilter) {
                         Text(L10n.string("privacy.filter.all")).tag(PrivacyPolicyStatus?.none)
@@ -86,12 +81,13 @@ private struct PrivacySettingsPaneContent: View {
         }
 
         SettingsSection(title: L10n.string("privacy.discoveredApps")) {
+            SettingsSectionNote(text: L10n.string("privacy.capturePolicy.scope"))
+            SettingsRowDivider()
             SettingsActionRow(
-                title: L10n.string("privacy.scan.title"),
-                detail: store.appScanFailed ? L10n.string("privacy.scan.failed") : nil
+                title: scanTitle
             ) {
                 if store.isScanningApps {
-                    ProgressView().controlSize(.small)
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
                 } else {
                     Button(L10n.string("privacy.refresh"), action: store.loadApps)
                 }
@@ -100,13 +96,18 @@ private struct PrivacySettingsPaneContent: View {
             if visibleApps.isEmpty {
                 if !store.isScanningApps && !store.appScanFailed {
                     SettingsRowDivider()
-                    SettingsFormRow(
-                        title: emptyTitle,
-                        detail: L10n.string("privacy.empty.noRows")
-                    ) {
-                        Image(systemName: "rectangle.stack.badge.minus")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+                    if store.apps.isEmpty {
+                        SettingsFormRow(title: L10n.string("privacy.empty.noApps")) {
+                            EmptyView()
+                        }
+                    } else {
+                        SettingsActionRow(title: L10n.string("privacy.empty.noMatches")) {
+                            Button(L10n.string("privacy.filters.clear")) {
+                                store.searchQuery = ""
+                                store.policyFilter = nil
+                                store.identityFilter = nil
+                            }
+                        }
                     }
                 }
             } else {
@@ -137,11 +138,10 @@ private struct PrivacySettingsPaneContent: View {
         }
     }
 
-
-    private var emptyTitle: String {
-        store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? L10n.string("privacy.empty.noApps")
-            : L10n.string("privacy.empty.noMatches")
+    private var scanTitle: String {
+        if store.isScanningApps { return L10n.string("privacy.scan.inProgress") }
+        if store.appScanFailed { return L10n.string("privacy.scan.failed") }
+        return L10n.string("privacy.scan.title")
     }
 }
 

@@ -1,108 +1,108 @@
 {
-  "catalog_version": "1.1.2",
+  "catalog_version": "1.1.3",
   "entries": [
     {
       "id": "com.blocks.builtin.smart-tagger",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "clipboard",
       "symbol_name": "tag.fill",
       "package_directory": "SmartTagger.blocksplugin",
-      "package_sha256": "1592648f0c78f83748e538f417fa032d88c44bfbce542c52d7994dffa6c7a11d",
+      "package_sha256": "0950475e35741a16de91190c23be747e8775e78777c79a5d5d7cc64c39a7a4b5",
       "localizations": {
-        "en": { "name": "Smart Tagger", "summary": "Tags links, code, JSON, colors, and files using local rules." },
-        "zh-Hans": { "name": "智能贴签", "summary": "使用本地规则为链接、代码、JSON、颜色和文件自动贴签。" },
-        "ja": { "name": "スマートタグ", "summary": "ローカルルールでリンク、コード、JSON、色、ファイルにタグを付けます。" }
+        "en": { "name": "Smart Tagger", "summary": "Tags links, code, JSON, colors, and files." },
+        "zh-Hans": { "name": "智能贴签", "summary": "自动给链接、代码、JSON、颜色和文件添加标签。" },
+        "ja": { "name": "スマートタグ", "summary": "リンク、コード、JSON、色、ファイルに自動でタグを付けます。" }
       }
     },
     {
       "id": "com.blocks.builtin.paste-cleaner",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "category": "clipboard",
       "symbol_name": "wand.and.stars",
       "package_directory": "PasteCleaner.blocksplugin",
-      "package_sha256": "84bcd2b3631049c38bdfd8fc1ea0c894fae19ca03389e5edd97cc5db746135ef",
+      "package_sha256": "9049e638c2913f801b40d7fce3dbee3be2acae793a74acb59e9c3d4d56819ef6",
       "localizations": {
-        "en": { "name": "Paste Cleaner", "summary": "Normalizes whitespace and line breaks before a Blocks paste." },
-        "zh-Hans": { "name": "粘贴净化", "summary": "在 Blocks 粘贴前规范空白与换行。" },
-        "ja": { "name": "ペースト整形", "summary": "Blocks の貼り付け前に空白と改行を整えます。" }
+        "en": { "name": "Paste Cleaner", "summary": "Tidies spaces and line breaks when you paste text through Blocks." },
+        "zh-Hans": { "name": "粘贴净化", "summary": "通过 Blocks 粘贴时整理文本的空白和换行。" },
+        "ja": { "name": "ペースト整形", "summary": "Blocks からテキストを貼り付ける際に、空白と改行を整えます。" }
       }
     },
     {
       "id": "com.blocks.builtin.link-organizer",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "clipboard",
       "symbol_name": "link.badge.plus",
       "package_directory": "LinkOrganizer.blocksplugin",
-      "package_sha256": "54c7103272ef31ab05c1bdf6c8b14e8ca8a152ac438456478bb0c1157e55685a",
+      "package_sha256": "4f6ad36033850e4f3e756781f4e5a7eb8cae9db3bfaf85db0c32d84ab14deb3b",
       "localizations": {
-        "en": { "name": "Link Organizer", "summary": "Removes known tracking parameters while preserving the original record." },
-        "zh-Hans": { "name": "链接整理", "summary": "粘贴时移除已知跟踪参数，并保留原始记录。" },
-        "ja": { "name": "リンク整理", "summary": "元の履歴を保持したまま既知の追跡パラメータを除去します。" }
+        "en": { "name": "Link Organizer", "summary": "Removes known tracking parameters when you paste a link through Blocks." },
+        "zh-Hans": { "name": "链接整理", "summary": "通过 Blocks 粘贴网址时移除已知的跟踪参数。" },
+        "ja": { "name": "リンク整理", "summary": "Blocks からリンクを貼り付ける際に、既知のトラッキング用パラメータを取り除きます。" }
       }
     },
     {
       "id": "com.blocks.builtin.content-radar",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "clipboard",
       "symbol_name": "scope",
       "package_directory": "ContentRadar.blocksplugin",
-      "package_sha256": "9d6f7f386c913fef2c9181353b1c8db30ea7e04adcac7ce8f7ea270e1c7e461b",
+      "package_sha256": "90981ab4c3939cb78a21b7390ce89872e14e81b431c9ccc7d4d171c5c3ec0d83",
       "localizations": {
-        "en": { "name": "Content Radar", "summary": "Recognizes JSON, UUID, JWT, Base64, hashes, and colors locally." },
-        "zh-Hans": { "name": "内容雷达", "summary": "本地识别 JSON、UUID、JWT、Base64、哈希和颜色。" },
-        "ja": { "name": "コンテンツレーダー", "summary": "JSON、UUID、JWT、Base64、ハッシュ、色をローカル解析します。" }
+        "en": { "name": "Content Radar", "summary": "Identifies JSON, UUIDs, JWTs, Base64, hashes, and colors in copied text." },
+        "zh-Hans": { "name": "内容雷达", "summary": "识别复制文本中的 JSON、UUID、JWT、Base64、哈希值和颜色。" },
+        "ja": { "name": "コンテンツレーダー", "summary": "コピーしたテキスト内の JSON、UUID、JWT、Base64、ハッシュ値、色を識別します。" }
       }
     },
     {
       "id": "com.blocks.builtin.screenshot-ocr",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "screenshot",
       "symbol_name": "text.viewfinder",
       "package_directory": "ScreenshotOCR.blocksplugin",
-      "package_sha256": "3f38fb4a4bc2c2388727b20dd0ff70ff3e0651d6dc68660d253d04a5323651d0",
+      "package_sha256": "aa6d018321178ebad4b765d6c611140105a742c3057eb24fa5508a2ddccf739e",
       "localizations": {
-        "en": { "name": "Screenshot OCR Assistant", "summary": "Runs Apple Vision OCR after screenshot output without blocking it." },
-        "zh-Hans": { "name": "截图 OCR 助手", "summary": "截图输出后异步运行 Apple Vision OCR，不阻塞输出。" },
-        "ja": { "name": "スクリーンショット OCR", "summary": "出力を妨げず Apple Vision OCR を非同期実行します。" }
+        "en": { "name": "Screenshot OCR Assistant", "summary": "Recognizes text in screenshots." },
+        "zh-Hans": { "name": "截图 OCR 助手", "summary": "识别截图中的文字。" },
+        "ja": { "name": "スクリーンショット OCR", "summary": "スクリーンショット内の文字を認識します。" }
       }
     },
     {
       "id": "com.blocks.builtin.terminology-guard",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "translation",
       "symbol_name": "text.badge.checkmark",
       "package_directory": "TerminologyGuard.blocksplugin",
-      "package_sha256": "a0da79cbb020426c3717549a007842404cb7e36bee4d53be88c8db847b3d7094",
+      "package_sha256": "da7da81dcef844347ca35b7d5a3a6521bac3e43576a7911695e0d6858a31f123",
       "localizations": {
-        "en": { "name": "Terminology Guard", "summary": "Applies your glossary before translation results are committed." },
-        "zh-Hans": { "name": "术语守卫", "summary": "在翻译结果提交前按术语表统一用词。" },
-        "ja": { "name": "用語ガード", "summary": "翻訳結果の確定前に用語集を適用します。" }
+        "en": { "name": "Terminology Guard", "summary": "Applies your glossary to translated text." },
+        "zh-Hans": { "name": "术语守卫", "summary": "按术语表统一译文用词。" },
+        "ja": { "name": "用語ガード", "summary": "翻訳文に用語集を適用します。" }
       }
     },
     {
       "id": "com.blocks.builtin.word-cards",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "productivity",
       "symbol_name": "rectangle.stack.fill",
       "package_directory": "WordCards.blocksplugin",
-      "package_sha256": "f5a5f80e624a3ac73f817d804e4484450d5f211af037ebf246f25ca183379033",
+      "package_sha256": "8c07e438e705adcf556f7f79a8dbf86ced403102a385f09d3b68202e5fee8736",
       "localizations": {
-        "en": { "name": "Word Cards", "summary": "Turns translation favorites into a local review queue." },
-        "zh-Hans": { "name": "单词卡", "summary": "将翻译收藏转换为本地复习队列。" },
-        "ja": { "name": "単語カード", "summary": "翻訳のお気に入りをローカル復習キューに変換します。" }
+        "en": { "name": "Word Cards", "summary": "Turns translation favorites into review cards." },
+        "zh-Hans": { "name": "单词卡", "summary": "把收藏的翻译做成复习卡片。" },
+        "ja": { "name": "単語カード", "summary": "お気に入りの翻訳を復習用カードにします。" }
       }
     },
     {
       "id": "com.blocks.builtin.color-collector",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "category": "productivity",
       "symbol_name": "paintpalette.fill",
       "package_directory": "ColorCollector.blocksplugin",
-      "package_sha256": "c2e60cfb91b69f29b7b77b671ff32c9564ec6ac4d5f5936a8fa3c66a91fe3b10",
+      "package_sha256": "2124a359776abf2011c06f8d93db84c14d0dbb3f823f165f18d47d90fcf9e9df",
       "localizations": {
-        "en": { "name": "Color Collector", "summary": "Collects clipboard colors and requests host-managed screenshot sampling." },
-        "zh-Hans": { "name": "颜色收藏册", "summary": "收藏剪贴板颜色，并调用宿主管理的截图取色。" },
-        "ja": { "name": "カラーパレット", "summary": "クリップボードの色を集め、ホスト管理の画面採色を使います。" }
+        "en": { "name": "Color Collector", "summary": "Collects colors from clipboard text and the screen." },
+        "zh-Hans": { "name": "颜色收藏册", "summary": "收藏剪贴板文本中的颜色，也可从屏幕取色。" },
+        "ja": { "name": "カラーパレット", "summary": "クリップボードのテキストや画面から色を集めます。" }
       }
     }
   ]

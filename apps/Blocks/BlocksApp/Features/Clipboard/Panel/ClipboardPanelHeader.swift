@@ -257,6 +257,7 @@ struct ClipboardPanelHeader: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             TextField(L10n.string("clipboard.searchPlaceholder"), text: $query)
                 .textFieldStyle(.plain)
                 .focused(searchFocused)

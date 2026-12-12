@@ -22,6 +22,7 @@ private struct AgentCLISettingsContent: View {
     @ObservedObject var cliInstaller: BlocksCLIInstallationController
     @ObservedObject var manager: ActionBrokerServiceManager
     @State private var showsUninstallConfirmation = false
+    @State private var showsModuleAccessRules = false
     @AppStorage("clipboard.agent.summaryAccess") private var clipboardAgentSummaryAccess = true
 
     var body: some View {
@@ -33,7 +34,7 @@ private struct AgentCLISettingsContent: View {
         ActionBrokerSettingsSection(manager: manager)
 
         SettingsSection(title: L10n.string("settings.agentCLI.modules.title")) {
-            SettingsSectionNote(text: L10n.string("settings.agentCLI.modules.detail"))
+            SettingsSectionNote(text: L10n.string("settings.agentCLI.modules.boundary"))
             ForEach(CLIModule.allCases, id: \.self) { module in
                 SettingsRowDivider()
                 SettingsToggleRow(
@@ -50,7 +51,14 @@ private struct AgentCLISettingsContent: View {
                 )
                 .disabled(manager.isRegisteringService)
             }
-            SettingsSectionNote(text: L10n.string("settings.agentCLI.modules.offline"))
+            SettingsRowDivider()
+            DisclosureGroup(isExpanded: $showsModuleAccessRules) {
+                SettingsSectionNote(text: L10n.string("settings.agentCLI.modules.detail"))
+            } label: {
+                Text(L10n.string("settings.agentCLI.modules.rules"))
+                    .font(.body)
+            }
+            .padding(.vertical, BlocksVisualTokens.Spacing.sm)
         }
 
         SettingsSection(
@@ -73,8 +81,9 @@ private struct AgentCLISettingsContent: View {
             title: L10n.string("settings.agentCLI.localCLI")
         ) {
             SettingsStatusRow(
-                title: L10n.string("settings.agentCLI.install.title"),
-                detail: L10n.string("settings.agentCLI.managed.detail"),
+                title: cliInstaller.commandName,
+                detail: L10n.string(manager.usesAppOwnedService
+                    ? "settings.agentCLI.managed.development" : "settings.agentCLI.managed.detail"),
                 status: cliInstaller.statusPresentation
             ) {
                 AgentCLIActionControls(
@@ -104,17 +113,19 @@ private struct AgentCLISettingsContent: View {
                 )
             }
             if let detail = cliInstaller.pathGuidanceDetail {
-                SettingsSectionNote(text: detail)
-                SettingsActionRow(title: L10n.string("settings.agentCLI.managed.pathTitle")) {
+                SettingsRowDivider()
+                SettingsActionRow(title: L10n.string("settings.agentCLI.managed.pathTitle"), detail: detail) {
                     Button(L10n.string("settings.agentCLI.managed.pathDismiss")) {
                         cliInstaller.dismissPathGuidance()
                     }
                 }
             }
             if cliInstaller.primaryAction != .chooseLocation && cliInstaller.primaryAction != .reinstall {
+                SettingsRowDivider()
                 SettingsActionRow(
                     title: L10n.string("settings.agentCLI.managed.location"),
-                    detail: cliInstaller.isInstalled ? L10n.string("settings.agentCLI.managed.locationCurrent") : nil
+                    detail: cliInstaller.isInstalled && !cliInstaller.locationSelectionNeedsUninstall
+                        ? L10n.string("settings.agentCLI.managed.locationCurrent") : nil
                 ) {
                     Button(L10n.string("settings.agentCLI.managed.chooseLocation")) {
                         cliInstaller.chooseDestinationAndInstall()
@@ -124,7 +135,7 @@ private struct AgentCLISettingsContent: View {
             }
         }
         .alert(
-            L10n.string("settings.agentCLI.uninstall.title"),
+            L10n.format("settings.agentCLI.uninstall.command", cliInstaller.commandName),
             isPresented: $showsUninstallConfirmation
         ) {
             Button(L10n.string("settings.agentCLI.uninstall.confirm"), role: .destructive) {
@@ -2014,7 +2025,7 @@ final class BlocksCLIInstallationController: ObservableObject {
     @Published private(set) var isRecovering = false
     @Published private(set) var isManagingInstallation = false
     @Published private(set) var pathGuidanceDetail: String?
-    @Published private var locationSelectionNeedsUninstall = false
+    @Published private(set) var locationSelectionNeedsUninstall = false
 
     private let defaults: UserDefaults
     private let sourceURLProvider: () -> URL?
@@ -2027,7 +2038,7 @@ final class BlocksCLIInstallationController: ObservableObject {
     private let requiresDirectoryAuthorization: Bool
     private let authorizeDirectory: @MainActor (URL) async -> URL?
     private let processPathProvider: () -> String?
-    private let commandName: String
+    let commandName: String
     private let applicationUpdateGate: ApplicationOperationAdmissionGate
     private var managedInstallationTask: Task<Void, Never>?
     private var pendingExplicitManagedInstallation = false
@@ -2312,7 +2323,7 @@ final class BlocksCLIInstallationController: ObservableObject {
         case .unavailable:
             L10n.string("settings.agentCLI.install.unavailable")
         case .notInstalled:
-            L10n.string("settings.agentCLI.install.detail")
+            L10n.format("settings.agentCLI.install.toPath", commandName)
         case .installing:
             L10n.string("settings.agentCLI.install.installing")
         case .uninstalling:
@@ -2334,7 +2345,7 @@ final class BlocksCLIInstallationController: ObservableObject {
         case .recoveryRequired:
             L10n.string("settings.agentCLI.recovery.required")
         case .installedOutdated:
-            L10n.string("settings.agentCLI.install.outdated")
+            L10n.format("settings.agentCLI.install.reinstallCommand", commandName)
         case .failed:
             L10n.string("settings.agentCLI.install.failed")
         }
@@ -2597,7 +2608,7 @@ final class BlocksCLIInstallationController: ObservableObject {
         let panel = NSSavePanel()
         manualInstallationPanel = panel
         manualPanelLease = panelLease
-        panel.title = L10n.string("settings.agentCLI.install.panelTitle")
+        panel.title = L10n.format("settings.agentCLI.install.command", commandName)
         panel.prompt = L10n.string("settings.agentCLI.install.confirmLocation")
         let recordedURL = installationRecord().map { record in
             resolveCLIRecordDestination(record, using: bookmarkAccess)?.destinationURL
@@ -3020,7 +3031,7 @@ private struct ActionBrokerSettingsSection: View {
     }
 
     var body: some View {
-        SettingsSection(title: L10n.string("settings.agentCLI.actionBroker")) {
+        SettingsSection(title: "") {
             SettingsStatusRow(
                 title: L10n.string("settings.agentCLI.actionBroker.enable"),
                 detail: L10n.string(manager.usesAppOwnedService

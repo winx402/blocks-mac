@@ -223,9 +223,8 @@ final class AppModel: ObservableObject {
         )
         resolvedPluginRuntimeCoordinator
             .configureDestructiveActionConfirmationHandler { request in
-                let pluginDisplayName = resolvedTranslationPluginManager.plugins
-                    .first(where: { $0.id == request.pluginID })?
-                    .displayName ?? request.pluginID
+                let pluginDisplayName = resolvedTranslationPluginManager
+                    .localizedDisplayName(pluginID: request.pluginID) ?? request.pluginID
                 let targetDisplayName: String
                 switch request.actionID {
                 case "clipboard.record.delete":

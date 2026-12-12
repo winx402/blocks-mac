@@ -59,12 +59,17 @@ final class TranslationPanelInteractionTests: XCTestCase {
     }
 
     func testSelectionHelperFeedbackIsScopedAndRoutesTheExplicitSetupAction() throws {
-        let helperFailures: [AXSelectionReadFailureReason] = [
-            .agentUnavailable, .agentRequiresApproval, .accessibilityPermissionDenied,
-            .agentInstallationConflict, .agentVersionOutdated, .agentConnectionFailed,
+        let completeSetup = "translation.selection.status.completeSetup"
+        let helperFailures: [(AXSelectionReadFailureReason, String)] = [
+            (.agentUnavailable, "translation.selection.status.connectHelper"),
+            (.agentRequiresApproval, completeSetup),
+            (.accessibilityPermissionDenied, "translation.selection.status.openPermission"),
+            (.agentInstallationConflict, completeSetup),
+            (.agentVersionOutdated, completeSetup),
+            (.agentConnectionFailed, completeSetup),
         ]
         var openedSetup = 0
-        for (index, reason) in helperFailures.enumerated() {
+        for (index, (reason, actionTitleKey)) in helperFailures.enumerated() {
             let descriptor = try XCTUnwrap(TranslationPanelSelectionFeedback.descriptor(
                 for: reason, detail: "Synthetic helper detail", deduplicationKey: "selection-test",
                 openSetup: { openedSetup += 1 }
@@ -72,9 +77,9 @@ final class TranslationPanelInteractionTests: XCTestCase {
             XCTAssertEqual(descriptor.level, .info)
             XCTAssertEqual(descriptor.dismissPolicy, .manual)
             XCTAssertNotEqual(descriptor.title, L10n.string("translation.panel.operationFailed"))
-            XCTAssertTrue(try XCTUnwrap(descriptor.detail).contains("Synthetic helper detail"))
+            XCTAssertEqual(descriptor.detail, "Synthetic helper detail")
             let action = try XCTUnwrap(descriptor.action)
-            XCTAssertEqual(action.title, L10n.string("translation.selection.status.completeSetup"))
+            XCTAssertEqual(action.title, L10n.string(actionTitleKey))
             XCTAssertEqual(openedSetup, index)
             action.handler()
         }

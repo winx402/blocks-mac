@@ -530,6 +530,7 @@ final class BlocksNativePluginJavaScriptRunner: @unchecked Sendable {
               configuration: __blocksInvocation.configuration,
               kind: __blocksInvocation.kind,
               input: __blocksInvocation.input,
+              \(request.uiLanguage.map { "uiLanguage: \(Self.javaScriptStringLiteral($0.rawValue))," } ?? "")
             })
           );
           if (result && typeof result.then === "function") {

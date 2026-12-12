@@ -7,6 +7,7 @@ This guards behavioral compatibility, not reproduction of Xcode 27's crash.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -103,6 +104,7 @@ def main() -> None:
         "import Darwin\nimport Foundation",
         (CORE / "ActionRegistry.swift").read_text().split("public struct ActionDescriptor:", 1)[0],
         (CORE / "ActionEnvelope.swift").read_text(),
+        (ROOT / "apps/Blocks/BlocksCLI/CLILocalization.swift").read_text(),
         section(source, "struct CLIExecutionOutput {", "// List output is"),
         section(source, "struct ScreenshotCLIParseError:", "private func optionValue("),
         section(source, "private enum OutputDestinationKind {", "func emitActionFailure<Result:"),
@@ -143,7 +145,10 @@ def main() -> None:
                 target.write_bytes(b"original")
                 output.symlink_to(target)
             action_id = "blocks.screenshot." + action
-            result = subprocess.run([str(binary), scenario, str(output), action_id], capture_output=True)
+            result = subprocess.run(
+                [str(binary), scenario, str(output), action_id], capture_output=True,
+                env={**os.environ, "LC_ALL": "C"},
+            )
             status, error = scenarios[scenario]
             assert result.returncode == status, (scenario, result.returncode, result.stderr)
             if scenario == "encoding-failure":

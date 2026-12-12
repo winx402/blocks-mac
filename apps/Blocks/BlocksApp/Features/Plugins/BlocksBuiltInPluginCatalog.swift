@@ -34,7 +34,7 @@ struct BlocksBuiltInPluginCatalogEntry:
         case packageSHA256 = "package_sha256"
     }
 
-    func localized(locale: Locale = .current) -> BlocksBuiltInPluginLocalization {
+    func localized(locale: Locale = L10n.languageDisplayLocale) -> BlocksBuiltInPluginLocalization {
         let identifier = locale.identifier.replacingOccurrences(of: "_", with: "-")
         if let exact = localizations[identifier] { return exact }
         if let language = locale.language.languageCode?.identifier,

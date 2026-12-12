@@ -1107,25 +1107,42 @@ public struct BlocksPluginRuntimeInvocation: Codable, Equatable, Sendable {
     }
 }
 
+public enum BlocksPluginUILanguage: String, Codable, CaseIterable, Sendable {
+    case zhHans = "zh-Hans"
+    case english = "en"
+    case japanese = "ja"
+
+    public init(locale: Locale) {
+        switch locale.language.languageCode?.identifier {
+        case "zh": self = .zhHans
+        case "ja": self = .japanese
+        default: self = .english
+        }
+    }
+}
+
 public struct BlocksPluginRunnerRequest: Codable, Equatable, Sendable {
     public let protocolVersion: Int
     public let manifest: BlocksNativePluginManifest
     public let entrySource: String
     public let invocation: BlocksPluginRuntimeInvocation
     public let executionTimeLimitSeconds: Double
+    public let uiLanguage: BlocksPluginUILanguage?
 
     public init(
         protocolVersion: Int = BlocksNativePluginXPC.protocolVersion,
         manifest: BlocksNativePluginManifest,
         entrySource: String,
         invocation: BlocksPluginRuntimeInvocation,
-        executionTimeLimitSeconds: Double
+        executionTimeLimitSeconds: Double,
+        uiLanguage: BlocksPluginUILanguage? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.manifest = manifest
         self.entrySource = entrySource
         self.invocation = invocation
         self.executionTimeLimitSeconds = executionTimeLimitSeconds
+        self.uiLanguage = uiLanguage
     }
 }
 

@@ -126,15 +126,13 @@ final class SettingsNavigationInteractionTests: XCTestCase {
     func testHistoryPreservesIndependentScrollDraftAndFocusState() {
         let store = SettingsRouteStateStore()
         store.recordSectionSelection(.providers)
-        let provider = store.secondaryRouteBinding(for: .providers, default: "overview")
-        provider.wrappedValue = "details"
         store.scrollOffsetBinding(for: .providers).wrappedValue = 183
         store.recordFocusTarget("model", for: .providers, routeToken: "details")
         let draft = ProviderDetailsRouteDraft(apiBaseURLDraft: "https://example.test", accountAliasDraft: "alias", modelNameDraft: "unsaved-model", baseURLValidationFailed: false)
         store.updateProviderDetailsDraft(draft, for: "details")
         store.recordSectionSelection(.settings)
         XCTAssertEqual(store.navigate(backward: true), .providers)
-        XCTAssertEqual(provider.wrappedValue, "details")
+        XCTAssertEqual(store.location(for: .providers).routeToken, "details")
         XCTAssertEqual(store.scrollOffsetBinding(for: .providers).wrappedValue, 183)
         XCTAssertEqual(store.providerDetailsDraft(for: "details"), draft)
         XCTAssertEqual(store.focusRestorationRequest?.target, "model")

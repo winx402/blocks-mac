@@ -7,6 +7,7 @@ struct DataAuditSettingsPane: View {
     @EnvironmentObject private var providerStore: ProviderStore
     @EnvironmentObject private var permissionStore: PermissionStore
     @State private var showsClearAuditConfirmation = false
+    @State private var showsDiagnosticEventScope = false
     @State private var isRecoveringClipboardStorage = false
     @State private var clipboardRecoveryStatus: SettingsRowStatus?
     @State private var diagnosticsExportStatus: SettingsRowStatus?
@@ -27,7 +28,10 @@ struct DataAuditSettingsPane: View {
         if clipboardStore.requiresRestartToOpenRepository {
             return L10n.string("settings.dataAudit.clipboardStorage.openFailed")
         }
-        return repositoryStateSummary.state == .normal ? nil : repositoryStateSummary.detail
+        if repositoryStateSummary.state == .unavailable {
+            return repositoryStateSummary.detail
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -39,28 +43,18 @@ struct DataAuditSettingsPane: View {
                 title: L10n.string("settings.providerAuditSummary"),
                 detail: L10n.string("settings.dataAudit.detail")
             ) {
-                Text(L10n.format("settings.providerAuditCount", providerStore.providerAuditEvents.count))
-                    .font(.caption.monospacedDigit())
+                Text(providerStore.providerAuditEvents.isEmpty
+                    ? L10n.string("settings.providerAuditEmpty")
+                    : L10n.format("settings.providerAuditCount", providerStore.providerAuditEvents.count))
+                    .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            if providerStore.providerAuditEvents.isEmpty {
+            ForEach(Array(providerStore.providerAuditEvents.prefix(6))) { event in
                 SettingsRowDivider()
-                SettingsFormRow(
-                    title: L10n.string("settings.providerAuditEmpty")
-                ) {
-                    Image(systemName: "tray")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            } else {
-                SettingsRowDivider()
-                ForEach(Array(providerStore.providerAuditEvents.prefix(6))) { event in
-                    ProviderAuditRow(event: event)
-                    if event.id != providerStore.providerAuditEvents.prefix(6).last?.id {
-                        SettingsRowDivider()
-                    }
-                }
+                ProviderAuditRow(event: event)
             }
         }
 
@@ -68,8 +62,7 @@ struct DataAuditSettingsPane: View {
             title: L10n.string("settings.dataAudit.localData")
         ) {
             SettingsFormRow(
-                title: L10n.string("settings.dataAudit.clipboardIndex"),
-                detail: L10n.string("settings.dataAudit.clipboardIndexDetail")
+                title: L10n.string("settings.dataAudit.clipboardIndex")
             ) {
                 Text("\(clipboardStore.records.count)")
                     .fontDesign(.monospaced)
@@ -78,10 +71,9 @@ struct DataAuditSettingsPane: View {
 
             SettingsRowDivider()
 
-            SettingsStatusRow(
+            SettingsFormRow(
                 title: L10n.string("settings.clipboardStorage"),
-                detail: clipboardStorageDetail,
-                status: clipboardRecoveryStatus
+                detail: clipboardStorageDetail
             ) {
                 if isRecoveringClipboardStorage {
                     ProgressView().controlSize(.small)
@@ -98,29 +90,59 @@ struct DataAuditSettingsPane: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let clipboardRecoveryStatus {
+                SettingsRowDivider()
+                DataAuditFeedbackRow(status: clipboardRecoveryStatus)
+            }
         }
 
         SettingsSection(
             title: L10n.string("diagnostics.export.section")
         ) {
-            SettingsStatusRow(
+            SettingsFormRow(
                 title: L10n.string("diagnostics.export.title"),
-                detail: L10n.string("diagnostics.export.detail"),
-                status: diagnosticsExportStatus
+                detail: L10n.string("diagnostics.export.detail")
             ) {
                 Button(L10n.string("diagnostics.export.button")) {
                     exportDiagnostics()
                 }
                 .disabled(isExportingDiagnostics)
             }
+
+            SettingsRowDivider()
+            SettingsReadOnlyRow(
+                title: L10n.string("diagnostics.export.includes.title"),
+                detail: L10n.string("diagnostics.export.includes"),
+                minHeight: 0
+            )
+            SettingsReadOnlyRow(
+                title: L10n.string("diagnostics.export.excludes.title"),
+                detail: L10n.string("diagnostics.export.excludes"),
+                minHeight: 0
+            )
+            SettingsReadOnlyRow(
+                title: L10n.string("diagnostics.export.restart.title"),
+                detail: L10n.string("diagnostics.export.restart"),
+                minHeight: 0
+            )
+
+            DisclosureGroup(isExpanded: $showsDiagnosticEventScope) {
+                SettingsSectionNote(text: L10n.string("diagnostics.export.eventScope.detail"))
+            } label: {
+                Text(L10n.string("diagnostics.export.eventScope.title"))
+                    .font(.body)
+            }
+            .padding(.vertical, BlocksVisualTokens.Spacing.sm)
+
+            if let diagnosticsExportStatus {
+                SettingsRowDivider()
+                DataAuditFeedbackRow(status: diagnosticsExportStatus)
+            }
         }
         SettingsSection(title: L10n.string("settings.dangerZone")) {
             SettingsDangerRow(
-                title: L10n.string("settings.providerAuditClear"),
-                detail: L10n.format(
-                    "settings.providerAuditClearConfirmMessage",
-                    providerStore.providerAuditEvents.count
-                ),
+                title: L10n.string("settings.providerAuditClearConfirmAction"),
+                detail: L10n.string("settings.providerAuditClearDetail"),
                 actionTitle: L10n.string("settings.providerAuditClear"),
                 action: { showsClearAuditConfirmation = true }
             )
@@ -147,7 +169,6 @@ struct DataAuditSettingsPane: View {
 
     private func exportDiagnostics() {
         guard !isExportingDiagnostics else { return }
-        diagnosticsExportStatus = nil
         let panel = NSSavePanel()
         panel.title = L10n.string("diagnostics.export.panelTitle")
         panel.nameFieldStringValue = DiagnosticsExportService.suggestedFilename
@@ -237,6 +258,24 @@ struct DataAuditSettingsPane: View {
 
 }
 
+private struct DataAuditFeedbackRow: View {
+    let status: SettingsRowStatus
+
+    var body: some View {
+        Label {
+            Text(status.message)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: status.kind.systemImage)
+                .foregroundStyle(status.kind == .information ? Color.secondary : status.kind.color)
+                .accessibilityHidden(true)
+        }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, BlocksVisualTokens.Spacing.sm)
+    }
+}
+
 struct ProviderAuditRow: View {
     let event: ProviderAuditEvent
     @State private var showsTechnicalDetails = false
@@ -269,7 +308,7 @@ struct ProviderAuditRow: View {
 
             if showsTechnicalDetails {
                 VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
-                    LabeledContent(L10n.string("settings.providerAuditConfirmation")) {
+                    LabeledContent(L10n.string(event.errorCode == nil ? "settings.providerAuditConfirmation" : "providerAudit.errorCode")) {
                         Text(presentation.technicalDetail)
                             .fontDesign(.monospaced)
                     }

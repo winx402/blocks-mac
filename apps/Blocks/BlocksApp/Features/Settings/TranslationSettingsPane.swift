@@ -450,25 +450,16 @@ enum TranslationServiceSettingsDetail {
         isEnabled: Bool,
         enabledServiceIDs: [String]
     ) -> String {
-        let status = L10n.string(
-            "translation.service.availability.\(service.availability.rawValue)"
-        )
         let kind = L10n.string(
             "translation.service.kind.\(service.kind.rawValue)"
         )
-        if isEnabled,
-           let order = enabledServiceIDs.firstIndex(of: service.id) {
-            return L10n.format(
-                "translation.services.rowDetail",
-                kind,
-                status,
-                String(order + 1)
-            )
+        let summary = service.availability == .available
+            ? kind
+            : "\(kind) · \(L10n.string("translation.service.availability.\(service.availability.rawValue)"))"
+        if isEnabled, let order = enabledServiceIDs.firstIndex(of: service.id) {
+            return L10n.format("translation.services.rowDetail", summary, String(order + 1))
         }
-        guard service.availability == .available else {
-            return "\(kind) · \(status)"
-        }
-        return "\(kind) · \(status)"
+        return summary
     }
 }
 
@@ -630,8 +621,6 @@ struct TranslationSettingsPane: View {
             languageResourceSummarySection
             if DistributionChannel.current.supportsSelectionHelper {
                 selectionHelperSection
-            } else {
-                selectionHelperUnavailableSection
             }
             compatibilitySelectionSummarySection
             ocrSection
@@ -691,12 +680,15 @@ struct TranslationSettingsPane: View {
                             profile.serviceID
                         )
                         if shouldEnable && !isEnabled {
-                            serviceProfileFeedbacks[profile.id] = .warning(
-                                L10n.string("translation.services.profile.savedEnableFailed")
+                            serviceProfileFeedbacks[profile.id] = TranslationPluginFeedback(
+                                kind: .warning,
+                                title: L10n.string("translation.services.profile.savedEnableFailed"),
+                                detail: ""
                             )
                         } else {
                             serviceProfileFeedbacks[profile.id] = .success(
-                                L10n.string(isEnabled
+                                "",
+                                title: L10n.string(isEnabled
                                     ? "translation.services.profile.enabledNotValidated"
                                     : "translation.services.profile.savedNotValidated"
                                 )
@@ -720,8 +712,9 @@ struct TranslationSettingsPane: View {
     private var contentWithServiceProfileDialog: some View {
         contentWithServiceSheets
             .confirmationDialog(
-                L10n.string(
-                    "translation.services.profile.deleteConfirmation"
+                L10n.format(
+                    "translation.services.profile.deleteConfirmation",
+                    serviceProfilePendingDeletion?.displayName ?? ""
                 ),
                 isPresented: Binding(
                     get: { serviceProfilePendingDeletion != nil },
@@ -748,14 +741,17 @@ struct TranslationSettingsPane: View {
                     serviceProfilePendingDeletion = nil
                 }
             } message: {
-                Text(serviceProfilePendingDeletion?.displayName ?? "")
+                Text(L10n.string("translation.services.profile.deleteConfirmation.detail"))
             }
     }
 
     private var contentWithProfileTestConfirmation: some View {
         contentWithServiceProfileDialog
             .confirmationDialog(
-                L10n.string("translation.services.profile.test"),
+                L10n.format(
+                    "translation.services.profile.testConfirmation",
+                    serviceProfilePendingTest?.displayName ?? ""
+                ),
                 isPresented: Binding(
                     get: { serviceProfilePendingTest != nil },
                     set: { if !$0 { serviceProfilePendingTest = nil } }
@@ -867,7 +863,7 @@ struct TranslationSettingsPane: View {
             if enabledServicesInResultOrder.isEmpty {
                 SettingsInlineFeedback(
                     kind: .warning,
-                    title: L10n.string("translation.services.noneEnabled"),
+                    title: L10n.string("translation.service.noneEnabled"),
                     detail: L10n.string(
                         "translation.services.noneEnabledDetail"
                     )
@@ -1290,11 +1286,25 @@ struct TranslationSettingsPane: View {
         .accessibilitySortPriority(Double(catalogServices.count - index))
         if let profile,
            let feedback = serviceProfileFeedbacks[profile.id] {
-            SettingsInlineFeedback(
-                kind: feedback.kind,
-                title: feedback.title,
-                detail: feedback.detail
-            )
+            if feedback.detail.isEmpty {
+                Label {
+                    Text(feedback.title)
+                } icon: {
+                    Image(systemName: feedback.kind.systemImage)
+                        .foregroundStyle(feedback.kind.color)
+                        .accessibilityHidden(true)
+                }
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, BlocksVisualTokens.Spacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                SettingsInlineFeedback(
+                    kind: feedback.kind,
+                    title: feedback.title,
+                    detail: feedback.detail
+                )
+            }
         } else if let feedback =
                     communityServiceFeedbacks[service.id] {
             SettingsInlineFeedback(
@@ -1438,11 +1448,7 @@ struct TranslationSettingsPane: View {
     }
 
     private var languageResourceSection: some View {
-        SettingsSection(
-            title: L10n.string(
-                "translation.languageResources.title"
-            )
-        ) {
+        SettingsSection(title: "") {
             if languagePackPairs.isEmpty {
                 SettingsInlineFeedback(
                     kind: .information,
@@ -1473,12 +1479,7 @@ struct TranslationSettingsPane: View {
             SettingsRowDivider()
 
             SettingsActionRow(
-                title: L10n.string(
-                    "translation.languageResources.system.title"
-                ),
-                detail: L10n.string(
-                    "translation.languageResources.systemAvailability.detail"
-                )
+                title: L10n.string("translation.languageResources.system.title")
             ) {
                 Button(
                     L10n.string(
@@ -1492,12 +1493,7 @@ struct TranslationSettingsPane: View {
             SettingsRowDivider()
 
             SettingsActionRow(
-                title: L10n.string(
-                    "translation.dictionary.title"
-                ),
-                detail: L10n.string(
-                    "translation.dictionary.detail"
-                )
+                title: L10n.string("translation.dictionary.title")
             ) {
                 Button(
                     L10n.string(
@@ -1511,16 +1507,14 @@ struct TranslationSettingsPane: View {
     }
 
     private var languageResourceSummarySection: some View {
-        SettingsSection(
-            title: L10n.string("translation.languageResources.title")
-        ) {
+        SettingsSection(title: "") {
             SettingsNavigationRow(
                 title: L10n.string("translation.languageResources.title"),
-                detail: L10n.string("translation.languageResources.systemAvailability.detail"),
                 value: String(languagePackPairs.count)
             ) {
                 route = .languageResources
             }
+            .accessibilityHeading(.h2)
             .id(SettingsSecondaryRouteAnchor.translationLanguageResources)
         }
     }
@@ -1539,6 +1533,8 @@ struct TranslationSettingsPane: View {
             ) {
                 selectionHelperStatusActions
             }
+            .help(selectionHelperReadyDetail ?? selectionHelperStateDetail)
+            .accessibilityHint(selectionHelperReadyDetail ?? "")
 
             SettingsRowDivider()
 
@@ -1558,13 +1554,15 @@ struct TranslationSettingsPane: View {
                 .foregroundStyle(.secondary)
             }
 
-            SettingsRowDivider()
-            SettingsFormRow(
-                title: L10n.string("translation.selectionHelper.loginStartup"),
-                detail: L10n.string("translation.selectionHelper.loginStartup.detail")
-            ) {
-                Button(L10n.string("translation.selectionHelper.open")) {
-                    selectionHelperController.openHelper()
+            if selectionHelperController.state != .notInstalled {
+                SettingsRowDivider()
+                SettingsFormRow(
+                    title: L10n.string("translation.selectionHelper.loginStartup"),
+                    detail: L10n.string("translation.selectionHelper.loginStartup.detail")
+                ) {
+                    Button(L10n.string("translation.selectionHelper.open")) {
+                        selectionHelperController.openHelper()
+                    }
                 }
             }
 
@@ -1598,21 +1596,8 @@ struct TranslationSettingsPane: View {
         return controller
     }
 
-    private var selectionHelperUnavailableSection: some View {
-        SettingsSection(
-            title: L10n.string("translation.selectionHelper.title")
-        ) {
-            SettingsReadOnlyRow(
-                title: L10n.string("release.storeCapability.title"),
-                detail: L10n.string("release.storeCapability.selectionHelper")
-            )
-        }
-    }
-
     private var compatibilitySelectionSummarySection: some View {
-        SettingsSection(
-            title: L10n.string("translation.selection.compatibility.title")
-        ) {
+        SettingsSection(title: "") {
             SettingsNavigationRow(
                 title: L10n.string("translation.selection.compatibility.title"),
                 detail: L10n.string("translation.selection.compatibility.detail"),
@@ -1620,6 +1605,7 @@ struct TranslationSettingsPane: View {
             ) {
                 route = .compatibilitySelection
             }
+            .accessibilityHeading(.h2)
             .id(SettingsSecondaryRouteAnchor.translationCompatibility)
         }
     }
@@ -1629,9 +1615,7 @@ struct TranslationSettingsPane: View {
     }
 
     private var compatibilitySelectionSection: some View {
-        SettingsSection(
-            title: L10n.string("translation.selection.compatibility.title")
-        ) {
+        SettingsSection(title: "") {
             if compatibilitySelectionBundleIDs.isEmpty {
                 SettingsStateView(
                     kind: .empty,
@@ -1674,17 +1658,9 @@ struct TranslationSettingsPane: View {
     private var selectionHelperStatusActions: some View {
         switch selectionHelperController.state {
         case .checking, .connecting:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(
-                    L10n.string(
-                        "translation.selectionHelper.connecting"
-                    )
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityLabel(selectionHelperStateDetail)
         case .notInstalled:
             Button(
                 L10n.string(
@@ -1697,7 +1673,7 @@ struct TranslationSettingsPane: View {
             HStack(spacing: 8) {
                 Button(
                     L10n.string(
-                        "translation.selectionHelper.setup.action"
+                        "translation.selectionHelper.setup.connect"
                     )
                 ) {
                     selectionHelperSetupPresented = true
@@ -1721,13 +1697,13 @@ struct TranslationSettingsPane: View {
         case .notPaired:
             Button(
                 L10n.string(
-                    "translation.selectionHelper.setup.action"
+                    "translation.selectionHelper.setup.connect"
                 )
             ) {
                 selectionHelperSetupPresented = true
             }
         case .missingAccessibilityPermission:
-            Button(L10n.string("translation.selectionHelper.setup.action")) {
+            Button(L10n.string("translation.selectionHelper.permissionSettings")) {
                 selectionHelperSetupPresented = true
             }
         case .ready:
@@ -1759,7 +1735,7 @@ struct TranslationSettingsPane: View {
         case .connectionFailed:
             Button(
                 L10n.string(
-                    "translation.selectionHelper.setup.action"
+                    "translation.selectionHelper.connectionDetails"
                 )
             ) {
                 selectionHelperSetupPresented = true
@@ -1784,11 +1760,8 @@ struct TranslationSettingsPane: View {
             suffix = "connecting"
         case .missingAccessibilityPermission:
             suffix = "missingPermission"
-        case let .ready(version):
-            return L10n.format(
-                "translation.selectionHelper.state.ready",
-                version
-            )
+        case .ready:
+            suffix = "connected"
         case .versionOutdated:
             suffix = "outdated"
         case .connectionFailed:
@@ -1797,6 +1770,11 @@ struct TranslationSettingsPane: View {
         return L10n.string(
             "translation.selectionHelper.state.\(suffix)"
         )
+    }
+
+    private var selectionHelperReadyDetail: String? {
+        guard case let .ready(version) = selectionHelperController.state else { return nil }
+        return L10n.format("translation.selectionHelper.state.ready", version)
     }
 
     private func refreshCompatibilitySelectionAuthorizations() {
@@ -1876,8 +1854,7 @@ struct TranslationSettingsPane: View {
             title: L10n.string("translation.ocr.title")
         ) {
             SettingsFormRow(
-                title: L10n.string("translation.ocr.defaultService"),
-                detail: defaultOCRServiceDetail
+                title: L10n.string("translation.ocr.defaultService")
             ) {
                 Picker(
                     L10n.string("translation.ocr.defaultService"),
@@ -2031,14 +2008,6 @@ struct TranslationSettingsPane: View {
             return L10n.string("translation.error.pluginNotApproved")
         }
         return L10n.string("translation.plugin.runtimeUnavailable")
-    }
-
-    private var defaultOCRServiceDetail: String {
-        if selectedOCRPluginIsUnavailable {
-            return unavailableOCRSelectionDetail
-        }
-        return selectedOCRPlugin?.displayName
-            ?? L10n.string("translation.ocr.appleVision")
     }
 
     private var languageOptions: [TranslationLanguageTag] {
@@ -2269,11 +2238,7 @@ struct TranslationSettingsPane: View {
                 ? "translation.services.profile.validated"
                 : "translation.services.profile.notValidated"
         )
-        let recipient = L10n.format(
-            "translation.services.profile.dataRecipient",
-            template.transmitsDataTo,
-            template.verifiedOn
-        )
+        let recipient = L10n.format("translation.services.profile.dataRecipient", template.transmitsDataTo)
         return [base, costs, validation, recipient]
             .joined(separator: " · ")
     }
@@ -2378,14 +2343,8 @@ struct TranslationSettingsPane: View {
     private func languagePackDetail(
         _ pair: AppleTranslationLanguagePair
     ) -> String? {
-        switch languagePackController.states[pair] {
-        case let .failed(message):
-            return message
-        case .downloadable:
-            return languagePackStateTitle(.downloadable)
-        default:
-            return nil
-        }
+        guard case let .failed(message) = languagePackController.states[pair] else { return nil }
+        return message
     }
 
     private func languagePackStateTitle(
@@ -2441,8 +2400,10 @@ struct TranslationSettingsPane: View {
         _ profile: TranslationServiceProfile
     ) {
         guard serviceProfileTestingIDs.insert(profile.id).inserted else { return }
-        serviceProfileFeedbacks[profile.id] = .warning(
-            L10n.string("translation.services.profile.testing")
+        serviceProfileFeedbacks[profile.id] = TranslationPluginFeedback(
+            kind: .information,
+            title: L10n.string("translation.services.profile.testing"),
+            detail: ""
         )
         Task {
             defer { serviceProfileTestingIDs.remove(profile.id) }
@@ -2451,7 +2412,8 @@ struct TranslationSettingsPane: View {
                     .testServiceProfile(profile)
                 guard translationStore.serviceProfiles.contains(profile) else { return }
                 serviceProfileFeedbacks[profile.id] = .success(
-                    L10n.string(
+                    "",
+                    title: L10n.string(
                         "translation.services.profile.testSucceeded"
                     )
                 )

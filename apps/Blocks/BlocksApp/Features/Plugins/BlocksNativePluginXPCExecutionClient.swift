@@ -137,20 +137,6 @@ final class BlocksNativePluginXPCExecutionClient:
             throw BlocksNativePluginExecutionError.capabilityUnavailable
         }
         let executionLimit = min(max(requestedTimeout, 0.05), 60)
-        let request = BlocksPluginRunnerRequest(
-            manifest: package.manifest,
-            entrySource: package.entrySource,
-            invocation: invocation,
-            executionTimeLimitSeconds: executionLimit
-        )
-        let requestData = try JSONEncoder().encode(request)
-        guard requestData.count <= 10 * 1_048_576 else {
-            throw BlocksNativePluginExecutionError.executionFailed(
-                code: "request_too_large",
-                message: "The plugin runner request is too large."
-            )
-        }
-
         let connection = connectionFactory()
         let sendableConnection = SendablePluginXPCConnection(connection)
         connection.remoteObjectInterface = NSXPCInterface(
@@ -217,6 +203,25 @@ final class BlocksNativePluginXPCExecutionClient:
             platformInvocation: invocation
         )
         try Task.checkCancellation()
+        // The authoritative metadata ties this package hash to its verified catalog install.
+        let uiLanguage: BlocksPluginUILanguage? = currentMetadata.installationOrigin == .builtIn
+            && currentMetadata.builtInCatalogVersion != nil
+            ? BlocksPluginUILanguage(locale: L10n.languageDisplayLocale)
+            : nil
+        let request = BlocksPluginRunnerRequest(
+            manifest: package.manifest,
+            entrySource: package.entrySource,
+            invocation: invocation,
+            executionTimeLimitSeconds: executionLimit,
+            uiLanguage: uiLanguage
+        )
+        let requestData = try JSONEncoder().encode(request)
+        guard requestData.count <= 10 * 1_048_576 else {
+            throw BlocksNativePluginExecutionError.executionFailed(
+                code: "request_too_large",
+                message: "The plugin runner request is too large."
+            )
+        }
         let approvedMethods = Set(
             currentMetadata.approvedPermissions.compactMap { token -> BlocksNativePluginHTTPMethod? in
                 guard token.hasPrefix("method:") else { return nil }

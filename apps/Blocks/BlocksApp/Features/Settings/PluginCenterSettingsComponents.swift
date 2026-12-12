@@ -50,7 +50,8 @@ enum PluginCenterCatalogPolicy {
     static func visibleEntries(
         _ entries: [BlocksBuiltInPluginCatalogEntry],
         installedPluginIDs: Set<String>,
-        query: String
+        query: String,
+        locale: Locale = L10n.languageDisplayLocale
     ) -> [BlocksBuiltInPluginCatalogEntry] {
         let normalizedQuery = query.trimmingCharacters(
             in: .whitespacesAndNewlines
@@ -59,14 +60,10 @@ enum PluginCenterCatalogPolicy {
             guard !installedPluginIDs.contains(entry.id) else {
                 return false
             }
-            let localization = entry.localized()
+            let localization = entry.localized(locale: locale)
             return normalizedQuery.isEmpty
-                || localization.name.localizedCaseInsensitiveContains(
-                    normalizedQuery
-                )
-                || localization.summary.localizedCaseInsensitiveContains(
-                    normalizedQuery
-                )
+                || localization.name.range(of: normalizedQuery, options: .caseInsensitive, locale: locale) != nil
+                || localization.summary.range(of: normalizedQuery, options: .caseInsensitive, locale: locale) != nil
         }
     }
 }
@@ -128,10 +125,11 @@ struct PluginCenterActivityRow: View {
                     : nil,
                 status: SettingsRowStatus(
                     kind: activityFeedbackKind(activity.state),
-                    message: activity.occurredAt.formatted(
+                    message: activity.occurredAt.formatted(Date.FormatStyle(
                         date: .abbreviated,
-                        time: .shortened
-                    )
+                        time: .shortened,
+                        locale: L10n.languageDisplayLocale
+                    ))
                 )
             ) {
                 if activity.state == .failed || plugin.safetyDisabled {
@@ -145,7 +143,7 @@ struct PluginCenterActivityRow: View {
         } else {
             SettingsReadOnlyRow(
                 title: L10n.string("plugin.center.activity.notRun"),
-                detail: L10n.string("plugin.center.activity.notRun.detail")
+                detail: nil
             )
         }
     }

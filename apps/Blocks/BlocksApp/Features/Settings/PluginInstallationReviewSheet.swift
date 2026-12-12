@@ -13,38 +13,15 @@ struct PluginInstallationReviewSheet: View {
             manifest: pending.manifest
         )
         let presentation = pending.manifest.presentation?.localized(
-            fallbackName: pending.confirmation.displayName
-        ) ?? .init(
-            name: pending.confirmation.displayName,
-            summary: L10n.string("plugin.center.presentation.summary.fallback"),
-            purpose: L10n.string("plugin.center.presentation.purpose.fallback"),
-            trigger: L10n.string("plugin.center.presentation.trigger.fallback"),
-            dataUsage: L10n.string("plugin.center.presentation.data.fallback")
+            fallbackName: pending.confirmation.displayName,
+            locale: L10n.languageDisplayLocale
         )
         SettingsSheetScaffold(
             title: L10n.string("plugin.center.install"),
-            detail: presentation.name ?? pending.confirmation.displayName,
+            detail: presentation?.name ?? pending.confirmation.displayName,
             preferredHeight: 560
         ) {
             VStack(alignment: .leading, spacing: 16) {
-                reviewText(
-                    L10n.string("plugin.center.whatItDoes.purpose"),
-                    presentation.purpose
-                )
-                reviewText(
-                    L10n.string("plugin.center.whatItDoes.when"),
-                    presentation.trigger
-                )
-                reviewText(
-                    L10n.string("plugin.center.data.access"),
-                    presentation.dataUsage
-                )
-                if !presentation.examples.isEmpty {
-                    reviewText(
-                        L10n.string("plugin.center.whatItDoes.examples"),
-                        presentation.examples.joined(separator: "\n")
-                    )
-                }
                 if pending.installationOrigin == .builtIn {
                     reviewNotice(
                         kind: .information,
@@ -69,37 +46,22 @@ struct PluginInstallationReviewSheet: View {
                         )
                     )
                 }
-                if !pending.confirmation.networkDomains.isEmpty {
+                if !pending.confirmation.dataPermissions.isEmpty {
                     reviewText(
-                        L10n.string("plugin.center.review.networkDomains"),
-                        pending.confirmation.networkDomains.joined(separator: "\n")
+                        L10n.string("plugin.center.review.dataPermissions"),
+                        pending.confirmation.dataPermissions
+                            .map(dataPermissionDescription(_:))
+                            .joined(separator: "\n")
                     )
+                }
+                if !pending.confirmation.networkDomains.isEmpty {
                     reviewNotice(
                         kind: .warning,
                         symbol: "network",
-                        title: L10n.string(
-                            "plugin.center.review.networkDomains"
-                        ),
-                        text: L10n.string(
-                            "plugin.center.review.network.notice"
-                        )
-                    )
-                }
-                if !pending.confirmation.networkMethods.isEmpty {
-                    reviewText(
-                        L10n.string("plugin.center.review.networkMethods"),
-                        pending.confirmation.networkMethods
-                            .map(\.rawValue)
-                            .joined(separator: ", ")
-                    )
-                }
-                if !pending.confirmation.networkDomains.isEmpty {
-                    reviewText(
-                        L10n.string(
-                            "plugin.center.review.networkRequestBodyLimit"
-                        ),
-                        networkRequestBodyLimitText(
-                            pending.confirmation.networkMaximumRequestBytes
+                        title: L10n.string("plugin.center.review.networkDomains"),
+                        text: L10n.format(
+                            "plugin.center.review.network.destinations",
+                            pending.confirmation.networkDomains.joined(separator: "\n")
                         )
                     )
                 }
@@ -108,16 +70,6 @@ struct PluginInstallationReviewSheet: View {
                         L10n.string("plugin.center.review.secrets"),
                         (disclosure.secrets.map(secretDisclosureText(_:))
                             + [L10n.string("plugin.center.review.secrets.detail")])
-                            .joined(separator: "\n")
-                    )
-                }
-                if !pending.confirmation.dataPermissions.isEmpty {
-                    reviewText(
-                        L10n.string(
-                            "plugin.center.review.dataPermissions"
-                        ),
-                        pending.confirmation.dataPermissions
-                            .map(dataPermissionDescription(_:))
                             .joined(separator: "\n")
                     )
                 }
@@ -197,7 +149,7 @@ struct PluginInstallationReviewSheet: View {
                         sharedStateDisclosureText(
                             disclosure,
                             currentPluginName:
-                                presentation.name
+                                presentation?.name
                                 ?? pending.confirmation.displayName
                         )
                     )
@@ -213,13 +165,56 @@ struct PluginInstallationReviewSheet: View {
                         )
                     )
                 }
-                SettingsInlineFeedback(
-                    kind: .information,
-                    title: L10n.string("plugin.center.install"),
-                    detail: L10n.string(
-                        "plugin.center.install.review.detail"
-                    )
-                )
+                Text(L10n.string("plugin.center.install.review.detail"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !pending.confirmation.networkDomains.isEmpty
+                    || !pending.confirmation.networkMethods.isEmpty {
+                    DisclosureGroup {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !pending.confirmation.networkMethods.isEmpty {
+                                reviewText(
+                                    L10n.string("plugin.center.review.networkMethods"),
+                                    pending.confirmation.networkMethods
+                                        .map(\.rawValue)
+                                        .joined(separator: ", ")
+                                )
+                            }
+                            if !pending.confirmation.networkDomains.isEmpty {
+                                reviewText(
+                                    L10n.string("plugin.center.review.networkRequestBodyLimit"),
+                                    networkRequestBodyLimitText(
+                                        pending.confirmation.networkMaximumRequestBytes
+                                    )
+                                )
+                            }
+                        }
+                        .padding(.vertical, BlocksVisualTokens.Spacing.sm)
+                    } label: {
+                        Text(L10n.string("plugin.center.review.networkDetails"))
+                    }
+                }
+                if let presentation {
+                    if !presentation.purpose.isEmpty {
+                        reviewText(
+                            L10n.string("plugin.center.whatItDoes.purpose"),
+                            presentation.purpose
+                        )
+                    }
+                    if !presentation.trigger.isEmpty {
+                        reviewText(
+                            L10n.string("plugin.center.whatItDoes.when"),
+                            presentation.trigger
+                        )
+                    }
+                    if !presentation.dataUsage.isEmpty {
+                        reviewText(
+                            L10n.string("plugin.center.data.access"),
+                            presentation.dataUsage
+                        )
+                    }
+                }
             }
         } actions: {
             Button(L10n.string("common.cancel"), action: cancel)
@@ -270,7 +265,9 @@ struct PluginInstallationReviewSheet: View {
                 if let title {
                     Text(title).font(.headline).accessibilityHeading(.h2)
                 }
-                Text(text).font(.callout)
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .contain)

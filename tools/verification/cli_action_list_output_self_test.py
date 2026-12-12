@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -41,6 +42,10 @@ def main() -> None:
     ])
     fixture = r'''
 let scenario = CommandLine.arguments[1]
+precondition(CLILanguage.resolve(environment: [:], preferredLanguages: ["zh-Hant-TW"]) == .chinese)
+precondition(CLILanguage.resolve(environment: [:], preferredLanguages: ["ja-JP"]) == .japanese)
+precondition(CLILanguage.resolve(environment: [:], preferredLanguages: ["fr-FR", "ja-JP"]) == .english)
+precondition(CLILanguage.resolve(environment: [:], preferredLanguages: []) == .english)
 @inline(never)
 func liveActionList() -> CLIActionListResponse {
     if scenario == "empty" { return .init() }
@@ -48,8 +53,10 @@ func liveActionList() -> CLIActionListResponse {
         return .init(actions: [ActionDescriptor(actionID: BlocksAction.clipboardManage.actionID,
             protocolVersion: 1, requestType: "FixtureInput", resultType: "FixtureResult", risk: "synthetic")])
     }
-    return .init(error: ActionBrokerError(category: .availability, code: scenario,
-        message: "Synthetic denied access", retryable: false, details: ["explicit_enable_required": .bool(true)]))
+    let hostError = scenario == "known_module_disabled"
+    return .init(error: ActionBrokerError(category: .availability, code: hostError ? "module_disabled" : scenario,
+        message: hostError ? "Enable this CLI module in Blocks settings." : "Synthetic denied access",
+        retryable: false, details: ["explicit_enable_required": .bool(true)]))
 }
 '''
     cases = ["empty", "success", "local_identity_unavailable", "broker_unavailable", "upgrade_required", "invalid_broker_response", "broker_response_timeout"]
@@ -61,7 +68,8 @@ func liveActionList() -> CLIActionListResponse {
                         "-module-name", "ListFixtureCore", str(core), "-o", str(root / "libListFixtureCore.dylib"),
                         "-emit-module-path", str(root / "ListFixtureCore.swiftmodule")], check=True)
         swift = root / "main.swift"
-        swift.write_text("import Foundation\nimport Darwin\nimport ListFixtureCore\n" + helpers + fixture + dispatch)
+        localization = (ROOT / "apps/Blocks/BlocksCLI/CLILocalization.swift").read_text()
+        swift.write_text("import Foundation\nimport Darwin\nimport ListFixtureCore\n" + localization + helpers + fixture + dispatch)
         binary = root / "fixture"
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-O", "-I", raw, "-L", raw,
                         "-lListFixtureCore", "-Xlinker", "-rpath", "-Xlinker", raw,
@@ -80,7 +88,28 @@ func liveActionList() -> CLIActionListResponse {
                 assert value["error"]["code"] == case, value
                 assert value["error"]["details"] == {"explicit_enable_required": True}, value
             assert result.stdout.endswith(b"\n")
-        print(f"CLI list output checks passed ({len(cases)} separate-module -O cases; no XPC).")
+        for locale, message in (
+            ("en_US", "Enable this CLI module in Blocks settings."),
+            ("zh_CN", "请在 Blocks 设置中启用此 CLI 模块。"),
+            ("ja_JP", "Blocks の設定でこの CLI モジュールを有効にしてください。"),
+        ):
+            for case, expected in (("known_module_disabled", message), ("module_disabled", "Synthetic denied access")):
+                result = subprocess.run(
+                    [str(binary), case], capture_output=True, timeout=5,
+                    env={**os.environ, "LC_ALL": locale},
+                )
+                assert result.returncode == 1 and not result.stderr, (locale, case, result)
+                assert json.loads(result.stdout) == {
+                    "actions": [],
+                    "error": {
+                        "category": "availability",
+                        "code": "module_disabled",
+                        "details": {"explicit_enable_required": True},
+                        "message": expected,
+                        "retryable": False,
+                    },
+                }, (locale, case, result.stdout)
+        print(f"CLI list output checks passed ({len(cases) + 6} separate-module -O cases; no XPC).")
     if options.cli:
         result = subprocess.run([str(options.cli.resolve()), "list"], capture_output=True, timeout=20)
         assert result.returncode in (0, 1), ("real CLI", result.returncode, result.stderr)

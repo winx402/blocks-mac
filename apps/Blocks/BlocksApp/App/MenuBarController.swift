@@ -63,19 +63,26 @@ final class MenuBarController: NSObject, ObservableObject, NSMenuDelegate {
         let paused = appModel.clipboardStore.recorderPaused
         let updates = AppUpdateCoordinator.shared
 
-        add(.screenshot, L10n.string("menu.screenshot"), "camera.viewfinder", to: menu)
-        add(.clipboard, L10n.string("menu.clipboard"), "doc.on.clipboard", to: menu)
-        add(.devices, L10n.string("devices.section.title"), "desktopcomputer", to: menu)
-        add(.translation, L10n.string("menu.translation"), "character.book.closed", to: menu)
+        add(.screenshot, L10n.string("menu.screenshot"), category: .screenshot, to: menu)
+        add(.clipboard, L10n.string("menu.clipboard"), category: .clipboardSettings, to: menu)
+        add(.devices, L10n.string("devices.section.title"), category: .devices, to: menu)
+        add(.translation, L10n.string("menu.translation"), category: .translationSettings, to: menu)
         add(.translationScreenshot, L10n.string("translation.screenshot.menu"), "viewfinder", to: menu)
         menu.addItem(.separator())
         add(.toggleRecorder, L10n.string(paused ? "clipboard.resumeRecorder" : "menu.pauseRecorder"),
             paused ? "play.circle" : "pause.circle", to: menu)
         add(.showMainWindow, L10n.string("menu.recentStatus"), "list.bullet.rectangle", to: menu)
-        add(.settings, L10n.string("menu.settings"), "gearshape", to: menu)
+        add(.settings, L10n.string("menu.settings"), category: .settings, to: menu)
         menu.addItem(.separator())
-        add(.checkForUpdates, updates.checkButtonTitle, "arrow.triangle.2.circlepath", to: menu).toolTip = updates.statusText
+        if DistributionChannel.current.supportsInAppUpdates {
+            add(.checkForUpdates, updates.checkButtonTitle, "arrow.triangle.2.circlepath", to: menu).toolTip = updates.statusText
+        }
         add(.quit, L10n.string("menu.quit"), nil, to: menu, key: "q")
+    }
+
+    private func add(_ command: Command, _ title: String, category: AppSection, to menu: NSMenu) {
+        let item = add(command, title, nil, to: menu)
+        item.image = SettingsCategoryArtwork.image(for: category, size: BlocksVisualTokens.SettingsNavigation.iconSide)
     }
 
     @discardableResult

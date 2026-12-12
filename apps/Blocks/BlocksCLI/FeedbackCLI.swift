@@ -8,7 +8,11 @@ blocks feedback list
 blocks feedback preview (--latest | --id UUID)
 blocks feedback submit (--latest | --id UUID) --confirm
 blocks feedback create --title TITLE --body-file PATH (--dry-run | --confirm)
-All output is JSON. Preview/dry-run does not transmit content. Issues are public at https://github.com/winx402/blocks-mac and use your existing gh account. No app or broker is required.
+\(cliText(
+    "Output is JSON. Preview and --dry-run send nothing. Submission creates a public issue at https://github.com/winx402/blocks-mac using your existing gh account. The app and broker are optional.",
+    "输出为 JSON。预览和 --dry-run 不会发送内容。提交会用当前 gh 账号在 https://github.com/winx402/blocks-mac 创建公开 Issue。无需启动应用或操作代理。",
+    "出力は JSON です。プレビューと --dry-run では内容を送信しません。送信すると現在の gh アカウントで https://github.com/winx402/blocks-mac に公開 Issue を作成します。アプリやブローカーの起動は不要です。"
+))
 """
 
 enum FeedbackCLI {
@@ -54,7 +58,7 @@ enum FeedbackCLI {
                     ["invalid_arguments", "confirmation_required", "credential_detected", "invalid_content"].contains(error.code) ? 2 : 1)
         } catch {
             return (ActionEnvelope(ok: false, action: action, result: [:],
-                                   error: ActionError(code: "feedback_unavailable", message: "Feedback is unavailable; no credentials or raw diagnostics are included.")), 1)
+                                   error: ActionError(code: "feedback_unavailable", message: cliText("Feedback is unavailable. Try again later.", "反馈暂不可用，请稍后重试。", "しばらくしてから再試行してください。"))), 1)
         }
     }
 
@@ -112,13 +116,23 @@ enum FeedbackCLI {
     }
     private static func message(_ code: String) -> String {
         switch code {
-        case "confirmation_required": return "This creates a public GitHub issue. Preview first, then supply --confirm."
-        case "credential_detected": return "Explicit credential content was detected; remove it before previewing or submitting."
-        case "gh_missing": return "Install GitHub CLI yourself if you want to submit; Blocks does not install or log in automatically."
-        case "authentication_required": return "An authenticated github.com gh account is required. Run gh auth status yourself."
-        case "submission_unknown": return "The previous submission outcome is unknown. Existing issues were checked or will be checked before any retry; no blind resubmission is made."
-        case "account_changed": return "The gh account changed. Automatic submission is paused until you consent again."
-        default: return "Feedback request could not complete (\(code))."
+        case "confirmation_required": return cliText("This creates a public GitHub issue. Preview first, then supply --confirm.", "此操作会创建公开的 GitHub Issue。请先预览，再加上 --confirm。", "公開 GitHub Issue を作成します。プレビューを確認してから --confirm を指定してください。")
+        case "credential_detected": return cliText("Explicit credential content was detected; remove it before previewing or submitting.", "检测到凭证。请删除后再预览或提交。", "認証情報が含まれています。削除してからプレビューまたは送信してください。")
+        case "gh_missing": return cliText("Install GitHub CLI and sign in before submitting.", "请先安装 GitHub CLI 并登录，再提交。", "送信するには、GitHub CLI をインストールしてログインしてください。")
+        case "authentication_required": return cliText("Check your GitHub sign-in with gh auth status.", "需要通过 gh 登录 github.com。请运行 gh auth status 检查。", "gh で github.com にログインしてください。状態は gh auth status で確認できます。")
+        case "submission_unknown": return cliText("Submission unconfirmed. Retrying checks for an existing issue first.", "上次提交结果未知。重试前会检查是否已创建 Issue。", "前回の送信結果は不明です。再試行の前に既存の Issue を確認します。")
+        case "account_changed": return cliText("The gh account changed. Automatic submission is paused until you consent again.", "gh 账号已变更。再次授权前，自动提交已暂停。", "gh のアカウントが変更されました。再度許可するまで自動送信は停止します。")
+        case "invalid_arguments": return cliText("Check the arguments with blocks feedback --help.", "请用 blocks feedback --help 查看参数。", "blocks feedback --help で引数を確認してください。")
+        case "invalid_content": return cliText("Check the title (required, up to 256 bytes) and body (up to 60,000 UTF-8 bytes).", "请检查标题（必填，最多 256 字节）和正文（UTF-8，最多 60,000 字节）。", "タイトルは必須で 256 バイト以内、本文は UTF-8 で 60,000 バイト以内です。")
+        case "body_file_unavailable": return cliText("Check the file passed to --body-file.", "请检查 --body-file 指定的文件。", "--body-file で指定したファイルを確認してください。")
+        case "report_not_found": return cliText("Report not found. Run blocks feedback list.", "找不到报告，请运行 blocks feedback list。", "レポートが見つかりません。blocks feedback list を実行してください。")
+        case "submission_busy": return cliText("Another submission is in progress. Try again later.", "另一份反馈正在提交，请稍后重试。", "別の送信中です。しばらくしてから再試行してください。")
+        case "reconciliation_unavailable": return cliText("Can’t check the previous submission. Try again later.", "暂时无法核实上次提交结果，请稍后重试。", "前回の送信結果を確認できません。後で再試行してください。")
+        case "store_invalid", "store_unsafe", "store_unavailable":
+            return cliText("Can’t safely access local feedback records. Check storage.", "无法安全访问本地反馈记录，请检查存储状态。", "フィードバック記録にアクセスできません。保存先を確認してください。")
+        case "gh_timeout", "gh_failed", "gh_unavailable", "gh_response_too_large":
+            return cliText("GitHub CLI failed. Check connectivity and gh auth status.", "GitHub CLI 请求失败，请检查网络和 gh auth status。", "GitHub CLI が失敗しました。接続と gh auth status を確認してください。")
+        default: return cliText("Feedback request failed. Try again later.", "反馈请求未完成，请稍后重试。", "フィードバックの処理に失敗しました。後で再試行してください。")
         }
     }
 }

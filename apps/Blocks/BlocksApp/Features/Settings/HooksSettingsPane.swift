@@ -171,7 +171,8 @@ struct HooksSettingsPane: View {
                     return nil
                 }
                 let localized = manifest.presentation?.localized(
-                    fallbackName: manifest.displayName
+                    fallbackName: manifest.displayName,
+                    locale: L10n.languageDisplayLocale
                 )
                 return (
                     metadata.id,
@@ -214,15 +215,24 @@ struct HooksSettingsPane: View {
                 PluginCenterSafeModeRow(runtime: pluginRuntime)
             }
 
-            installedPluginsSection
-            builtInPluginsSection
+            if !filteredInstalledPlugins.isEmpty { installedPluginsSection }
+            if !filteredBuiltInEntries.isEmpty {
+                builtInPluginsSection
+            } else if filteredInstalledPlugins.isEmpty {
+                SettingsSection(title: "") {
+                    compactEmptyRow(L10n.string(
+                        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? "plugin.center.builtIn.none" : "plugin.center.noMatches"
+                    ))
+                }
+            }
 
             if DistributionChannel.current.supportsExternalPlugins {
                 SettingsSection(
                     title: L10n.string("plugin.center.external.title")
                 ) {
                     SettingsFormRow(
-                        title: L10n.string("plugin.center.install"),
+                        title: L10n.string("plugin.center.external.package"),
                         detail: L10n.string("plugin.center.external.detail")
                     ) {
                         Button(L10n.string("plugin.center.install")) {
@@ -233,17 +243,6 @@ struct HooksSettingsPane: View {
                                 || !pluginManager.isReadyForMutations
                         )
                     }
-                }
-            } else {
-                SettingsSection(
-                    title: L10n.string("plugin.center.external.title")
-                ) {
-                    SettingsReadOnlyRow(
-                        title: L10n.string("release.storeCapability.title"),
-                        detail: L10n.string(
-                            "release.storeCapability.externalPlugins"
-                        )
-                    )
                 }
             }
 
@@ -261,18 +260,14 @@ struct HooksSettingsPane: View {
 
     private var pluginCatalogToolbar: some View {
         HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-            pluginSearchField
-                .frame(minWidth: 220, maxWidth: .infinity)
+            SettingsDirectorySearchField(
+                prompt: L10n.string("plugin.center.search.placeholder"),
+                text: $searchText,
+                accessibilityID: "plugin.center.search"
+            )
+            .frame(maxWidth: .infinity)
             pluginRefreshButton
         }
-    }
-
-    private var pluginSearchField: some View {
-        TextField(
-            L10n.string("plugin.center.search.placeholder"),
-            text: $searchText
-        )
-        .textFieldStyle(.roundedBorder)
     }
 
     private var pluginRefreshButton: some View {
@@ -300,12 +295,14 @@ struct HooksSettingsPane: View {
     }
 
     private var filteredInstalledPlugins: [BlocksNativePluginMetadata] {
-        pluginManager.plugins.filter { plugin in
-            let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            return query.isEmpty
-                || pluginDisplayName(plugin)
-                    .localizedCaseInsensitiveContains(query)
-                || plugin.id.localizedCaseInsensitiveContains(query)
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return pluginManager.plugins }
+        return pluginManager.plugins.filter { plugin in
+            let presentation = pluginPresentation(plugin)
+            let searchFields = [presentation.name ?? plugin.displayName, presentation.summary, plugin.id]
+            return searchFields.contains {
+                $0.range(of: query, options: .caseInsensitive, locale: L10n.languageDisplayLocale) != nil
+            }
         }
     }
 
@@ -335,18 +332,12 @@ struct HooksSettingsPane: View {
         SettingsSection(
             title: L10n.string("plugin.center.installed.title")
         ) {
-            if pluginManager.plugins.isEmpty {
-                compactEmptyRow(L10n.string("plugin.center.installed.firstUse"))
-            } else if filteredInstalledPlugins.isEmpty {
-                compactEmptyRow(L10n.string("plugin.center.installed.empty"))
-            } else {
-                ForEach(
-                    Array(filteredInstalledPlugins.enumerated()),
-                    id: \.element.id
-                ) { index, plugin in
-                    if index > 0 { SettingsRowDivider() }
-                    pluginRow(plugin)
-                }
+            ForEach(
+                Array(filteredInstalledPlugins.enumerated()),
+                id: \.element.id
+            ) { index, plugin in
+                if index > 0 { SettingsRowDivider() }
+                pluginRow(plugin)
             }
         }
     }
@@ -356,28 +347,24 @@ struct HooksSettingsPane: View {
         SettingsSection(
             title: L10n.string("plugin.center.builtIn.title")
         ) {
-            if filteredBuiltInEntries.isEmpty {
-                compactEmptyRow(L10n.string("plugin.center.builtIn.empty"))
-            } else {
-                ForEach(
-                    Array(groupedBuiltInEntries.enumerated()),
-                    id: \.element.category
-                ) { groupIndex, group in
-                    if groupIndex > 0 { SettingsRowDivider() }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(group.category.localizedTitle)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .textCase(.uppercase)
-                            .padding(.top, groupIndex == 0 ? 4 : 12)
-                            .padding(.bottom, 4)
-                        ForEach(
-                            Array(group.entries.enumerated()),
-                            id: \.element.id
-                        ) { index, entry in
-                            if index > 0 { SettingsRowDivider() }
-                            builtInRow(entry)
-                        }
+            ForEach(
+                Array(groupedBuiltInEntries.enumerated()),
+                id: \.element.category
+            ) { groupIndex, group in
+                if groupIndex > 0 { SettingsRowDivider() }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(group.category.localizedTitle)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                        .padding(.top, groupIndex == 0 ? 4 : 12)
+                        .padding(.bottom, 4)
+                    ForEach(
+                        Array(group.entries.enumerated()),
+                        id: \.element.id
+                    ) { index, entry in
+                        if index > 0 { SettingsRowDivider() }
+                        builtInRow(entry)
                     }
                 }
             }
@@ -392,7 +379,8 @@ struct HooksSettingsPane: View {
     }
 
     private func pluginRow(_ plugin: BlocksNativePluginMetadata) -> some View {
-        HStack(spacing: 12) {
+        let summary = pluginPresentation(plugin).summary
+        return HStack(spacing: 12) {
             BlocksInteractiveRowButton(action: {
                 route = .installed(plugin.id)
             }) {
@@ -407,10 +395,12 @@ struct HooksSettingsPane: View {
                         Text(pluginDisplayName(plugin))
                             .font(.body.weight(.medium))
                             .foregroundStyle(.primary)
-                        Text(pluginSummary(plugin))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                        if !summary.isEmpty {
+                            Text(summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
                     }
                     Spacer(minLength: 16)
                 }
@@ -518,35 +508,13 @@ struct HooksSettingsPane: View {
             }
         }
 
-        SettingsSection(
-            title: L10n.string("plugin.center.whatItDoes.title")
-        ) {
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.whatItDoes.purpose"),
-                detail: presentation.purpose
-            )
-            SettingsRowDivider()
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.whatItDoes.when"),
-                detail: presentation.trigger
-            )
-            if !presentation.examples.isEmpty {
-                SettingsRowDivider()
-                SettingsReadOnlyRow(
-                    title: L10n.string("plugin.center.whatItDoes.examples"),
-                    detail: presentation.examples.joined(separator: "\n")
-                )
-            }
-        }
+        pluginDescription(presentation)
 
         if !(manifest?.configurationFields.isEmpty ?? true) {
             SettingsSection(
                 title: L10n.string("plugin.center.settings.title")
             ) {
-                SettingsFormRow(
-                    title: L10n.string("plugin.center.settings.rules"),
-                    detail: L10n.string("plugin.center.settings.rules.detail")
-                ) {
+                SettingsFormRow(title: L10n.string("plugin.center.configuration.fields")) {
                     Button(L10n.string("plugin.center.configuration.edit")) {
                         configurationEditor = plugin
                     }
@@ -597,14 +565,7 @@ struct HooksSettingsPane: View {
             )
         }
 
-        SettingsSection(
-            title: L10n.string("plugin.center.data.title")
-        ) {
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.data.access"),
-                detail: presentation.dataUsage
-            )
-        }
+        pluginDataUsage(presentation)
 
         SettingsSection(title: L10n.string("plugin.center.management.title")) {
             SettingsDangerRow(
@@ -656,35 +617,9 @@ struct HooksSettingsPane: View {
             }
         }
 
-        SettingsSection(
-            title: L10n.string("plugin.center.whatItDoes.title")
-        ) {
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.whatItDoes.purpose"),
-                detail: presentation.purpose
-            )
-            SettingsRowDivider()
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.whatItDoes.when"),
-                detail: presentation.trigger
-            )
-            if !presentation.examples.isEmpty {
-                SettingsRowDivider()
-                SettingsReadOnlyRow(
-                    title: L10n.string("plugin.center.whatItDoes.examples"),
-                    detail: presentation.examples.joined(separator: "\n")
-                )
-            }
-        }
+        pluginDescription(presentation)
 
-        SettingsSection(
-            title: L10n.string("plugin.center.data.title")
-        ) {
-            SettingsReadOnlyRow(
-                title: L10n.string("plugin.center.data.access"),
-                detail: presentation.dataUsage
-            )
-        }
+        pluginDataUsage(presentation)
 
         SettingsFeedbackSlot(
             feedback: errorMessage.map {
@@ -695,6 +630,37 @@ struct HooksSettingsPane: View {
                 )
             }
         )
+    }
+
+    @ViewBuilder
+    private func pluginDescription(
+        _ presentation: BlocksNativePluginPresentationLocalization
+    ) -> some View {
+        let rows = [
+            ("plugin.center.whatItDoes.purpose", presentation.purpose),
+            ("plugin.center.whatItDoes.when", presentation.trigger),
+            ("plugin.center.whatItDoes.examples", presentation.examples.joined(separator: "\n")),
+        ].filter { !$0.1.isEmpty }
+        if !rows.isEmpty {
+            SettingsSection(title: L10n.string("plugin.center.whatItDoes.title")) {
+                ForEach(rows.indices, id: \.self) { index in
+                    if index > 0 { SettingsRowDivider() }
+                    let (titleKey, detail) = rows[index]
+                    SettingsReadOnlyRow(title: L10n.string(titleKey), detail: detail)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pluginDataUsage(
+        _ presentation: BlocksNativePluginPresentationLocalization
+    ) -> some View {
+        if !presentation.dataUsage.isEmpty {
+            SettingsSection(title: L10n.string("plugin.center.data.title")) {
+                SettingsSectionNote(text: presentation.dataUsage)
+            }
+        }
     }
 
     private func pluginSymbolName(
@@ -714,17 +680,14 @@ struct HooksSettingsPane: View {
         pluginPresentation(plugin).name ?? plugin.displayName
     }
 
-    private func pluginSummary(
-        _ plugin: BlocksNativePluginMetadata
-    ) -> String {
-        pluginPresentation(plugin).summary
-    }
-
     private func pluginPresentation(
         _ plugin: BlocksNativePluginMetadata
     ) -> BlocksNativePluginPresentationLocalization {
         if let presentation = pluginManager.manifest(pluginID: plugin.id)?
-            .presentation?.localized(fallbackName: plugin.displayName) {
+            .presentation?.localized(
+                fallbackName: plugin.displayName,
+                locale: L10n.languageDisplayLocale
+            ) {
             return presentation
         }
         if let catalog = builtInCatalog?.document.entries.first(where: {
@@ -733,17 +696,17 @@ struct HooksSettingsPane: View {
             return .init(
                 name: catalog.name,
                 summary: catalog.summary,
-                purpose: catalog.summary,
-                trigger: L10n.string("plugin.center.presentation.trigger.fallback"),
-                dataUsage: L10n.string("plugin.center.presentation.data.fallback")
+                purpose: "",
+                trigger: "",
+                dataUsage: ""
             )
         }
         return .init(
             name: plugin.displayName,
-            summary: L10n.string("plugin.center.presentation.summary.fallback"),
-            purpose: L10n.string("plugin.center.presentation.purpose.fallback"),
-            trigger: L10n.string("plugin.center.presentation.trigger.fallback"),
-            dataUsage: L10n.string("plugin.center.presentation.data.fallback")
+            summary: "",
+            purpose: "",
+            trigger: "",
+            dataUsage: ""
         )
     }
 
@@ -757,9 +720,9 @@ struct HooksSettingsPane: View {
         return .init(
             name: localization.name,
             summary: localization.summary,
-            purpose: localization.summary,
-            trigger: L10n.string("plugin.center.presentation.trigger.fallback"),
-            dataUsage: L10n.string("plugin.center.builtIn.localOnly.detail")
+            purpose: "",
+            trigger: "",
+            dataUsage: ""
         )
     }
 
@@ -767,7 +730,7 @@ struct HooksSettingsPane: View {
         guard builtInPresentations.isEmpty, let builtInCatalog else { return }
         let loaded = await builtInPresentationLoader.load(
             catalog: builtInCatalog,
-            localeIdentifier: Locale.current.identifier
+            localeIdentifier: L10n.languageDisplayLocale.identifier
         )
         guard !Task.isCancelled else { return }
         builtInPresentations = loaded

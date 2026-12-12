@@ -41,9 +41,7 @@ struct PermissionSettingsPane: View {
 
     @ViewBuilder
     private var content: some View {
-        SettingsSection(
-            title: L10n.string("settings.permissionsPrivacy")
-        ) {
+        SettingsSection(title: "") {
             PermissionDiagnosticRow(
                 diagnostic: permissionStore.permissionSnapshot.screenRecording,
                 requestAction: appModel.requestScreenRecordingPermissionAssist,
@@ -67,79 +65,79 @@ struct PermissionSettingsPane: View {
                 requestAction: { permissionStore.requestInputMonitoringPermissionAssist() },
                 recoveryAction: { beginRecovery(.inputMonitoring) }
             )
-            SettingsRowDivider()
-            SettingsActionRow(
-                title: L10n.string("settings.permissionRefresh"),
-                detail: nil
-            ) {
-                Button {
-                    appModel.refreshPermissionState()
-                } label: {
-                    Label(
-                        L10n.string("settings.permissionRefresh"),
-                        systemImage: "arrow.clockwise"
-                    )
-                }
-            }
         }
 
-        SettingsSection(title: L10n.string("settings.permissionHelp")) {
-            DisclosureGroup(isExpanded: $permissionHelpExpanded) {
-                VStack(spacing: 0) {
-                    SettingsActionRow(
-                        title: L10n.string("settings.permissionShowInFinder"),
-                        detail: L10n.string("settings.permissionDrag.detail")
-                    ) {
-                        Button {
-                            appModel.revealCurrentAppInFinder()
-                        } label: {
-                            Label(
-                                L10n.string("settings.permissionShowInFinder"),
-                                systemImage: "folder"
-                            )
-                        }
-                    }
-
-                    SettingsRowDivider()
-                    PermissionDragDropCard()
-
-                    SettingsRowDivider()
-                    DisclosureGroup(isExpanded: $diagnosticsExpanded) {
-                        VStack(spacing: BlocksVisualTokens.Spacing.md) {
-                            PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.screenRecording)
-                            Divider()
-                            PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.accessibility)
-                            Divider()
-                            PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.inputMonitoring)
-                            Divider()
-                            LabeledContent("CGPreflightPostEventAccess") {
-                                Text(permissionStore.permissionSnapshot.postEventAccessGranted.map(String.init) ?? "—")
-                            }
-                            LabeledContent(L10n.string("settings.permissionRecovery.sample")) {
-                                Text(permissionStore.permissionSnapshot.capturedAt, style: .time)
-                            }
-                            LabeledContent("PID") {
-                                Text(permissionStore.permissionSnapshot.sampledProcessID.map(String.init) ?? "—")
-                            }
-                        }
-                        .padding(.vertical, BlocksVisualTokens.Spacing.sm)
-                    } label: {
-                        Label(
-                            L10n.string("settings.permissionDiagnostics.disclosure"),
-                            systemImage: "stethoscope"
-                        )
-                        .font(.subheadline.weight(.medium))
-                    }
-                    .padding(.vertical, SettingsLayout.rowVerticalPadding)
-                }
+        HStack(spacing: SettingsLayout.rowSpacing) {
+            Button {
+                permissionHelpExpanded.toggle()
             } label: {
                 Label(
                     L10n.string("settings.permissionHelpDisclosure"),
-                    systemImage: "questionmark.circle"
+                    systemImage: permissionHelpExpanded ? "chevron.down" : "chevron.right"
                 )
-                .font(.subheadline.weight(.medium))
             }
-            .padding(.vertical, SettingsLayout.rowVerticalPadding)
+            .buttonStyle(.plain)
+            .accessibilityValue(L10n.string(
+                permissionHelpExpanded ? "settings.permissionHelp.expanded" : "settings.permissionHelp.collapsed"
+            ))
+
+            Spacer(minLength: 0)
+            Button {
+                appModel.refreshPermissionState()
+            } label: {
+                Label(L10n.string("settings.permissionRefresh"), systemImage: "arrow.clockwise")
+            }
+            .help(L10n.string("settings.permissionOverview.refreshHint"))
+            .accessibilityHint(L10n.string("settings.permissionOverview.refreshHint"))
+        }
+        .padding(.horizontal, SettingsLayout.sectionContentHorizontalInset)
+
+        if permissionHelpExpanded {
+            SettingsSection(title: "") {
+                PermissionDragDropCard()
+                HStack {
+                    Spacer()
+                    Button {
+                        appModel.revealCurrentAppInFinder()
+                    } label: {
+                        Label(L10n.string("settings.permissionShowInFinder"), systemImage: "folder")
+                    }
+                }
+                .padding(.bottom, SettingsLayout.rowVerticalPadding)
+
+                SettingsRowDivider()
+                DisclosureGroup(isExpanded: $diagnosticsExpanded) {
+                    VStack(spacing: BlocksVisualTokens.Spacing.md) {
+                        PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.screenRecording)
+                        Divider()
+                        PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.accessibility)
+                        Divider()
+                        PermissionDiagnosticCard(diagnostic: permissionStore.permissionSnapshot.inputMonitoring)
+                        Divider()
+                        LabeledContent(L10n.string("settings.permissionDiagnostic.postEvents")) {
+                            if let allowed = permissionStore.permissionSnapshot.postEventAccessGranted {
+                                Text(L10n.string(allowed ? "settings.granted" : "settings.permissionOverview.notDetected"))
+                            } else {
+                                Text(L10n.string("settings.permissionDiagnostic.notChecked"))
+                            }
+                        }
+                        LabeledContent(L10n.string("settings.permissionRecovery.sample")) {
+                            Text(permissionStore.permissionSnapshot.capturedAt, style: .time)
+                        }
+                        LabeledContent("PID") {
+                            Text(permissionStore.permissionSnapshot.sampledProcessID.map(String.init) ?? "—")
+                        }
+                    }
+                    .padding(.vertical, BlocksVisualTokens.Spacing.sm)
+                } label: {
+                    Label(
+                        L10n.string("settings.permissionDiagnostics.disclosure"),
+                        systemImage: "stethoscope"
+                    )
+                    .font(.subheadline.weight(.medium))
+                }
+                .padding(.vertical, SettingsLayout.rowVerticalPadding)
+            }
         }
     }
 
@@ -214,7 +212,8 @@ private struct SelectionHelperPermissionStatusRow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(L10n.string("translation.selectionHelper.title"))
-        .accessibilityValue(stateDetail)
+        .accessibilityValue(readyDetail ?? stateDetail)
+        .help(readyDetail ?? stateDetail)
     }
 
     private var status: SettingsRowStatus {
@@ -252,14 +251,19 @@ private struct SelectionHelperPermissionStatusRow: View {
             suffix = "connecting"
         case .missingAccessibilityPermission:
             suffix = "missingPermission"
-        case let .ready(version):
-            return L10n.format("translation.selectionHelper.state.ready", version)
+        case .ready:
+            suffix = "connected"
         case .versionOutdated:
             suffix = "outdated"
         case .connectionFailed:
             suffix = "connectionFailed"
         }
         return L10n.string("translation.selectionHelper.state.\(suffix)")
+    }
+
+    private var readyDetail: String? {
+        guard case let .ready(version) = controller.state else { return nil }
+        return L10n.format("translation.selectionHelper.state.ready", version)
     }
 
     @ViewBuilder
@@ -273,10 +277,12 @@ private struct SelectionHelperPermissionStatusRow: View {
             Button(L10n.string("translation.selectionHelper.download")) {
                 controller.openDownloadPage()
             }
-        case .notRunning, .notPaired, .missingAccessibilityPermission, .connectionFailed:
-            Button(L10n.string("translation.selectionHelper.setup.action")) {
-                onShowSetup()
-            }
+        case .notRunning, .notPaired:
+            Button(L10n.string("translation.selectionHelper.setup.connect"), action: onShowSetup)
+        case .missingAccessibilityPermission:
+            Button(L10n.string("translation.selectionHelper.permissionSettings"), action: onShowSetup)
+        case .connectionFailed:
+            Button(L10n.string("translation.selectionHelper.connectionDetails"), action: onShowSetup)
         case .versionOutdated:
             Button(L10n.string("translation.selectionHelper.update")) {
                 controller.openDownloadPage()
@@ -427,34 +433,80 @@ struct PermissionDiagnosticRow: View {
     var recoveryAction: () -> Void = {}
 
     var body: some View {
-        SettingsRowShell(
-            title: title,
-            detail: diagnostic.granted ? nil : recommendedActionText,
-            minHeight: 56
-        ) {
-            HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-                Label(
-                    diagnostic.granted ? L10n.string("settings.granted") : L10n.string("settings.permissionRecovery.notDetected"),
-                    systemImage: diagnostic.granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                )
-                .font(.caption.weight(.medium))
-                .foregroundStyle(diagnostic.granted ? .green : .orange)
-                if !diagnostic.granted {
-                    Button(requestButtonTitle, action: requestAction)
-                    Button(L10n.string("settings.permissionAlreadyEnabled"), action: recoveryAction)
+        HStack(alignment: .center, spacing: SettingsLayout.rowSpacing) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+                Text(title)
+                    .font(.body)
+                    .accessibilityHeading(.h2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .settingsGeometryProbe("row.\(title)")
+                Label {
+                    Text(statusText)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: diagnostic.granted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(diagnostic.granted ? Color.green : Color.orange)
+                }
+                .font(.callout.weight(.medium))
+                .help(purpose)
+                .accessibilityHint(purpose)
+                if !diagnostic.granted, diagnostic.recommendedAction == .reopenApp {
+                    Text(diagnostic.recommendedAction.localizedPrimaryRowDetail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(minWidth: SettingsLayout.labelMinimumWidth, maxWidth: .infinity, alignment: .leading)
+
+            if !diagnostic.granted {
+                SettingsValueColumn {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                            permissionActions
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        VStack(alignment: .trailing, spacing: BlocksVisualTokens.Spacing.xs) {
+                            permissionActions
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .settingsGeometryProbe("value.\(title)")
                 }
             }
         }
+        .padding(.vertical, SettingsLayout.rowVerticalPadding)
+        .frame(minHeight: 56)
+        .settingsGeometryProbe("rowShell.\(title)")
     }
 
-    private var requestButtonTitle: String {
+    @ViewBuilder
+    private var permissionActions: some View {
+        let requestTitle = L10n.string("settings.permissionRequestAccess")
+        let recoveryTitle = L10n.string("settings.permissionAccessNotWorking")
+        Button(requestTitle, action: requestAction)
+            .accessibilityLabel(L10n.format("settings.permissionActionFor", title, requestTitle))
+            .help(purpose)
+            .accessibilityHint(purpose)
+        Button(recoveryTitle, action: recoveryAction)
+            .accessibilityLabel(L10n.format("settings.permissionActionFor", title, recoveryTitle))
+    }
+
+    private var statusText: String {
+        L10n.string(diagnostic.granted ? "settings.granted" : "settings.permissionOverview.notDetected")
+    }
+
+    private var purpose: String {
         switch diagnostic.kind {
         case .screenRecording:
-            L10n.string("settings.permissionRequestScreenRecording")
+            L10n.string("settings.permissionOverview.screenRecordingPurpose")
         case .accessibility:
-            L10n.string("settings.permissionRequestAccessibility")
+            L10n.string("settings.permissionOverview.accessibilityPurpose")
         case .inputMonitoring:
-            L10n.string("settings.permissionRequestInputMonitoring")
+            PermissionAssistKind.inputMonitoring.detail
         }
     }
 
@@ -467,10 +519,6 @@ struct PermissionDiagnosticRow: View {
         case .inputMonitoring:
             L10n.string("permission.assist.inputMonitoring.title")
         }
-    }
-
-    private var recommendedActionText: String {
-        diagnostic.recommendedAction.localizedPrimaryRowDetail
     }
 }
 
@@ -493,6 +541,8 @@ extension PermissionRecommendedAction {
 }
 
 struct PermissionDragDropCard: View {
+    var detail: String = L10n.string("settings.permissionDrag.detail")
+
     private var appURL: URL {
         Bundle.main.bundleURL
     }
@@ -511,26 +561,18 @@ struct PermissionDragDropCard: View {
                 .onDrag {
                     NSItemProvider(object: appURL as NSURL)
                 }
+                .accessibilityLabel(L10n.string("settings.permissionDrag.title"))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.string("settings.permissionDrag.title"))
                     .font(.subheadline.weight(.semibold))
-                Text(L10n.string("settings.permissionDrag.detail"))
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 0)
-
-            Text(L10n.string("settings.permissionDrag.badge"))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .blocksSurface(
-                    .interactive,
-                    cornerRadius: BlocksVisualTokens.CornerRadius.pill
-                )
         }
         .padding(.vertical, BlocksVisualTokens.Spacing.sm)
     }

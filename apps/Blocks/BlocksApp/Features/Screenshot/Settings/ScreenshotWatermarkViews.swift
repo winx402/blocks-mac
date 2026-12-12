@@ -87,10 +87,7 @@ struct ScreenshotWatermarkSettingsLibrary: View {
                 }
             }
         ) {
-            SettingsFormRow(
-                title: L10n.string("settings.screenshot.watermarks.default"),
-                detail: L10n.string("settings.screenshot.watermarks.default.detail")
-            ) {
+            SettingsFormRow(title: L10n.string("settings.screenshot.watermarks.default")) {
                 Picker("", selection: defaultPresetBinding) {
                     Text(L10n.string("settings.screenshot.watermarks.none"))
                         .tag(Optional<UUID>.none)
@@ -107,10 +104,9 @@ struct ScreenshotWatermarkSettingsLibrary: View {
             SettingsRowDivider()
 
             if preferences.watermarkPresets.isEmpty {
-                SettingsFormRow(
-                    title: L10n.string("settings.screenshot.watermarks.empty"),
-                    detail: L10n.string("settings.screenshot.watermarks.empty.detail")
-                ) { EmptyView() }
+                SettingsFormRow(title: L10n.string("settings.screenshot.watermarks.empty")) {
+                    EmptyView()
+                }
             } else {
                 ForEach(Array(preferences.watermarkPresets.enumerated()), id: \.element.id) { index, preset in
                     SettingsFormRow(title: preset.name, detail: presetDetail(preset)) {

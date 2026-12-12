@@ -141,7 +141,7 @@ final class FeedbackController: ObservableObject {
     }
 
     var composerFeedback: SettingsFeedbackDescriptor? {
-        guard let code = composerStatusCode else { return nil }
+        guard let code = composerStatusCode, code != "ready" else { return nil }
         let kind: SettingsInlineFeedbackKind = switch code {
         case "submitted": .success
         case "checking_account", "ready", "working": .information
@@ -151,7 +151,7 @@ final class FeedbackController: ObservableObject {
                                           detail: Self.statusText(for: code, fromComposer: true))
     }
 
-    private static func statusText(for code: String, fromComposer: Bool) -> String {
+    static func statusText(for code: String, fromComposer: Bool) -> String {
         switch code {
         case "local": return L10n.string("feedback.status.local")
         case "ready", "saved": return L10n.string("feedback.status.ready")
@@ -161,9 +161,15 @@ final class FeedbackController: ObservableObject {
         case "gh_missing": return L10n.string("feedback.status.ghMissing")
         case "authentication_required": return L10n.string("feedback.status.authRequired")
         case "account_changed": return L10n.string(fromComposer ? "feedback.status.composerAccountChanged" : "feedback.status.accountChanged")
-        case "submission_unknown": return L10n.string("feedback.status.unknown")
+        case "submission_unknown", "reconciliation_unavailable": return L10n.string("feedback.status.unknown")
+        case "submission_busy": return L10n.string("feedback.status.busy")
+        case "report_not_found": return L10n.string("feedback.status.reportMissing")
+        case "invalid_content": return L10n.string("feedback.status.invalidContent")
+        case "store_invalid", "store_unsafe", "store_unavailable": return L10n.string("feedback.status.localUnavailable")
+        case "gh_failed", "gh_timeout", "gh_unavailable", "gh_response_too_large":
+            return L10n.string("feedback.status.clientFailure")
         case "credential_detected": return L10n.string("feedback.status.credential")
-        default: return L10n.format("feedback.status.error", code)
+        default: return L10n.string("feedback.status.unavailable")
         }
     }
 }

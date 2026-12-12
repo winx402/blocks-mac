@@ -268,14 +268,12 @@ struct SettingsRowShell<Trailing: View>: View {
                     if let status {
                         Label(status.message, systemImage: status.kind.systemImage)
                             .foregroundStyle(status.kind == .information ? Color.secondary : status.kind.color)
-                            .help(status.message)
                     } else {
                         Color.clear
                             .accessibilityHidden(true)
                     }
                 }
                 .font(.callout.weight(.medium))
-                .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -405,7 +403,7 @@ struct SettingsSegmentedRow<SelectionValue: Hashable, Options: View>: View {
 /// trailing control area.
 struct SettingsReadOnlyRow: View {
     let title: String
-    let detail: String?
+    var detail: String? = nil
     var minHeight: CGFloat = SettingsLayout.rowMinHeight
 
     var body: some View {
@@ -623,7 +621,7 @@ struct SettingsToggleRow: View {
 
 struct SettingsNavigationRow: View {
     let title: String
-    let detail: String?
+    var detail: String? = nil
     var value: String?
     var sectionPosition: SettingsRowSectionPosition = .only
     let action: () -> Void
@@ -677,7 +675,7 @@ struct SettingsSecondaryPageHeader: View {
 
 struct SettingsDangerRow: View {
     let title: String
-    let detail: String?
+    var detail: String? = nil
     let actionTitle: String
     let action: () -> Void
 
@@ -1119,5 +1117,65 @@ struct FlowTags: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Inline search shared by settings directories. AppKit owns the field editor,
+/// focus ring, and clear button; the page owns the query and filtering.
+struct SettingsDirectorySearchField: NSViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    let accessibilityID: String
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.maximumRecents = 0
+        field.sendsWholeSearchString = false
+        field.sendsSearchStringImmediately = true
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.searchChanged(_:))
+        field.setAccessibilityIdentifier(accessibilityID)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        if field.stringValue != text,
+           (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            field.stringValue = text
+        }
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: NSSearchField,
+        context: Context
+    ) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: nsView.intrinsicContentSize.height)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text)
+    }
+
+    final class Coordinator: NSObject {
+        var text: Binding<String>
+
+        init(text: Binding<String>) {
+            self.text = text
+        }
+
+        @objc func searchChanged(_ sender: NSSearchField) {
+            guard (sender.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+            let updatedText = sender.stringValue
+            guard updatedText != text.wrappedValue else { return }
+            text.wrappedValue = updatedText
+            if updatedText.isEmpty, sender.currentEditor() == nil {
+                sender.window?.makeFirstResponder(sender)
+            }
+        }
     }
 }

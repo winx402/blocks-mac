@@ -5413,6 +5413,21 @@ final class TranslationStoreTests: XCTestCase {
         )
     }
 
+    func testFavoriteStackedLayoutReservesSpaceForBothPanesAndDivider() {
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 759, availableHeight: 369.5),
+            .compact
+        )
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 759, availableHeight: 370),
+            .stacked
+        )
+        XCTAssertEqual(
+            TranslationFavoritesLayoutMode.resolve(availableWidth: 760, availableHeight: 210),
+            .columns
+        )
+    }
+
     func testResultRecoveryPolicySeparatesConfigurationAndTransientFailures() {
         for errorCode in [
             "missing_configuration",

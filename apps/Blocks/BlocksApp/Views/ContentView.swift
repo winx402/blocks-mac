@@ -167,14 +167,6 @@ private struct SettingsNativeSidebar: View {
     }
 }
 
-enum SettingsSidebarGroupID: String, CaseIterable {
-    case tools
-    case system
-    case intelligence
-    case data
-    case app
-}
-
 struct SettingsSidebarGroupDescriptor: Equatable {
     let id: SettingsSidebarGroupID
     let localizationKey: String
@@ -188,53 +180,19 @@ struct SettingsSidebarGroupDescriptor: Equatable {
 
 enum SettingsSidebarSourceListModel {
     static var groups: [SettingsSidebarGroupDescriptor] {
-        [
-            SettingsSidebarGroupDescriptor(
-                id: .tools,
-                localizationKey: "sidebar.group.tools",
-                sections: [
-                    .screenshot,
-                    .clipboardSettings,
-                    .devices,
-                    .translationSettings,
-                    .translationFavorites,
-                ]
-            ),
-            SettingsSidebarGroupDescriptor(
-                id: .system,
-                localizationKey: "sidebar.group.system",
-                sections: [
-                    .shortcuts,
-                    .permissions,
-                ]
-            ),
-            SettingsSidebarGroupDescriptor(
-                id: .intelligence,
-                localizationKey: "sidebar.group.intelligence",
-                sections: intelligenceSections
-            ),
-            SettingsSidebarGroupDescriptor(
-                id: .data,
-                localizationKey: "sidebar.group.data",
-                sections: [
-                    .dataAudit,
-                ]
-            ),
-            SettingsSidebarGroupDescriptor(
-                id: .app,
-                localizationKey: "sidebar.group.app",
-                sections: [
-                    .settings,
-                ]
-            ),
+        let ordered: [AppSection] = [
+            .screenshot, .clipboardSettings, .devices, .translationSettings, .translationFavorites,
+            .shortcuts, .permissions, .providers, .agentCLI, .hooks, .dataAudit, .settings,
         ]
-    }
-
-    private static var intelligenceSections: [AppSection] {
-        if DistributionChannel.current.supportsCLIAndActionBroker {
-            [.providers, .agentCLI, .hooks]
-        } else {
-            [.providers, .hooks]
+        let supportsCLI = DistributionChannel.current.supportsCLIAndActionBroker
+        return SettingsSidebarGroupID.allCases.map { group in
+            SettingsSidebarGroupDescriptor(
+                id: group,
+                localizationKey: "sidebar.group.\(group.rawValue)",
+                sections: ordered.filter {
+                    $0.settingsGroup == group && ($0 != .agentCLI || supportsCLI)
+                }
+            )
         }
     }
 
@@ -470,9 +428,12 @@ final class SettingsSourceListNativeView: NSView {
         outlineView.headerView = nil
         outlineView.backgroundColor = .clear
         outlineView.style = .sourceList
+        // Recent macOS versions composite the source-list highlight above
+        // custom row drawing. Supply the lighter fill in drawBackground only.
+        outlineView.selectionHighlightStyle = .none
         outlineView.floatsGroupRows = false
         outlineView.rowSizeStyle = .medium
-        outlineView.rowHeight = 30
+        outlineView.rowHeight = BlocksVisualTokens.SettingsNavigation.rowHeight
         outlineView.intercellSpacing = .zero
         outlineView.indentationPerLevel = 0
         outlineView.autoresizesOutlineColumn = false
@@ -734,9 +695,14 @@ private final class SettingsSourceListDataController: NSObject,
         heightOfRowByItem item: Any
     ) -> CGFloat {
         if let group = item as? SettingsSidebarGroupNode {
-            return group === groupNodes.first ? 0.01 : 10
+            return group === groupNodes.first ? 0.01 : BlocksVisualTokens.SettingsNavigation.groupGap
         }
-        return 30
+        return BlocksVisualTokens.SettingsNavigation.rowHeight
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        guard item is SettingsSidebarRouteNode else { return nil }
+        return SettingsSidebarSelectionRow()
     }
 
     func outlineView(
@@ -795,21 +761,43 @@ private final class SettingsSidebarGroupCell: NSTableCellView {
     }
 }
 
+/// AppKit still handles focus, selection, scrolling and keyboard navigation.
+/// The low-opacity selection keeps the category artwork in its normal palette.
+@MainActor
+private final class SettingsSidebarSelectionRow: NSTableRowView {
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override var isSelected: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    override var isEmphasized: Bool {
+        didSet { needsDisplay = true }
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        guard isSelected else { return }
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let radius = BlocksVisualTokens.SettingsNavigation.selectionRadius
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: BlocksVisualTokens.SettingsNavigation.selectionInset, dy: 0.5),
+                                xRadius: radius, yRadius: radius)
+        let fill = isEmphasized
+            ? NSColor.controlAccentColor.withAlphaComponent(dark ? 0.25 : 0.13)
+            : NSColor.labelColor.withAlphaComponent(0.095)
+        fill.setFill()
+        path.fill()
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            NSColor.labelColor.setStroke()
+            path.stroke()
+        }
+    }
+}
+
 @MainActor
 private final class SettingsSidebarRouteCell: NSTableCellView {
     private let iconBadge = BlocksSettingsIconView()
     private let titleLabel = NSTextField(labelWithString: "")
-    private var section: AppSection?
-
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            // Let the source list decide emphasis, but use the matching system
-            // text color explicitly. Vibrant labelColor can become blue on
-            // blue when Increase Contrast disables sidebar transparency.
-            titleLabel.textColor = backgroundStyle == .emphasized
-                ? .alternateSelectedControlTextColor : .labelColor
-        }
-    }
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
@@ -823,8 +811,7 @@ private final class SettingsSidebarRouteCell: NSTableCellView {
     }
 
     func update(section: AppSection) {
-        self.section = section
-        updateBadgeColor()
+        iconBadge.configure(section: section, size: BlocksVisualTokens.SettingsNavigation.iconSide)
         titleLabel.stringValue = section.title
         titleLabel.setAccessibilityLabel(section.title)
     }
@@ -844,28 +831,14 @@ private final class SettingsSidebarRouteCell: NSTableCellView {
         addSubview(titleLabel)
         setAccessibilityChildren([titleLabel])
         NSLayoutConstraint.activate([
-            iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            iconBadge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             iconBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconBadge.widthAnchor.constraint(equalToConstant: 20),
-            iconBadge.heightAnchor.constraint(equalToConstant: 20),
-            titleLabel.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: 8),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            iconBadge.widthAnchor.constraint(equalToConstant: BlocksVisualTokens.SettingsNavigation.iconSide),
+            iconBadge.heightAnchor.constraint(equalToConstant: BlocksVisualTokens.SettingsNavigation.iconSide),
+            titleLabel.leadingAnchor.constraint(equalTo: iconBadge.trailingAnchor, constant: BlocksVisualTokens.SettingsNavigation.iconSpacing),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBadgeColor()
-    }
-
-    private func updateBadgeColor() {
-        guard let section else { return }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            iconBadge.configure(systemImage: section.settingsIconSystemImage,
-                                tint: NSColor(section.settingsIconColor),
-                                pointSize: section.settingsIconPointSize)
-        }
     }
 }
 
@@ -903,7 +876,7 @@ extension AppSection {
 }
 
 extension SettingsViewMode {
-    var appSection: AppSection? {
+    var appSection: AppSection {
         switch self {
         case .general:
             .settings

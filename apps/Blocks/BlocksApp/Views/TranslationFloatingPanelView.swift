@@ -46,6 +46,7 @@ private struct TranslationPanelResultStateReader<Content: View>:
 /// its geometry; recovery details are available in an explicit native popover.
 struct TranslationPanelInlineFeedbackView: View {
     @ObservedObject var state: BlocksNotificationPresentationState
+    var alternativeText: String? = nil
     var onDetailInteractionChange: (Bool) -> Void = { _ in }
 
     @FocusState private var focusedControl: FocusedControl?
@@ -61,7 +62,16 @@ struct TranslationPanelInlineFeedbackView: View {
     var body: some View {
         Group {
             if let presentation = state.current {
-                feedback(presentation)
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xs) {
+                    feedback(presentation)
+
+                    if let alternativeText {
+                        Text(alternativeText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
         .onHover { hovered in
@@ -245,33 +255,33 @@ enum TranslationPanelSelectionFeedback {
         default:
             break
         }
-        let setupTitleKey: String?
+        let setup: (title: String, action: String)?
+        let completeSetup = "translation.selection.status.completeSetup"
         switch reason {
         case .agentUnavailable:
-            setupTitleKey = "translation.selection.status.disconnected"
+            setup = ("translation.selection.status.disconnected", "translation.selection.status.connectHelper")
         case .agentRequiresApproval:
-            setupTitleKey = "translation.selection.status.pairingRequired"
+            setup = ("translation.selection.status.pairingRequired", completeSetup)
         case .accessibilityPermissionDenied:
-            setupTitleKey = "translation.selection.status.permissionRequired"
+            setup = ("translation.selection.status.permissionRequired", "translation.selection.status.openPermission")
         case .agentInstallationConflict:
-            setupTitleKey = "translation.selection.status.installationConflict"
+            setup = ("translation.selection.status.installationConflict", completeSetup)
         case .agentVersionOutdated:
-            setupTitleKey = "translation.selection.status.updateRequired"
+            setup = ("translation.selection.status.updateRequired", completeSetup)
         case .agentConnectionFailed:
-            setupTitleKey = "translation.selection.status.connectionFailed"
+            setup = ("translation.selection.status.connectionFailed", completeSetup)
         default:
-            setupTitleKey = nil
+            setup = nil
         }
-        if let setupTitleKey {
+        if let setup {
             return BlocksNotificationDescriptor(
                 level: .info,
-                title: L10n.string(setupTitleKey),
-                detail: [detail, L10n.string("translation.selection.status.alternatives")]
-                    .joined(separator: "\n\n"),
+                title: L10n.string(setup.title),
+                detail: detail,
                 dismissPolicy: .manual,
                 deduplicationKey: deduplicationKey,
                 action: BlocksNotificationAction(
-                    title: L10n.string("translation.selection.status.completeSetup"),
+                    title: L10n.string(setup.action),
                     handler: openSetup
                 ),
                 systemImage: "text.cursor"
@@ -609,9 +619,12 @@ struct TranslationFloatingPanelView: View {
                 alignment: .bottom
             )
 
-            if notificationState.current != nil {
+            if let descriptor = notificationState.current?.descriptor {
                 TranslationPanelInlineFeedbackView(
                     state: notificationState,
+                    alternativeText: descriptor.deduplicationKey == Self.selectionFailureNotificationKey
+                        && descriptor.action != nil
+                        ? L10n.string("translation.selection.status.alternatives") : nil,
                     onDetailInteractionChange: onFeedbackDetailInteractionChange
                 )
                     .background {
@@ -733,8 +746,7 @@ struct TranslationFloatingPanelView: View {
                 if model.sourceLanguage == nil {
                     notificationState.present(BlocksNotificationDescriptor(
                         level: .info,
-                        title: L10n.string("translation.panel.swapLanguages"),
-                        detail: automaticSourceSwapHint,
+                        title: automaticSourceSwapHint,
                         deduplicationKey: "translation.language.swap.automaticSource"
                     ))
                 } else {
@@ -843,21 +855,7 @@ struct TranslationFloatingPanelView: View {
                 }
             }
         } else if model.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            BlocksStateView(
-                kind: .empty,
-                title: L10n.string("translation.panel.emptyInput"),
-                detail: L10n.string(
-                    "translation.panel.emptyInputDetail"
-                )
-            )
-            .frame(
-                maxWidth: .infinity,
-                minHeight: TranslationPanelMetrics.passiveContentHeight
-            )
-            // Empty-input guidance has no action or selectable result text.
-            // It is the actual initial empty state (before the later clear
-            // fallback), and its full passive area also supports dragging.
-            .overlay(TranslationPanelWindowDragArea())
+            passiveResultsArea
         } else if model.runPhase == .debouncing {
             translationActivity(
                 L10n.string("translation.status.debouncing")
@@ -883,15 +881,19 @@ struct TranslationFloatingPanelView: View {
                 minHeight: TranslationPanelMetrics.passiveContentHeight
             )
         } else {
-            Color.clear
-                .frame(
-                    maxWidth: .infinity,
-                    minHeight: TranslationPanelMetrics.passiveContentHeight
-                )
-                // Result cards own their text selection and interactions.
-                // Only this deliberately empty result state is draggable.
-                .overlay(TranslationPanelWindowDragArea())
+            passiveResultsArea
         }
+    }
+
+    private var passiveResultsArea: some View {
+        Color.clear
+            .frame(
+                maxWidth: .infinity,
+                minHeight: TranslationPanelMetrics.passiveContentHeight
+            )
+            // Result cards own their text selection and interactions.
+            .overlay(TranslationPanelWindowDragArea())
+            .accessibilityHidden(true)
     }
 
     private func resultCard(

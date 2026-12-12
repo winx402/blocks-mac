@@ -232,11 +232,11 @@ struct ClipboardSettingsPane: View {
             }
         }
         .confirmationDialog(
-            L10n.string("clipboard.policy.clearUnfavorited"),
+            L10n.string("clipboard.policy.clearUnfavorited.confirmTitle"),
             isPresented: $clearUnfavoritedConfirmationPresented,
             titleVisibility: .visible
         ) {
-            Button(L10n.string("clipboard.policy.clearUnfavorited"), role: .destructive) {
+            Button(L10n.string("clipboard.policy.clearUnfavorited.confirmAction"), role: .destructive) {
                 // The confirmation can outlive the row that opened it. Recheck
                 // at submission time so a pending/active policy mutation is
                 // neither queued nor reported as a generic clear failure.
@@ -285,7 +285,7 @@ struct ClipboardSettingsPane: View {
 
     @ViewBuilder
     private var clipboardPreferences: some View {
-        SettingsSection(title: L10n.string("settings.clipboard.feature")) {
+        SettingsSection(title: "") {
             SettingsFormRow(
                 title: L10n.string("settings.clipboard.feature.enabled"),
                 detail: L10n.string("settings.clipboard.feature.enabled.detail")
@@ -294,6 +294,7 @@ struct ClipboardSettingsPane: View {
                     get: { appModel.featureAvailabilityStore.clipboardEnabled },
                     set: { appModel.setClipboardFeatureEnabled($0) }
                 ))
+                .accessibilityHint(L10n.string("settings.clipboard.feature.enabled.detail"))
             }
         }
 
@@ -314,10 +315,7 @@ struct ClipboardSettingsPane: View {
                 SettingsRowDivider()
 
                 if cleanupModeDraft == .time {
-                    SettingsFormRow(
-                        title: L10n.string("settings.clipboardPolicyRetention"),
-                        detail: L10n.string("settings.clipboardPolicyRetentionDetail")
-                    ) {
+                    SettingsFormRow(title: L10n.string("settings.clipboardPolicyRetention")) {
                         Picker(L10n.string("settings.clipboardPolicyRetention"), selection: cleanupRetentionSelection) {
                             ForEach(ClipboardRetentionPolicy.allCases) { policy in
                                 Text(policy.localizedTitle).tag(policy)
@@ -344,23 +342,15 @@ struct ClipboardSettingsPane: View {
 
                 SettingsRowDivider()
 
-                SettingsFormRow(
+                SettingsToggleRow(
                     title: L10n.string("settings.clipboardPolicyPreserveFavorite"),
-                    detail: appModel.clipboardPolicySummary(
-                        cleanupMode: cleanupModeDraft,
-                        retentionPolicy: cleanupRetentionDraft,
-                        maxItems: cleanupMaxItemsDraft,
-                        preserveFavorite: cleanupPreserveFavoriteDraft
-                    ) + "\n" + L10n.string("settings.clipboardPolicyProtectedDetail")
-                ) {
-                    SettingsBooleanSwitch(
-                        L10n.string("settings.clipboardPolicyPreserveFavorite"),
-                        isOn: cleanupPreserveFavoriteSelection
-                    )
-                }
-
+                    isOn: cleanupPreserveFavoriteSelection
+                )
             }
             .disabled(clipboardStore.cleanupMutationInProgress || !appModel.featureAvailabilityStore.clipboardEnabled)
+
+            SettingsRowDivider()
+            SettingsSectionNote(text: L10n.string("settings.clipboardPolicyProtectedDetail"))
 
             cleanupFeedback
             SettingsFeedbackSlot(feedback: pendingAttachmentCleanupFeedback)
@@ -372,7 +362,6 @@ struct ClipboardSettingsPane: View {
             ) {
                 SettingsSliderRow(
                     title: L10n.string("settings.clipboardPanelItemFontSize"),
-                    detail: L10n.string("settings.clipboardPanelItemFontSizeDetail"),
                     value: clipboardItemFontSize,
                     range: Double(ClipboardPanelSettings.minItemFontSize)...Double(ClipboardPanelSettings.maxItemFontSize),
                     valueText: L10n.format("clipboard.panel.fontPoints", Int(clipboardItemFontSize.wrappedValue)),
@@ -381,10 +370,7 @@ struct ClipboardSettingsPane: View {
 
                 SettingsRowDivider()
 
-                SettingsFormRow(
-                    title: L10n.string("settings.clipboardPanelPosition"),
-                    detail: L10n.string("settings.clipboardPanelPositionNote")
-                ) {
+                SettingsFormRow(title: L10n.string("settings.clipboardPanelPosition")) {
                     Picker(L10n.string("settings.clipboardPanelPosition"), selection: clipboardPanelPosition) {
                         ForEach(FloatingPanelPosition.allCases) { position in
                             Text(position.localizedTitle)
@@ -411,14 +397,12 @@ struct ClipboardSettingsPane: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    .accessibilityHint(L10n.string("settings.clipboardFilterBehaviorNote"))
                 }
 
                 SettingsRowDivider()
 
-                SettingsFormRow(
-                    title: L10n.string("settings.clipboardFilterRememberSearch"),
-                    detail: L10n.string("settings.clipboardFilterRememberSearchDetail")
-                ) {
+                SettingsFormRow(title: L10n.string("settings.clipboardFilterRememberSearch")) {
                     SettingsBooleanSwitch(
                         L10n.string("settings.clipboardFilterRememberSearch"),
                         isOn: $clipboardFilterRememberSearch
@@ -427,10 +411,7 @@ struct ClipboardSettingsPane: View {
 
                 SettingsRowDivider()
 
-                SettingsFormRow(
-                    title: L10n.string("settings.clipboardFilterShowActiveLabels"),
-                    detail: L10n.string("settings.clipboardFilterShowActiveLabelsDetail")
-                ) {
+                SettingsFormRow(title: L10n.string("settings.clipboardFilterShowActiveLabels")) {
                     SettingsBooleanSwitch(
                         L10n.string("settings.clipboardFilterShowActiveLabels"),
                         isOn: $clipboardFilterShowActiveLabels
@@ -441,7 +422,6 @@ struct ClipboardSettingsPane: View {
             SettingsSection(title: "") {
                 SettingsNavigationRow(
                     title: L10n.string("settings.clipboardTags"),
-                    detail: L10n.string("settings.clipboardTags.detail"),
                     value: String(clipboardStore.tagStore.tags.count),
                     action: { setTagManagementVisible(true) }
                 )
@@ -450,9 +430,9 @@ struct ClipboardSettingsPane: View {
 
             SettingsSection(title: L10n.string("settings.dangerZone")) {
                 SettingsDangerRow(
-                    title: L10n.string("clipboard.policy.clearUnfavorited"),
-                    detail: L10n.string("clipboard.policy.clearUnfavorited.detail"),
-                    actionTitle: L10n.string("clipboard.policy.clearUnfavorited"),
+                    title: L10n.string("clipboard.policy.clearUnfavorited.scope"),
+                    detail: nil,
+                    actionTitle: L10n.string("clipboard.policy.clearUnfavorited.action"),
                     action: { clearUnfavoritedConfirmationPresented = true }
                 )
                 .disabled(clipboardStore.cleanupMutationState != .idle)
@@ -467,6 +447,7 @@ struct ClipboardSettingsPane: View {
                 detail: L10n.string("settings.clipboardPrivacyEntryNote"),
                 action: { appModel.selectedSection = .clipboardPrivacy }
             )
+            .accessibilityHint(L10n.string("settings.clipboardPrivacyEntryNote"))
         }
     }
 

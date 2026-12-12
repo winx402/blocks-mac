@@ -82,7 +82,8 @@ func emit(_ output: CLIExecutionOutput) -> Never {
         FileHandle.standardOutput.write(data)
         FileHandle.standardOutput.write(Data("\n".utf8))
     } else {
-        fputs("{\"ok\":false,\"error\":{\"code\":\"json_encode_failed\",\"message\":\"Unable to encode output.\"}}\n", stderr)
+        let message = cliText("Unable to encode output.", "无法编码输出。", "出力をエンコードできませんでした。")
+        fputs("{\"ok\":false,\"error\":{\"code\":\"json_encode_failed\",\"message\":\"\(message)\"}}\n", stderr)
     }
     exit(output.exitCode)
 }
@@ -90,6 +91,43 @@ func emit(_ output: CLIExecutionOutput) -> Never {
 @inline(never)
 func emit<T: Encodable>(_ value: T, exitCode: Int32 = 0) -> Never {
     emit(encodeCLIOutput(value, exitCode: exitCode))
+}
+
+
+extension ActionBrokerError {
+    func localizedForCLI(actionID: ActionID? = nil) -> Self {
+        let localized = cliBrokerMessage(
+            code: code, message: message,
+            clipboardManagement: actionID == BlocksAction.clipboardManage.actionID
+        )
+        guard localized != message else { return self }
+        return .init(category: category, code: code, message: localized, retryable: retryable, details: details)
+    }
+}
+
+struct CLITerminalOutput<Result: Codable>: Encodable {
+    let protocolVersion: Int
+    let requestID: ActionRequestID
+    let actionID: ActionID
+    let status: ActionBrokerTerminalStatus
+    let result: Result?
+    let error: ActionBrokerError?
+
+    init(_ response: ActionBrokerTerminalResponse<Result>) {
+        protocolVersion = response.protocolVersion
+        requestID = response.requestID
+        actionID = response.actionID
+        status = response.status
+        result = response.result
+        error = response.error?.localizedForCLI(actionID: actionID)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion = "protocol_version"
+        case requestID = "request_id"
+        case actionID = "action_id"
+        case status, result, error
+    }
 }
 
 // List output is another value-returning optimization boundary. Combining a
@@ -103,7 +141,8 @@ func encodeActionListOutput(_ response: CLIActionListResponse) -> CLIExecutionOu
     case .none: exitCode = 0
     case .some: exitCode = 1
     }
-    return encodeCLIOutput(response, exitCode: exitCode)
+    let output = CLIActionListResponse(actions: response.actions, error: response.error?.localizedForCLI())
+    return encodeCLIOutput(output, exitCode: exitCode)
 }
 
 struct ActionListOutput: Codable {
@@ -184,7 +223,7 @@ private func localTimeoutResponse<Payload: Codable, Result: Codable>(
         error: ActionBrokerError(
             category: .timeout,
             code: "broker_response_timeout",
-            message: "The action broker did not return a terminal response before the deadline.",
+            message: cliText("The action broker did not return a terminal response before the deadline.", "操作代理未及时响应。", "アクションブローカーから時間内に応答がありませんでした。"),
             retryable: true
         )
     )
@@ -208,12 +247,12 @@ private final class ActionListReply: @unchecked Sendable {
     func wait() -> CLIActionListResponse {
         guard ready.wait(timeout: .now() + 12) == .success else {
             return .init(error: ActionBrokerError(category: .availability, code: "broker_response_timeout",
-                message: "The action list request timed out.", retryable: true))
+                message: cliText("The action list request timed out.", "获取操作列表超时。", "アクション一覧の取得がタイムアウトしました。"), retryable: true))
         }
         lock.lock(); defer { lock.unlock() }
         return data.flatMap { try? JSONDecoder().decode(CLIActionListResponse.self, from: $0) }
             ?? .init(error: ActionBrokerError(category: .transport, code: "invalid_broker_response",
-                message: "The action broker returned an invalid action list.", retryable: false))
+                message: cliText("The action broker returned an invalid action list.", "操作代理返回的操作列表无效。", "アクションブローカーから無効な一覧が返されました。"), retryable: false))
     }
 }
 
@@ -234,7 +273,7 @@ private func liveActionList() -> CLIActionListResponse {
     let result = ActionListReply()
     guard let requirement = brokerConnectionRequirement() else {
         return .init(error: ActionBrokerError(category: .availability, code: "local_identity_unavailable",
-            message: "The local CLI identity could not be verified.", retryable: false))
+            message: cliText("The local CLI identity could not be verified.", "无法验证本地 CLI 的身份。", "ローカル CLI の識別情報を確認できませんでした。"), retryable: false))
     }
     let connection = NSXPCConnection(machServiceName: BlocksActionBrokerXPC.machServiceName)
     connection.setCodeSigningRequirement(requirement)
@@ -258,7 +297,7 @@ private func liveActionList() -> CLIActionListResponse {
     }
     let invoked: Void? = proxy.listActions?(withReply: { result.finish($0) })
     if invoked == nil {
-        result.finish(CLIActionListResponse.failure("upgrade_required", "Restart or upgrade Blocks and its Action Broker to load module authorization."))
+        result.finish(CLIActionListResponse.failure("upgrade_required", cliText("Restart or upgrade Blocks and its Action Broker to load module authorization.", "请重启或更新 Blocks 和操作代理以加载模块授权。", "モジュールの許可を読み込むには、Blocks とアクションブローカーを再起動または更新してください。")))
     }
     return result.wait()
 #endif
@@ -317,14 +356,14 @@ struct ActionCLIDryRunResult<Request: Codable>: Codable {
 
 private func optionValue(after option: String, at index: Int, in args: [String]) throws -> String {
     guard args.indices.contains(index + 1), !args[index + 1].hasPrefix("--") else {
-        throw ScreenshotCLIParseError(message: "Missing value for \(option).")
+        throw ScreenshotCLIParseError(message: cliText("Missing value for \(option).", "\(option) 缺少值。", "\(option) の値を指定してください。"))
     }
     return args[index + 1]
 }
 
 private func rejectDuplicate(_ option: String, seen: inout Set<String>) throws {
     guard seen.insert(option).inserted else {
-        throw ScreenshotCLIParseError(message: "Duplicate option: \(option)")
+        throw ScreenshotCLIParseError(message: cliText("Duplicate option: \(option)", "选项重复：\(option)", "オプションが重複しています: \(option)"))
     }
 }
 
@@ -356,20 +395,20 @@ func parseScreenshotArguments(_ args: [String]) throws -> ActionCLIArguments<Scr
             index += 1
         case "--interactive":
             guard interaction == nil else {
-                throw ScreenshotCLIParseError(message: "Choose exactly one of --interactive or --no-editor.")
+                throw ScreenshotCLIParseError(message: cliText("Choose exactly one of --interactive or --no-editor.", "请选择 --interactive 或 --no-editor。", "--interactive または --no-editor のどちらか一方を指定してください。"))
             }
             interaction = .interactive
             index += 1
         case "--no-editor":
             guard interaction == nil else {
-                throw ScreenshotCLIParseError(message: "Choose exactly one of --interactive or --no-editor.")
+                throw ScreenshotCLIParseError(message: cliText("Choose exactly one of --interactive or --no-editor.", "请选择 --interactive 或 --no-editor。", "--interactive または --no-editor のどちらか一方を指定してください。"))
             }
             interaction = .noEditor
             index += 1
         case "--kind":
             let rawValue = try optionValue(after: option, at: index, in: args)
             guard let parsed = ScreenshotCaptureActionKind(rawValue: rawValue) else {
-                throw ScreenshotCLIParseError(message: "Invalid screenshot kind. Use smart, region, window, or display.")
+                throw ScreenshotCLIParseError(message: cliText("Invalid screenshot kind. Use smart, region, window, or display.", "截图类型无效。请使用 smart、region、window 或 display。", "スクリーンショットの種類が無効です。smart、region、window、display のいずれかを指定してください。"))
             }
             kind = parsed
             index += 2
@@ -382,7 +421,7 @@ func parseScreenshotArguments(_ args: [String]) throws -> ActionCLIArguments<Scr
                 displayScope = .all
             default:
                 guard let displayID = UInt32(rawValue), displayID > 0 else {
-                    throw ScreenshotCLIParseError(message: "Invalid display scope. Use current, all, or a positive display ID.")
+                    throw ScreenshotCLIParseError(message: cliText("Invalid display scope. Use current, all, or a positive display ID.", "显示器范围无效。请使用 current、all 或正整数显示器 ID。", "ディスプレイの範囲が無効です。current、all、または正のディスプレイ ID を指定してください。"))
                 }
                 displayScope = .displayID(displayID)
             }
@@ -396,7 +435,7 @@ func parseScreenshotArguments(_ args: [String]) throws -> ActionCLIArguments<Scr
         case "--format":
             let rawValue = try optionValue(after: option, at: index, in: args)
             guard let parsed = ScreenshotCaptureFormat(rawValue: rawValue) else {
-                throw ScreenshotCLIParseError(message: "Invalid screenshot format. Use png or jpeg.")
+                throw ScreenshotCLIParseError(message: cliText("Invalid screenshot format. Use png or jpeg.", "截图格式无效。请使用 png 或 jpeg。", "スクリーンショット形式が無効です。png または jpeg を指定してください。"))
             }
             format = parsed
             index += 2
@@ -410,19 +449,19 @@ func parseScreenshotArguments(_ args: [String]) throws -> ActionCLIArguments<Scr
             default:
                 guard let presetID = UUID(uuidString: rawValue) else {
                     throw ScreenshotCLIParseError(
-                        message: "Invalid watermark. Use default, none, or a preset UUID."
+                        message: cliText("Invalid watermark. Use default, none, or a preset UUID.", "水印无效。请使用 default、none 或预设 UUID。", "透かしの指定が無効です。default、none、またはプリセットの UUID を指定してください。")
                     )
                 }
                 watermark = .presetID(presetID)
             }
             index += 2
         default:
-            throw ScreenshotCLIParseError(message: "Unknown screenshot option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown screenshot option: \(option)", "未知截图选项：\(option)", "不明なスクリーンショットオプション: \(option)"))
         }
     }
 
     guard let interaction else {
-        throw ScreenshotCLIParseError(message: "Choose exactly one of --interactive or --no-editor.")
+        throw ScreenshotCLIParseError(message: cliText("Choose exactly one of --interactive or --no-editor.", "请选择 --interactive 或 --no-editor。", "--interactive または --no-editor のどちらか一方を指定してください。"))
     }
     let resolvedKind: ScreenshotCaptureActionKind
     switch interaction {
@@ -430,7 +469,7 @@ func parseScreenshotArguments(_ args: [String]) throws -> ActionCLIArguments<Scr
         resolvedKind = kind ?? .smart
     case .noEditor:
         guard let kind else {
-            throw ScreenshotCLIParseError(message: "--no-editor requires --kind region|window|display.")
+            throw ScreenshotCLIParseError(message: cliText("--no-editor requires --kind region|window|display.", "--no-editor 需要 --kind region|window|display。", "--no-editor には --kind region|window|display が必要です。"))
         }
         resolvedKind = kind
     }
@@ -461,7 +500,7 @@ func parseScrollingStatusArguments(_ args: [String]) throws -> ActionCLIArgument
         case "--dry-run":
             dryRun = true
         default:
-            throw ScreenshotCLIParseError(message: "Unknown scrolling status option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown scrolling status option: \(option)", "未知滚动截图状态选项：\(option)", "不明なスクロール撮影の状態オプション: \(option)"))
         }
     }
     return ActionCLIArguments(
@@ -487,7 +526,7 @@ func parseScrollingFinishArguments(_ args: [String]) throws -> ActionCLIArgument
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown scrolling finish option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown scrolling finish option: \(option)", "未知滚动截图完成选项：\(option)", "不明なスクロール撮影の完了オプション: \(option)"))
         }
     }
     return ActionCLIArguments(
@@ -517,7 +556,7 @@ func parseScrollingCancelArguments(_ args: [String]) throws -> ActionCLIArgument
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown scrolling cancel option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown scrolling cancel option: \(option)", "未知滚动截图取消选项：\(option)", "不明なスクロール撮影のキャンセルオプション: \(option)"))
         }
     }
     return ActionCLIArguments(
@@ -566,7 +605,7 @@ private func parseHistoryPageOptions(_ args: [String], requiresQuery: Bool) thro
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown history option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown history option: \(option)", "未知截图历史选项：\(option)", "不明な履歴オプション: \(option)"))
         }
     }
     if requiresQuery, query == nil {
@@ -623,7 +662,7 @@ func parseOCRStatusArguments(_ args: [String]) throws -> ActionCLIArguments<Scre
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown OCR status option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown OCR status option: \(option)", "未知 OCR 状态选项：\(option)", "不明な OCR 状態オプション: \(option)"))
         }
     }
     return ActionCLIArguments(
@@ -649,7 +688,7 @@ func parseOCRRetryArguments(_ args: [String]) throws -> ActionCLIArguments<Scree
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown OCR retry option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown OCR retry option: \(option)", "未知 OCR 重试选项：\(option)", "不明な OCR 再試行オプション: \(option)"))
         }
     }
     return ActionCLIArguments(
@@ -677,7 +716,7 @@ func parseHistoryExportArguments(_ args: [String]) throws -> ActionCLIArguments<
         case "--format":
             let rawValue = try optionValue(after: option, at: index, in: args)
             guard let parsed = ScreenshotCaptureFormat(rawValue: rawValue) else {
-                throw ScreenshotCLIParseError(code: "invalid_format", message: "Invalid export format. Use png or jpeg.")
+                throw ScreenshotCLIParseError(code: "invalid_format", message: cliText("Invalid export format. Use png or jpeg.", "导出格式无效。请使用 png 或 jpeg。", "書き出し形式が無効です。png または jpeg を指定してください。"))
             }
             format = parsed
             index += 2
@@ -691,11 +730,11 @@ func parseHistoryExportArguments(_ args: [String]) throws -> ActionCLIArguments<
             dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown history export option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown history export option: \(option)", "未知历史导出选项：\(option)", "不明な履歴書き出しオプション: \(option)"))
         }
     }
     guard let outputPath, !outputPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        throw ScreenshotCLIParseError(message: "History export requires --output PATH.")
+        throw ScreenshotCLIParseError(message: cliText("History export requires --output PATH.", "导出截图需要 --output PATH。", "履歴の書き出しには --output PATH が必要です。"))
     }
     return ActionCLIArguments(
         request: try ScreenshotHistoryExportActionInput(recordID: recordID ?? "", format: format),
@@ -769,7 +808,7 @@ private struct PreparedOutputDestination {
                 try? FileManager.default.removeItem(at: temporaryURL)
                 throw ScreenshotCLIParseError(
                     code: "output_finalize_failed",
-                    message: "Unable to finalize output file."
+                    message: cliText("Unable to finalize output file.", "无法保存输出文件。", "出力ファイルを保存できませんでした。")
                 )
             }
         } else {
@@ -787,13 +826,13 @@ private func outputDestinationKind(at path: String) throws -> OutputDestinationK
         if kind == mode_t(S_IFLNK) {
             throw ScreenshotCLIParseError(
                 code: "output_symlink_rejected",
-                message: "Output destination must not be a symbolic link."
+                message: cliText("Output destination must not be a symbolic link.", "输出路径不能是符号链接。", "出力先にシンボリックリンクは指定できません。")
             )
         }
         guard kind == mode_t(S_IFREG) else {
             throw ScreenshotCLIParseError(
                 code: "output_not_regular_file",
-                message: "Output destination must be a regular file."
+                message: cliText("Output destination must be a regular file.", "输出路径必须指向普通文件。", "出力先には通常のファイルを指定してください。")
             )
         }
         return .regularFile(OutputDestinationIdentity(metadata: metadata))
@@ -801,7 +840,7 @@ private func outputDestinationKind(at path: String) throws -> OutputDestinationK
     guard errno == ENOENT else {
         throw ScreenshotCLIParseError(
             code: "output_unavailable",
-            message: "Unable to inspect output destination."
+            message: cliText("Unable to inspect output destination.", "无法检查输出路径。", "出力先を確認できませんでした。")
         )
     }
     return .missing
@@ -816,7 +855,7 @@ private func recheckOutputDestination(
     guard result == 0, OutputDestinationIdentity(metadata: metadata) == expectedIdentity else {
         throw ScreenshotCLIParseError(
             code: "output_destination_changed",
-            message: "Output destination changed before finalization."
+            message: cliText("Output destination changed before finalization.", "保存前输出路径发生了变化。", "保存前に出力先が変更されました。")
         )
     }
 }
@@ -826,22 +865,22 @@ private func makeOutputOpenError() -> ScreenshotCLIParseError {
     case ELOOP:
         ScreenshotCLIParseError(
             code: "output_symlink_rejected",
-            message: "Output destination must not be a symbolic link."
+            message: cliText("Output destination must not be a symbolic link.", "输出路径不能是符号链接。", "出力先にシンボリックリンクは指定できません。")
         )
     case EEXIST:
         ScreenshotCLIParseError(
             code: "output_exists",
-            message: "Output destination already exists; pass --overwrite to replace it."
+            message: cliText("Output destination already exists; pass --overwrite to replace it.", "输出文件已存在。使用 --overwrite 替换。", "出力ファイルがすでにあります。置き換えるには --overwrite を指定してください。")
         )
     case ENOENT, ENOTDIR:
         ScreenshotCLIParseError(
             code: "output_directory_unavailable",
-            message: "Output directory does not exist."
+            message: cliText("Output directory does not exist.", "输出目录不存在。", "出力先のディレクトリがありません。")
         )
     default:
         ScreenshotCLIParseError(
             code: "output_create_failed",
-            message: "Unable to create or open output destination."
+            message: cliText("Unable to create or open output destination.", "无法创建或打开输出文件。", "出力ファイルを作成または開くことができませんでした。")
         )
     }
 }
@@ -861,7 +900,7 @@ private func prepareOutputDestination(
     if existingIdentity != nil, !allowOverwrite {
         throw ScreenshotCLIParseError(
             code: "output_exists",
-            message: "Output destination already exists; pass --overwrite to replace it."
+            message: cliText("Output destination already exists; pass --overwrite to replace it.", "输出文件已存在。使用 --overwrite 替换。", "出力ファイルがすでにあります。置き換えるには --overwrite を指定してください。")
         )
     }
 
@@ -885,7 +924,7 @@ private func prepareOutputDestination(
         try? FileManager.default.removeItem(at: temporaryURL)
         throw ScreenshotCLIParseError(
             code: "output_create_failed",
-            message: "Unable to secure output destination."
+            message: cliText("Unable to secure output destination.", "无法安全打开输出路径。", "出力先を安全に開けませんでした。")
         )
     }
     return PreparedOutputDestination(
@@ -932,7 +971,7 @@ func emitArgumentFailure<Result: Codable>(
         brokerError = ActionBrokerError(
             category: .invalidRequest,
             code: "invalid_arguments",
-            message: error.message,
+            message: cliBrokerMessage(code: error.code, message: error.message),
             retryable: false,
             details: ["validation_code": .string(error.code)]
         )
@@ -940,21 +979,21 @@ func emitArgumentFailure<Result: Codable>(
         brokerError = ActionBrokerError(
             category: .invalidRequest,
             code: error.code,
-            message: error.message,
+            message: cliBrokerMessage(code: error.code, message: error.message),
             retryable: false
         )
     case let error as ScreenshotScrollingActionValidationError:
         brokerError = ActionBrokerError(
             category: .invalidRequest,
             code: error.code,
-            message: error.message,
+            message: cliBrokerMessage(code: error.code, message: error.message),
             retryable: false
         )
     default:
         brokerError = ActionBrokerError(
             category: .invalidRequest,
             code: "invalid_arguments",
-            message: "Invalid screenshot arguments.",
+            message: cliText("Invalid screenshot arguments.", "截图参数无效。", "スクリーンショットの引数が無効です。"),
             retryable: false
         )
     }
@@ -1052,7 +1091,7 @@ func submitToBroker<Payload: Codable, Result: Codable>(
             result.finish(.failure(ActionBrokerError(
                 category: .transport,
                 code: "invalid_broker_response",
-                message: "The action broker returned an invalid response.",
+                message: cliText("The action broker returned an invalid response.", "操作代理返回的响应无效。", "アクションブローカーから無効な応答が返されました。"),
                 retryable: false
             )))
         }
@@ -1099,7 +1138,7 @@ private final class BrokerReplyBox<Result: Codable>: @unchecked Sendable {
         let result = outcome ?? .failure(ActionBrokerError(
             category: .transport,
             code: "broker_response_timeout",
-            message: "The action broker did not return a terminal response before the deadline.",
+            message: cliText("The action broker did not return a terminal response before the deadline.", "操作代理未及时响应。", "アクションブローカーから時間内に応答がありませんでした。"),
             retryable: true
         ))
         condition.unlock()
@@ -1125,7 +1164,11 @@ enum BlocksCLITransportError: Error {
 
     // XPC failure does not reveal module authorization or establish that the
     // peer's signing identity was rejected. Keep both possibilities explicit.
-    static let brokerUnavailableMessage = "Unable to connect to a verified BlocksActionBroker. Check CLI module access in Blocks settings and background-item approval in System Settings. If already enabled, the Broker may be unavailable or its registration/signing identity may be stale after an update; this error does not establish that access is disabled. For source upgrades, use script/dev.sh run or update so the installed App can prepare automatically. Older installations may require the one-time migration described by the installer. Preserve the existing installation if authenticated preparation fails; do not kill a possibly busy Broker."
+    static let brokerUnavailableMessage = cliText(
+        "Cannot reach BlocksActionBroker. Check CLI module access in Blocks and background items in System Settings. A connection failure does not establish that access is disabled. After a source upgrade, follow the migration instructions. Keep the current installation and don’t force quit the service.",
+        "无法连接 BlocksActionBroker，授权状态未知。请检查 CLI 模块权限和系统后台项目。源码升级后请按迁移说明操作，保留当前安装，勿强制退出服务。",
+        "BlocksActionBroker に接続できず、許可状態は不明です。CLI モジュールの許可とシステム設定のバックグラウンド項目を確認してください。ソース版の更新時は移行手順に従い、現在のアプリを残し、サービスを強制終了しないでください。"
+    )
 
     var brokerError: ActionBrokerError {
         switch self {
@@ -1140,35 +1183,35 @@ enum BlocksCLITransportError: Error {
             return ActionBrokerError(
                 category: .permission,
                 code: "cli_identity_unavailable",
-                message: "The Blocks CLI signing identity could not be verified.",
+                message: cliText("The Blocks CLI signing identity could not be verified.", "无法验证 Blocks CLI 的签名。", "Blocks CLI の署名を確認できませんでした。"),
                 retryable: false
             )
         case .untrustedPeer:
             return ActionBrokerError(
                 category: .permission,
                 code: "broker_identity_untrusted",
-                message: "The BlocksActionBroker identity could not be verified.",
+                message: cliText("The BlocksActionBroker identity could not be verified.", "无法验证 BlocksActionBroker 的身份。", "BlocksActionBroker の識別情報を確認できませんでした。"),
                 retryable: false
             )
         case .localAppUnavailable:
             return ActionBrokerError(
                 category: .availability,
                 code: "broker_unavailable",
-                message: "Unable to connect to the verified local Blocks App. Open Blocks and retry.",
+                message: cliText("Unable to connect to the verified local Blocks App. Open Blocks and retry.", "无法连接已验证的本地 Blocks 应用。请打开 Blocks 后重试。", "検証済みのローカル Blocks に接続できませんでした。Blocks を開いて再試行してください。"),
                 retryable: true
             )
         case .localTimedOut:
             return ActionBrokerError(
                 category: .timeout,
                 code: "broker_response_timeout",
-                message: "The local Blocks App did not return a terminal response before the deadline.",
+                message: cliText("The local Blocks App did not return a terminal response before the deadline.", "本地 Blocks 应用未及时响应。", "ローカルの Blocks から時間内に応答がありませんでした。"),
                 retryable: true
             )
         case .localInvalidResponse:
             return ActionBrokerError(
                 category: .transport,
                 code: "invalid_broker_response",
-                message: "The local Blocks App returned an invalid response.",
+                message: cliText("The local Blocks App returned an invalid response.", "本地 Blocks 应用返回的响应无效。", "ローカルの Blocks から無効な応答が返されました。"),
                 retryable: false
             )
         }
@@ -1268,7 +1311,7 @@ func executeAction<Payload: Codable, Result: Codable>(
             resultType: resultType
         )
         try destination.finish(success: response.status == .completed)
-        return encodeCLIOutput(response, exitCode: response.status == .completed ? 0 : 1)
+        return encodeCLIOutput(CLITerminalOutput(response), exitCode: response.status == .completed ? 0 : 1)
     } catch {
         let failure = classifyActionFailure(error)
         return encodeCLIOutput(
@@ -1312,7 +1355,7 @@ private func clipboardOptionValue(
 ) throws -> String {
     let value = try optionValue(after: option, at: index, in: args)
     guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        throw ScreenshotCLIParseError(code: "invalid_arguments", message: "\(option) must not be empty.")
+        throw ScreenshotCLIParseError(code: "invalid_arguments", message: cliText("\(option) must not be empty.", "\(option) 不能为空。", "\(option) に空の値は指定できません。"))
     }
     return value
 }
@@ -1329,16 +1372,16 @@ private func parseClipboardOptions(
     while index < args.count {
         let option = args[index]
         guard allowed.contains(option) else {
-            throw ScreenshotCLIParseError(message: "Unknown or unsupported clipboard option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown or unsupported clipboard option: \(option)", "未知或不支持的剪贴板选项：\(option)", "不明または未対応のクリップボードオプション: \(option)"))
         }
         switch option {
         case "--record-id":
             let value = try clipboardOptionValue(option, index, args)
             guard recordIDs.insert(value).inserted else {
-                throw ScreenshotCLIParseError(code: "duplicate_record_id", message: "Duplicate record ID.")
+                throw ScreenshotCLIParseError(code: "duplicate_record_id", message: cliText("Duplicate record ID.", "记录 ID 重复。", "レコード ID が重複しています。"))
             }
             guard options.recordIDs.count < ClipboardManagementLimits.maxRecords else {
-                throw ScreenshotCLIParseError(code: "too_many_record_ids", message: "At most 1000 record IDs are allowed.")
+                throw ScreenshotCLIParseError(code: "too_many_record_ids", message: cliText("At most 1000 record IDs are allowed.", "最多可指定 1000 个记录 ID。", "指定できるレコード ID は 1000 件までです。"))
             }
             options.recordIDs.append(value)
             index += 2
@@ -1370,7 +1413,7 @@ private func parseClipboardOptions(
             try rejectDuplicate(option, seen: &seen)
             let value = try clipboardOptionValue(option, index, args)
             guard let parsed = Int(value), (1...ClipboardManagementLimits.maxRecords).contains(parsed) else {
-                throw ScreenshotCLIParseError(code: "invalid_limit", message: "--limit must be between 1 and 1000.")
+                throw ScreenshotCLIParseError(code: "invalid_limit", message: cliText("--limit must be between 1 and 1000.", "--limit 必须介于 1 到 1000。", "--limit には 1〜1000 を指定してください。"))
             }
             options.limit = parsed
             index += 2
@@ -1378,7 +1421,7 @@ private func parseClipboardOptions(
             try rejectDuplicate(option, seen: &seen)
             let value = try clipboardOptionValue(option, index, args)
             guard let parsed = Int(value), parsed >= 0 else {
-                throw ScreenshotCLIParseError(code: "invalid_offset", message: "--offset must be a non-negative integer.")
+                throw ScreenshotCLIParseError(code: "invalid_offset", message: cliText("--offset must be a non-negative integer.", "--offset 必须为非负整数。", "--offset には 0 以上の整数を指定してください。"))
             }
             options.offset = parsed
             index += 2
@@ -1395,7 +1438,7 @@ private func parseClipboardOptions(
             options.dryRun = true
             index += 1
         default:
-            throw ScreenshotCLIParseError(message: "Unknown clipboard option: \(option)")
+            throw ScreenshotCLIParseError(message: cliText("Unknown clipboard option: \(option)", "未知剪贴板选项：\(option)", "不明なクリップボードオプション: \(option)"))
         }
     }
     return options
@@ -1407,19 +1450,19 @@ private func clipboardImportDocument(at path: String) throws -> ClipboardImportD
     }
     guard descriptor >= 0 else {
         let code = errno == ELOOP ? "import_symlink_rejected" : "import_unavailable"
-        throw ScreenshotCLIParseError(code: code, message: "Unable to read import document safely.")
+        throw ScreenshotCLIParseError(code: code, message: cliText("Unable to read import document safely.", "无法安全读取导入文件。", "読み込むファイルを安全に開けませんでした。"))
     }
     defer { Darwin.close(descriptor) }
 
     var metadata = stat()
     guard fstat(descriptor, &metadata) == 0 else {
-        throw ScreenshotCLIParseError(code: "import_unavailable", message: "Unable to inspect import document.")
+        throw ScreenshotCLIParseError(code: "import_unavailable", message: cliText("Unable to inspect import document.", "无法检查导入文件。", "読み込むファイルを確認できませんでした。"))
     }
     guard metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
-        throw ScreenshotCLIParseError(code: "import_not_regular_file", message: "Import document must be a regular file.")
+        throw ScreenshotCLIParseError(code: "import_not_regular_file", message: cliText("Import document must be a regular file.", "导入路径必须指向普通文件。", "読み込み元には通常のファイルを指定してください。"))
     }
     guard metadata.st_size >= 0, metadata.st_size <= off_t(ClipboardManagementLimits.maxDocumentBytes) else {
-        throw ScreenshotCLIParseError(code: "document_too_large", message: "Import document exceeds the 32 MiB limit.")
+        throw ScreenshotCLIParseError(code: "document_too_large", message: cliText("Import document exceeds the 32 MiB limit.", "导入文件超过 32 MiB。", "読み込むファイルが 32 MiB を超えています。"))
     }
 
     var data = Data()
@@ -1431,19 +1474,19 @@ private func clipboardImportDocument(at path: String) throws -> ClipboardImportD
         if count == 0 { break }
         if count < 0 {
             if errno == EINTR { continue }
-            throw ScreenshotCLIParseError(code: "import_unavailable", message: "Unable to read import document safely.")
+            throw ScreenshotCLIParseError(code: "import_unavailable", message: cliText("Unable to read import document safely.", "无法安全读取导入文件。", "読み込むファイルを安全に開けませんでした。"))
         }
         guard data.count <= ClipboardManagementLimits.maxDocumentBytes - count else {
-            throw ScreenshotCLIParseError(code: "document_too_large", message: "Import document exceeds the 32 MiB limit.")
+            throw ScreenshotCLIParseError(code: "document_too_large", message: cliText("Import document exceeds the 32 MiB limit.", "导入文件超过 32 MiB。", "読み込むファイルが 32 MiB を超えています。"))
         }
         data.append(contentsOf: buffer.prefix(count))
     }
     do {
         return try ClipboardImportDocument.decode(data)
     } catch let error as ClipboardManagementError {
-        throw ScreenshotCLIParseError(code: error.code, message: "Import document is invalid.")
+        throw ScreenshotCLIParseError(code: error.code, message: cliText("Import document is invalid.", "导入文件无效。", "読み込むファイルが無効です。"))
     } catch {
-        throw ScreenshotCLIParseError(code: "invalid_document", message: "Import document is invalid.")
+        throw ScreenshotCLIParseError(code: "invalid_document", message: cliText("Import document is invalid.", "导入文件无效。", "読み込むファイルが無効です。"))
     }
 }
 
@@ -1471,22 +1514,22 @@ private func makeClipboardInput(
 
 private func requireRecordIDs(_ options: ClipboardCLIOptions, command: String) throws {
     guard !options.recordIDs.isEmpty else {
-        throw ScreenshotCLIParseError(message: "\(command) requires at least one --record-id ID.")
+        throw ScreenshotCLIParseError(message: cliText("\(command) requires at least one --record-id ID.", "\(command) 至少需要一个 --record-id ID。", "\(command) には --record-id ID が 1 件以上必要です。"))
     }
 }
 
 private func requireSelector(_ options: ClipboardCLIOptions, command: String) throws {
     guard !options.recordIDs.isEmpty || options.pinboardID != nil || options.tag != nil || options.query != nil || options.all else {
-        throw ScreenshotCLIParseError(message: "\(command) requires a selector (--record-id, --pinboard-id, --tag, --query, or --all).")
+        throw ScreenshotCLIParseError(message: cliText("\(command) requires a selector (--record-id, --pinboard-id, --tag, --query, or --all).", "\(command) 需要指定范围。请使用 --record-id、--pinboard-id、--tag、--query 或 --all。", "\(command) の対象を指定してください。--record-id、--pinboard-id、--tag、--query、--all のいずれかを使います。"))
     }
     if options.all, (!options.recordIDs.isEmpty || options.pinboardID != nil || options.tag != nil || options.query != nil) {
-        throw ScreenshotCLIParseError(message: "--all cannot be combined with another selector.")
+        throw ScreenshotCLIParseError(message: cliText("--all cannot be combined with another selector.", "--all 不能与其他范围选项同时使用。", "--all はほかの対象指定と併用できません。"))
     }
 }
 
 private func validateAllIsExclusive(_ options: ClipboardCLIOptions) throws {
     if options.all, (!options.recordIDs.isEmpty || options.pinboardID != nil || options.tag != nil || options.query != nil) {
-        throw ScreenshotCLIParseError(message: "--all cannot be combined with another selector.")
+        throw ScreenshotCLIParseError(message: cliText("--all cannot be combined with another selector.", "--all 不能与其他范围选项同时使用。", "--all はほかの対象指定と併用できません。"))
     }
 }
 
@@ -1507,7 +1550,7 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
     case "search":
         let options = try parseClipboardOptions(tail, allowed: ["--query", "--limit", "--offset"])
         guard options.query != nil else {
-            throw ScreenshotCLIParseError(message: "search requires --query QUERY.")
+            throw ScreenshotCLIParseError(message: cliText("search requires --query QUERY.", "search 需要 --query QUERY。", "search には --query QUERY が必要です。"))
         }
         return .init(input: makeClipboardInput(operation: "search", options: options), outputPath: nil)
     case "show":
@@ -1517,7 +1560,7 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
     case "import":
         let options = try parseClipboardOptions(tail, allowed: ["--file", "--dry-run"])
         guard let filePath = options.filePath else {
-            throw ScreenshotCLIParseError(message: "import requires --file PATH.")
+            throw ScreenshotCLIParseError(message: cliText("import requires --file PATH.", "import 需要 --file PATH。", "import には --file PATH が必要です。"))
         }
         return .init(
             input: makeClipboardInput(operation: "import", options: options, document: try clipboardImportDocument(at: filePath)),
@@ -1528,7 +1571,7 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
         try requireSelector(options, command: "export")
         try validateAllIsExclusive(options)
         guard let outputPath = options.outputPath else {
-            throw ScreenshotCLIParseError(message: "export requires --output PATH.")
+            throw ScreenshotCLIParseError(message: cliText("export requires --output PATH.", "export 需要 --output PATH。", "export には --output PATH が必要です。"))
         }
         return .init(input: makeClipboardInput(operation: "export", options: options), outputPath: outputPath)
     case "pin", "unpin":
@@ -1539,22 +1582,22 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
         let options = try parseClipboardOptions(tail, allowed: ["--record-id", "--pinboard-id", "--dry-run"])
         try requireRecordIDs(options, command: command)
         guard options.pinboardID != nil else {
-            throw ScreenshotCLIParseError(message: "move requires --pinboard-id ID.")
+            throw ScreenshotCLIParseError(message: cliText("move requires --pinboard-id ID.", "move 需要 --pinboard-id ID。", "move には --pinboard-id ID が必要です。"))
         }
         return .init(input: makeClipboardInput(operation: "move", options: options), outputPath: nil)
     case "tag":
         guard let operation = tail.first, ["add", "remove"].contains(operation) else {
-            throw ScreenshotCLIParseError(message: "Usage: blocks clipboard tag add|remove --record-id ID [--record-id ID ...] --tag TAG [--dry-run]")
+            throw ScreenshotCLIParseError(message: cliUsage("blocks clipboard tag add|remove --record-id ID [--record-id ID ...] --tag TAG [--dry-run]"))
         }
         let options = try parseClipboardOptions(Array(tail.dropFirst()), allowed: ["--record-id", "--tag", "--dry-run"])
         try requireRecordIDs(options, command: "tag \(operation)")
         guard options.tag != nil else {
-            throw ScreenshotCLIParseError(message: "tag \(operation) requires --tag TAG.")
+            throw ScreenshotCLIParseError(message: cliText("tag \(operation) requires --tag TAG.", "tag \(operation) 需要 --tag TAG。", "tag \(operation) には --tag TAG が必要です。"))
         }
         return .init(input: makeClipboardInput(operation: "tag_\(operation)", options: options), outputPath: nil)
     case "pinboard":
         guard let operation = tail.first else {
-            throw ScreenshotCLIParseError(message: "Usage: blocks clipboard pinboard list|create|rename ...")
+            throw ScreenshotCLIParseError(message: cliUsage("blocks clipboard pinboard list|create|rename ..."))
         }
         let operationArgs = Array(tail.dropFirst())
         switch operation {
@@ -1564,17 +1607,17 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
         case "create":
             let options = try parseClipboardOptions(operationArgs, allowed: ["--name", "--dry-run"])
             guard options.name != nil else {
-                throw ScreenshotCLIParseError(message: "pinboard create requires --name NAME.")
+                throw ScreenshotCLIParseError(message: cliText("pinboard create requires --name NAME.", "pinboard create 需要 --name NAME。", "pinboard create には --name NAME が必要です。"))
             }
             return .init(input: makeClipboardInput(operation: "pinboard_create", options: options), outputPath: nil)
         case "rename":
             let options = try parseClipboardOptions(operationArgs, allowed: ["--pinboard-id", "--name", "--dry-run"])
             guard options.pinboardID != nil, options.name != nil else {
-                throw ScreenshotCLIParseError(message: "pinboard rename requires --pinboard-id ID and --name NAME.")
+                throw ScreenshotCLIParseError(message: cliText("pinboard rename requires --pinboard-id ID and --name NAME.", "pinboard rename 需要 --pinboard-id ID 和 --name NAME。", "pinboard rename には --pinboard-id ID と --name NAME が必要です。"))
             }
             return .init(input: makeClipboardInput(operation: "pinboard_rename", options: options), outputPath: nil)
         default:
-            throw ScreenshotCLIParseError(message: "Unknown pinboard command: \(operation). Use list, create, or rename.")
+            throw ScreenshotCLIParseError(message: cliText("Unknown pinboard command: \(operation). Use list, create, or rename.", "未知分组命令：\(operation)。请使用 list、create 或 rename。", "不明なピンボードコマンド: \(operation)。list、create、rename のいずれかを指定してください。"))
         }
     case "delete":
         let options = try parseClipboardOptions(tail, allowed: selectorFlags.union(paginationFlags).union(["--confirm", "--dry-run"]))
@@ -1584,7 +1627,7 @@ private func parseClipboardInvocation(_ args: [String]) throws -> ClipboardCLIIn
         let preview = options.confirmationToken == nil || options.dryRun
         return .init(input: makeClipboardInput(operation: "delete", options: options, forceDryRun: preview), outputPath: nil)
     default:
-        throw ScreenshotCLIParseError(message: "Unknown clipboard command: \(command).\n\(clipboardUsage)")
+        throw ScreenshotCLIParseError(message: cliText("Unknown clipboard command: \(command).\n\(clipboardUsage)", "未知剪贴板命令：\(command)。\n\(clipboardUsage)", "不明なクリップボードコマンド: \(command)\n\(clipboardUsage)"))
     }
 }
 
@@ -1609,7 +1652,7 @@ private struct ClipboardManagementTerminalOutput: Codable {
             terminalResult?.document = nil
         }
         result = terminalResult
-        error = response.error
+        error = response.error?.localizedForCLI(actionID: actionID)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1632,9 +1675,9 @@ private func emitClipboardArgumentFailure(
     if let error = error as? ScreenshotCLIParseError {
         brokerError = .init(category: .invalidRequest, code: error.code, message: error.message, retryable: false)
     } else if let error = error as? ClipboardManagementError {
-        brokerError = .init(category: .invalidRequest, code: error.code, message: "Invalid clipboard management request.", retryable: false)
+        brokerError = .init(category: .invalidRequest, code: error.code, message: cliText("Invalid clipboard management request.", "剪贴板管理请求无效。", "クリップボードの管理リクエストが無効です。"), retryable: false)
     } else {
-        brokerError = .init(category: .invalidRequest, code: "invalid_arguments", message: "Invalid clipboard management request.", retryable: false)
+        brokerError = .init(category: .invalidRequest, code: "invalid_arguments", message: cliText("Invalid clipboard management request.", "剪贴板管理请求无效。", "クリップボードの管理リクエストが無効です。"), retryable: false)
     }
     emitActionFailure(
         actionID: BlocksAction.clipboardManage.actionID,
@@ -1669,7 +1712,7 @@ private func runClipboardCLI(args: [String]) -> Never {
            !invocation.input.dryRun {
             guard let path = invocation.outputPath,
                   let document = response.result?.document else {
-                throw ScreenshotCLIParseError(code: "invalid_broker_response", message: "The broker did not return an export document.")
+                throw ScreenshotCLIParseError(code: "invalid_broker_response", message: cliText("The broker did not return an export document.", "操作代理未返回导出文件。", "ブローカーから書き出しファイルが返されませんでした。"))
             }
             do {
                 destination = try prepareOutputDestination(path: path, allowOverwrite: false)
@@ -1682,7 +1725,7 @@ private func runClipboardCLI(args: [String]) -> Never {
                 try? destination?.finish(success: false)
                 throw ScreenshotCLIParseError(
                     code: "output_write_failed",
-                    message: "Unable to write clipboard export."
+                    message: cliText("Unable to write clipboard export.", "无法保存剪贴板导出文件。", "クリップボードの書き出しファイルを保存できませんでした。")
                 )
             }
         }
@@ -1717,7 +1760,7 @@ private func runClipboardCLI(args: [String]) -> Never {
 }
 
 private let clipboardUsage = """
-clipboard management:
+\(cliText("Clipboard", "剪贴板", "クリップボード"))
   blocks clipboard list [--pinboard-id ID] [--tag TAG] [--query QUERY] [--all] [--limit 1...1000] [--offset N]
   blocks clipboard search --query QUERY [--limit 1...1000] [--offset N]
   blocks clipboard show --record-id ID [--record-id ID ...]
@@ -1731,20 +1774,22 @@ clipboard management:
   blocks clipboard pinboard rename --pinboard-id ID --name NAME [--dry-run]
   blocks clipboard delete (--record-id ID [--record-id ID ...] | --pinboard-id ID | --tag TAG | --query QUERY | --all) [--confirm TOKEN] [--dry-run]
 
-The same operations are available through: blocks run blocks.clipboard.manage OP ...
+\(cliText("Also available through", "也可运行", "同じ操作を実行")): blocks run blocks.clipboard.manage OP ...
 """
 
 private let usage = """
-blocks list | blocks run ACTION [options] | blocks clipboard COMMAND ... | blocks privacy subjects|policy|action ... | blocks plugin COMMAND ... | blocks translation-source COMMAND ...
-capture: blocks run blocks.screenshot.capture [--dry-run] (--interactive [--kind smart] | --no-editor --kind region|window|display) [--display-scope current|all|DISPLAY_ID] [--copy] [--output PATH] [--format png|jpeg] [--watermark default|none|PRESET_UUID]
-history: blocks run blocks.screenshot.history.query [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
-search: blocks run blocks.screenshot.history.search --query QUERY [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
-ocr: blocks run blocks.screenshot.ocr.status --record-id ID [--record-id ID ...] [--dry-run] | blocks run blocks.screenshot.ocr.retry --record-id ID [--dry-run]
-export: blocks run blocks.screenshot.history.export --record-id ID --output PATH [--format png|jpeg] [--overwrite] [--dry-run]
-scrolling: blocks run blocks.screenshot.scrolling.status [--dry-run] | blocks run blocks.screenshot.scrolling.finish --session-id ID [--dry-run] | blocks run blocks.screenshot.scrolling.cancel --session-id ID --confirm [--dry-run]
-translation sources: blocks translation-source --help
-clipboard: blocks clipboard --help
-feedback: blocks feedback --help
+\(cliText("Commands", "命令", "コマンド"))
+blocks list | blocks run ACTION [options] | blocks clipboard COMMAND ... | blocks privacy subjects|policy|action ... | blocks plugin COMMAND ... | blocks translation-source COMMAND ... | blocks feedback COMMAND ...
+\(cliText("capture", "截屏", "撮影")): blocks run blocks.screenshot.capture [--dry-run] (--interactive [--kind smart] | --no-editor --kind region|window|display) [--display-scope current|all|DISPLAY_ID] [--copy] [--output PATH] [--format png|jpeg] [--watermark default|none|PRESET_UUID]
+\(cliText("history", "截图历史", "履歴")): blocks run blocks.screenshot.history.query [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
+\(cliText("search", "搜索历史", "履歴の検索")): blocks run blocks.screenshot.history.search --query QUERY [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
+\(cliText("ocr", "OCR", "OCR")): blocks run blocks.screenshot.ocr.status --record-id ID [--record-id ID ...] [--dry-run] | blocks run blocks.screenshot.ocr.retry --record-id ID [--dry-run]
+\(cliText("export", "导出", "書き出し")): blocks run blocks.screenshot.history.export --record-id ID --output PATH [--format png|jpeg] [--overwrite] [--dry-run]
+\(cliText("scrolling", "滚动截图", "スクロール撮影")): blocks run blocks.screenshot.scrolling.status [--dry-run] | blocks run blocks.screenshot.scrolling.finish --session-id ID [--dry-run] | blocks run blocks.screenshot.scrolling.cancel --session-id ID --confirm [--dry-run]
+\(cliText("translation sources", "翻译源", "翻訳ソース")): blocks translation-source --help
+\(cliText("clipboard", "剪贴板", "クリップボード")): blocks clipboard --help
+\(cliText("feedback", "反馈", "フィードバック")): blocks feedback --help
+\(cliText("plugins", "插件", "プラグイン")): blocks plugin --help
 """
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -1828,7 +1873,7 @@ case "run":
             ok: false,
             action: "unknown",
             result: [String: JSONValue](),
-            error: ActionError(code: "missing_action", message: "Usage: blocks run <action> [options]")
+            error: ActionError(code: "missing_action", message: cliUsage("blocks run <action> [options]"))
         ), exitCode: 2)
     }
     let rawAction = args[1]
@@ -1837,7 +1882,7 @@ case "run":
             ok: false,
             action: rawAction,
             result: [String: JSONValue](),
-            error: ActionError(code: "unknown_action", message: "Unknown action.")
+            error: ActionError(code: "unknown_action", message: cliText("Unknown action.", "未知操作。", "不明なアクションです。"))
         ), exitCode: 1)
     }
 
@@ -2007,7 +2052,7 @@ case "run":
                 category: .invalidRequest,
                 code: "use_translation_source_command",
                 message:
-                    "Use `blocks translation-source --help` for translation source management.",
+                    cliText("Use `blocks translation-source --help` for translation source management.", "运行 `blocks translation-source --help` 查看翻译源管理命令。", "翻訳ソースの管理コマンドは `blocks translation-source --help` で確認できます。"),
                 retryable: false
             ),
             resultType:
@@ -2021,7 +2066,7 @@ case "run":
             error: ActionBrokerError(
                 category: .invalidRequest,
                 code: "use_plugin_command",
-                message: "Use `blocks plugin --help` for plugin management.",
+                message: cliText("Use `blocks plugin --help` for plugin management.", "运行 `blocks plugin --help` 查看插件管理命令。", "プラグインの管理コマンドは `blocks plugin --help` で確認できます。"),
                 retryable: false
             ),
             resultType: PluginDevelopmentActionResult.self,
@@ -2036,6 +2081,6 @@ default:
         ok: false,
         action: "unknown",
         result: [String: JSONValue](),
-        error: ActionError(code: "unknown_command", message: "Unknown command.")
+        error: ActionError(code: "unknown_command", message: cliText("Unknown command.", "未知命令。", "不明なコマンドです。"))
     ), exitCode: 2)
 }

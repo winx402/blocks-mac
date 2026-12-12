@@ -623,12 +623,12 @@ extension ClipboardFeatureCoordinator {
             recordStatus(
                 .failed,
                 title: "status.clipboardPastePermission.title",
-                detail: L10n.string("status.clipboardPastePermission.detail")
+                detail: L10n.string("status.clipboardPastePermission.copiedDetail")
             )
             notificationCoordinator.present(
                 level: .warning,
                 titleKey: "status.clipboardPastePermission.title",
-                detail: L10n.string("status.clipboardPastePermission.detail"),
+                detail: L10n.string("status.clipboardPastePermission.copiedDetail"),
                 deduplicationKey: "clipboard.paste.permission"
             )
         case .targetApplicationNotFrontmost:
@@ -650,12 +650,12 @@ extension ClipboardFeatureCoordinator {
             recordStatus(
                 .failed,
                 title: "status.clipboardPasteFailed.title",
-                detail: L10n.string("status.clipboardPasteRetry.detail")
+                detail: L10n.string("status.clipboardPasteFailed.retry")
             )
             notificationCoordinator.present(
                 level: .error,
                 titleKey: "status.clipboardPasteFailed.title",
-                detail: L10n.string("status.clipboardPasteRetry.detail"),
+                detail: L10n.string("status.clipboardPasteFailed.retry"),
                 deduplicationKey: "clipboard.paste.failed"
             )
         }
@@ -715,7 +715,7 @@ extension ClipboardFeatureCoordinator {
         case .pasteEventFailed:
             recordPasteFailure(.eventCreationFailed, detail: "status.clipboardPasteFailed.eventFailed")
         case .pasteboardWriteFailed:
-            recordPasteFailure(.pasteboardWriteFailed, detail: "status.clipboardPasteFailed.payloadUnavailable")
+            recordPasteFailure(.pasteboardWriteFailed, detail: "status.clipboardPasteFailed.writeFailed")
         case .pasteboardChanged:
             recordPasteFailure(.pasteboardChanged, detail: "status.clipboardPasteRetry.detail")
         case .recordNotFound:

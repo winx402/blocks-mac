@@ -48,12 +48,11 @@ final class ClipboardNotificationCoordinator {
     }
 
     func favoriteChanged(recordID: String, isFavorite: Bool) {
-        present(
+        presentationState.present(BlocksNotificationDescriptor(
             level: .success,
-            titleKey: isFavorite ? "status.clipboardFavorite.title" : "status.clipboardFavoriteRemoved.title",
-            detailKey: isFavorite ? "status.clipboardFavorite.detail" : "status.clipboardFavoriteRemoved.detail",
+            title: L10n.string(isFavorite ? "status.clipboardFavorite.title" : "status.clipboardFavoriteRemoved.title"),
             deduplicationKey: "clipboard.favorite.\(recordID)"
-        )
+        ))
     }
 
     func plainTextCopyFailed() {
@@ -66,12 +65,11 @@ final class ClipboardNotificationCoordinator {
     }
 
     func plainTextCopied() {
-        present(
+        presentationState.present(BlocksNotificationDescriptor(
             level: .success,
-            titleKey: "status.clipboardPlainTextCopied.title",
-            detailKey: "status.clipboardPlainTextCopied.detail",
+            title: L10n.string("status.clipboardPlainTextCopied.title"),
             deduplicationKey: "clipboard.copy-plain-text.succeeded"
-        )
+        ))
     }
 
     /// The ordinary clipboard panel closes as soon as the Pasteboard write
@@ -109,11 +107,10 @@ final class ClipboardNotificationCoordinator {
         fallbackPanelPresenter.shutdown()
     }
 
-    func recordRemoved(remainingCount: Int) {
+    func recordRemoved() {
         presentationState.present(BlocksNotificationDescriptor(
             level: .success,
             title: L10n.string("status.clipboardRemoved.title"),
-            detail: L10n.format("status.clipboardRemoved.detail", remainingCount),
             deduplicationKey: "clipboard.record.removed"
         ))
     }

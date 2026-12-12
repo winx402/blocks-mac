@@ -163,8 +163,6 @@ struct ClipboardFloatingDetailCard: View {
             Button(L10n.string("clipboard.detail.continueEditing"), role: .cancel) {
                 detailStore.continueEditing()
             }
-        } message: {
-            Text(L10n.string("clipboard.detail.unsaved.confirmationMessage"))
         }
     }
 
@@ -384,20 +382,40 @@ struct ClipboardFloatingDetailCard: View {
         VStack(alignment: .leading, spacing: 6) {
             detailLine(L10n.string("clipboard.detail.kind"), record.kind.localizedTitle)
             detailLine(L10n.string("clipboard.detail.source"), record.sourceDisplayName)
-            detailLine(L10n.string("clipboard.detail.items"), "\(record.formatSummary.itemCount)")
-            detailLine(L10n.string("clipboard.detail.types"), summarizedTypes, monospaced: true)
-            detailLine(L10n.string("clipboard.detail.hash"), record.signatureSHA256_12, monospaced: true)
+            DisclosureGroup(L10n.string("clipboard.detail.technicalDetails")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    detailLine(L10n.string("clipboard.detail.items"), "\(record.formatSummary.itemCount)")
+                    detailLine(L10n.string("clipboard.detail.types"), summarizedTypes, monospaced: true)
+                    detailLine(L10n.string("clipboard.detail.hash"), record.signatureSHA256_12, monospaced: true)
+                }
+            }
         }
     }
 
     private func detailMetadataGrid(_ metadata: ClipboardMetadataSnapshot) -> some View {
-        let shortMetadataItems = metadata.items.filter { item in item.category != .long }
-        let longMetadataItems = metadata.items.filter { item in item.category == .long }
+        let technicalFields: Set<String> = ["revision", "signatureShort", "signatureHash", "bundlePathHash"]
+        let visibleItems = metadata.items.filter { !technicalFields.contains($0.id) }
+        let technicalItems = metadata.items.filter { technicalFields.contains($0.id) }
 
         return VStack(alignment: .leading, spacing: 8) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(shortMetadataItems) { item in
-                    metadataItem(item)
+            metadataGrid(visibleItems)
+            if !technicalItems.isEmpty {
+                DisclosureGroup(L10n.string("clipboard.detail.technicalDetails")) {
+                    metadataGrid(technicalItems)
+                }
+            }
+        }
+    }
+
+    private func metadataGrid(_ items: [ClipboardMetadataItem]) -> some View {
+        let shortMetadataItems = items.filter { $0.category != .long }
+        let longMetadataItems = items.filter { $0.category == .long }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !shortMetadataItems.isEmpty {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], alignment: .leading, spacing: 8) {
+                    ForEach(shortMetadataItems) { item in
+                        metadataItem(item)
+                    }
                 }
             }
 

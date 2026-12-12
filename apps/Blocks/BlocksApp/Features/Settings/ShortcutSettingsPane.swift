@@ -40,17 +40,6 @@ struct ShortcutSettingsPane: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
             }
-
-            if shortcutStore.failedShortcutCount > 0 {
-                SettingsRowDivider()
-                Label(
-                    L10n.format("settings.shortcutFailedCount", shortcutStore.failedShortcutCount),
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.orange)
-                .frame(maxWidth: .infinity, minHeight: SettingsLayout.rowMinHeight, alignment: .leading)
-            }
         }
 
         SettingsSection(
@@ -84,8 +73,7 @@ struct ShortcutSettingsPane: View {
             SettingsRowDivider()
 
             SettingsActionRow(
-                title: L10n.string("settings.shortcutRestoreAllDefaults"),
-                detail: L10n.string("settings.shortcutRestoreAllDefaults.scope")
+                title: L10n.string("settings.allShortcuts")
             ) {
                 Button {
                     finishRecording()
@@ -107,24 +95,34 @@ struct ShortcutSettingsPane: View {
                 }
             }
 
-            SettingsRowDivider()
-            SettingsFeedbackSlot(feedback: registrationFeedback)
+            if let registrationFeedback {
+                SettingsRowDivider()
+                SettingsFeedbackSlot(feedback: registrationFeedback)
+            }
         }
-        SettingsSection(title: L10n.string("settings.shortcutDiagnosticsTitle")) {
+        SettingsSection(title: "") {
             DisclosureGroup(isExpanded: $diagnosticsExpanded) {
                 VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xs) {
                     Text(registrationSummary)
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
-                    Text(L10n.string("settings.shortcutDiagnosticsDetail"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    ForEach(failedRegistrations) { result in
+                        Text("\(result.command.localizedTitle) · OSStatus \(String(result.osStatus))")
+                            .font(.callout.monospacedDigit())
+                            .textSelection(.enabled)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 6)
             } label: {
-                Label(L10n.string("settings.shortcutDiagnosticsDisclosure"), systemImage: "waveform.path.ecg")
-                    .font(.subheadline.weight(.medium))
+                HStack {
+                    Label(L10n.string("settings.shortcutDiagnosticsDisclosure"), systemImage: "waveform.path.ecg")
+                        .font(.subheadline.weight(.medium))
+                    if failedRegistrations.contains(where: { $0.command.quickPasteIndex != nil }) {
+                        Label(L10n.format("settings.shortcutFailedCount", failedRegistrations.count),
+                              systemImage: "exclamationmark.triangle")
+                    }
+                }
             }
             .padding(.vertical, SettingsLayout.rowVerticalPadding)
         }
@@ -141,6 +139,12 @@ struct ShortcutSettingsPane: View {
         }
         .onDisappear {
             finishRecording()
+        }
+    }
+
+    private var failedRegistrations: [ShortcutRegistrationResult] {
+        shortcutStore.shortcutRegistrationResults.filter {
+            $0.binding.enabled && !$0.registered && !$0.runtimeDisabled
         }
     }
 
@@ -166,12 +170,10 @@ struct ShortcutSettingsPane: View {
             return SettingsFeedbackDescriptor(
                 kind: .success,
                 title: L10n.string("settings.shortcutReregisterAcceptedTitle"),
-                detail: L10n.string("settings.shortcutReregisterAcceptedBrief")
+                detail: L10n.format("settings.shortcutReregisterAcceptedDetail", summary.acceptedCount, summary.disabledCount)
             )
         }
-        let failures = summary.failedResults.map {
-            "\($0.command.localizedTitle) (OSStatus \($0.osStatus))"
-        }.joined(separator: "、")
+        let failures = summary.failedResults.map(\.command.localizedTitle).formatted(.list(type: .and).locale(L10n.languageDisplayLocale))
         return SettingsFeedbackDescriptor(
             kind: .warning,
             title: L10n.string("settings.shortcutReregisterFailedTitle"),
@@ -354,65 +356,109 @@ struct ShortcutRecorderRow: View {
     }
 
     var body: some View {
-        SettingsRowShell(
-            title: command.localizedTitle,
-            detail: "\(binding.compactDisplayValue)\n\(L10n.format("settings.shortcutSource", bindingSource.localizedTitle))",
-            detailAccessibilityLabel: "\(binding.displayValue), \(L10n.format("settings.shortcutSource", bindingSource.localizedTitle))",
-            minHeight: 58
-        ) {
-            HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+        HStack(alignment: .center, spacing: SettingsLayout.rowSpacing) {
+            // Only the text moves between layouts. The controls keep their
+            // identity and position while recording or registration changes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: SettingsLayout.rowSpacing) {
+                    commandLabel
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    shortcutValue
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+                    commandLabel
+                    shortcutValue
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            controls
+                .settingsGeometryProbe("value.\(command.localizedTitle)")
+        }
+        .padding(.vertical, SettingsLayout.rowVerticalPadding)
+        .frame(maxWidth: .infinity, minHeight: 58)
+        .settingsGeometryProbe("rowShell.\(command.localizedTitle)")
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    private var commandLabel: some View {
+        VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xxs) {
+            Text(command.localizedTitle)
+                .font(.body)
+                .settingsGeometryProbe("row.\(command.localizedTitle)")
+            Text(L10n.format("settings.shortcutSource", bindingSource.localizedTitle))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            if let result, result.binding.enabled, !result.registered {
+                Text(result.runtimeDisabled || result.failureReason != nil
+                    ? result.localizedStatus : L10n.string("settings.shortcutRegistrationFailed"))
+                    .font(.callout)
+                    .foregroundStyle(.primary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var shortcutValue: some View {
+        Text(isRecording ? L10n.string("settings.shortcutRecording") : binding.compactDisplayValue)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(binding.enabled ? Color.primary : Color.secondary)
+            .accessibilityLabel(isRecording ? L10n.string("settings.shortcutRecording") : binding.displayValue)
+            .fixedSize(horizontal: false, vertical: true)
+            .settingsGeometryProbe("shortcut.binding.\(command.rawValue)")
+    }
+
+    private var controls: some View {
+        HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+            Group {
                 if let statusPresentation {
                     Image(systemName: statusPresentation.systemImage)
                         .foregroundStyle(statusPresentation.color)
                         .help(statusPresentation.text)
                         .accessibilityLabel(statusPresentation.text)
+                } else {
+                    Color.clear.accessibilityHidden(true)
                 }
+            }
+            .frame(
+                width: BlocksVisualTokens.Control.compactHeight,
+                height: BlocksVisualTokens.Control.compactHeight
+            )
 
-                BlocksCompactActionGroup(
-                    density: .compact,
-                    reservedSlotCount: 2
-                ) {
-                    BlocksCompactIconButton(
-                        systemImage: isRecording
-                            ? "record.circle.fill"
-                            : "keyboard",
-                        label: L10n.format(
-                            isRecording
-                                ? "settings.shortcutRecordingFor"
-                                : "settings.shortcutRecordFor",
-                            command.localizedTitle
-                        ),
-                        isSelected: isRecording,
-                        emphasis: isRecording ? .accent : .standard
-                    ) {
-                        isRecording ? stopRecording() : startRecording()
-                    }
-
-                    BlocksCompactIconButton(
-                        systemImage: "arrow.uturn.backward",
-                        label: L10n.format(
-                            "settings.shortcutRestoreDefaultFor",
-                            command.localizedTitle
-                        ),
-                        isEnabled: bindingSource == .custom
-                    ) {
-                        stopRecording()
-                        shortcutStore.restoreShortcutDefault(for: command)
-                    }
-                }
-
-                SettingsBooleanSwitch(
-                    L10n.format(
-                        "settings.shortcutEnabledFor",
+            BlocksCompactActionGroup(density: .compact, reservedSlotCount: 2) {
+                BlocksCompactIconButton(
+                    systemImage: isRecording ? "record.circle.fill" : "keyboard",
+                    label: L10n.format(
+                        isRecording ? "settings.shortcutRecordingFor" : "settings.shortcutRecordFor",
                         command.localizedTitle
                     ),
-                    isOn: enabledBinding
-                )
+                    isSelected: isRecording,
+                    emphasis: isRecording ? .accent : .standard
+                ) {
+                    isRecording ? stopRecording() : startRecording()
+                }
+
+                BlocksCompactIconButton(
+                    systemImage: "arrow.uturn.backward",
+                    label: L10n.format("settings.shortcutRestoreDefaultFor", command.localizedTitle),
+                    isEnabled: bindingSource == .custom
+                ) {
+                    stopRecording()
+                    shortcutStore.restoreShortcutDefault(for: command)
+                }
             }
+
+            SettingsBooleanSwitch(
+                L10n.format("settings.shortcutEnabledFor", command.localizedTitle),
+                isOn: enabledBinding
+            )
         }
-        .onDisappear {
-            stopRecording()
-        }
+        .controlSize(.small)
+        .fixedSize()
     }
 
     private var enabledBinding: Binding<Bool> {

@@ -485,7 +485,7 @@ private struct BlocksPluginUIComponentView: View {
     }
 
     private var localization: BlocksPluginUIComponentLocalization {
-        component.localized()
+        component.localized(locale: L10n.languageDisplayLocale)
     }
 
     private var localizedTitle: String? {
@@ -539,7 +539,10 @@ private struct BlocksPluginUIComponentView: View {
                 Image(systemName: string("system_image") ?? "photo")
                     .accessibilityLabel(localizedTitle ?? displayText)
             case .resourcePreview:
-                Label(localizedTitle ?? "Resource", systemImage: "doc.richtext")
+                Label(
+                    localizedTitle ?? L10n.string("plugin.component.resource"),
+                    systemImage: "doc.richtext"
+                )
                     .foregroundStyle(.secondary)
             case .status:
                 Label(
@@ -564,7 +567,7 @@ private struct BlocksPluginUIComponentView: View {
                 }
             case .empty:
                 ContentUnavailableView(
-                    localizedTitle ?? "No content",
+                    localizedTitle ?? L10n.string("plugin.component.empty"),
                     systemImage: "tray",
                     description: Text(displayText)
                 )
@@ -588,7 +591,7 @@ private struct BlocksPluginUIComponentView: View {
                 TextField(
                     localizedTitle ?? "",
                     value: doubleBinding("value"),
-                    format: .number
+                    format: .number.locale(L10n.languageDisplayLocale)
                 )
             case .toggle:
                 BlocksBooleanSwitch(
@@ -657,7 +660,9 @@ private struct BlocksPluginUIComponentView: View {
             case .menu:
                 Menu(localizedTitle ?? displayText) {
                     ForEach(component.children) { child in
-                        Button(child.title ?? child.id) {
+                        let title = child.localized(locale: L10n.languageDisplayLocale).title
+                            ?? child.title ?? child.id
+                        Button(title) {
                             if let actionID = child.actionID {
                                 performAction(actionID, actionInputSnapshot)
                             }

@@ -46,7 +46,7 @@ struct PermissionAssistPanelView: View {
     private func panelContent(_ session: PermissionAssistSession) -> some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack(alignment: .firstTextBaseline) {
-                Label(session.kind.title, systemImage: permissionIcon(for: session.kind))
+                Label(title(for: session.kind), systemImage: permissionIcon(for: session.kind))
                     .font(.headline)
                 Spacer()
                 Button(action: onClose) {
@@ -85,10 +85,6 @@ struct PermissionAssistPanelView: View {
                         NSWorkspace.shared.activateFileViewerSelecting([sessionModel.appURL])
                     }
                     .accessibilityIdentifier("permissionAssist.revealTarget")
-
-                    Label(L10n.string("permission.assist.openedSettings"), systemImage: "gearshape.arrow.triangle.2.circlepath")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -146,12 +142,24 @@ struct PermissionAssistPanelView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if session.kind == .accessibility && sessionModel.isSeparateTarget {
-                Text(L10n.format("permission.assist.separateHelperEntry", sessionModel.appDisplayName))
+                Text(L10n.string("permission.assist.helperPurpose"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if session.kind == .inputMonitoring {
+                Text(session.kind.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func title(for kind: PermissionAssistKind) -> String {
+        if kind == .accessibility && sessionModel.isSeparateTarget {
+            return L10n.string("permission.assist.helperAccessibility.title")
+        }
+        return kind.title
     }
 
     private func sessionStateText(for session: PermissionAssistSession) -> String {

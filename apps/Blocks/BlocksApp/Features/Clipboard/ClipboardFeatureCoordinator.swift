@@ -559,7 +559,7 @@ final class ClipboardFeatureCoordinator {
             title: "status.clipboardRemoved.title",
             detail: L10n.format("status.clipboardRemoved.detail", clipboardStore.records.count)
         )
-        notificationCoordinator.recordRemoved(remainingCount: clipboardStore.records.count)
+        notificationCoordinator.recordRemoved()
         return true
     }
 

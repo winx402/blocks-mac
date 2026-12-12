@@ -15,9 +15,9 @@ final class ClipboardEmptyStateTests: XCTestCase {
             (.right, CGSize(width: 360, height: 700)),
         ]
         let presentations = [
-            ClipboardSearchStatusPresentation(title: "没有匹配的记录", detail: "试试调整或清除筛选", systemImage: "tray"),
-            ClipboardSearchStatusPresentation(title: "No matching records", detail: "Adjust or clear filters.", systemImage: "tray"),
-            ClipboardSearchStatusPresentation(title: "一致する履歴がありません", detail: "フィルターを変更または解除", systemImage: "tray"),
+            ClipboardSearchStatusPresentation(title: "没有匹配的记录", detail: nil, systemImage: "tray"),
+            ClipboardSearchStatusPresentation(title: "No matching records", detail: nil, systemImage: "tray"),
+            ClipboardSearchStatusPresentation(title: "一致する履歴がありません", detail: nil, systemImage: "tray"),
         ]
 
         for (position, size) in sizes {
@@ -44,12 +44,13 @@ final class ClipboardEmptyStateTests: XCTestCase {
 
                     // Checking the title/icon themselves catches the old row's
                     // trailing Spacer, even if its outer frame was centered.
-                    for part in ["icon", "title", "detail", "action"] {
+                    for part in ["icon", "title", "action"] {
                         let frame = try XCTUnwrap(capture.frames["clipboard.empty.\(part)"])
                         XCTAssertEqual(frame.midX, viewport.midX, accuracy: 1, part)
                         XCTAssertGreaterThanOrEqual(frame.minX, viewport.minX - 1, part)
                         XCTAssertLessThanOrEqual(frame.maxX, viewport.maxX + 1, part)
                     }
+                    XCTAssertNil(capture.frames["clipboard.empty.detail"])
                     XCTAssertEqual(actionCount, 0, "Layout must not clear filters automatically")
                 }
             }
@@ -165,17 +166,23 @@ final class ClipboardEmptyStateTests: XCTestCase {
     }
 
     func testHistoryEmptyAndFailurePresentationsDoNotInventAFilterAction() throws {
-        for image in ["tray", "externaldrive.badge.exclamationmark", "clock.badge.questionmark"] {
+        let presentations = [
+            ClipboardSearchStatusPresentation(title: "No clipboard history", detail: nil, systemImage: "tray"),
+            ClipboardSearchStatusPresentation(title: "Storage unavailable", detail: "Existing records are safe.", systemImage: "externaldrive.badge.exclamationmark"),
+            ClipboardSearchStatusPresentation(title: "Still indexing", detail: "Results may appear later.", systemImage: "clock.badge.questionmark"),
+        ]
+        for presentation in presentations {
             let capture = ClipboardEmptyStateGeometryCapture()
             let window = makeWindow(
                 position: .right, size: CGSize(width: 280, height: 360),
-                presentation: ClipboardSearchStatusPresentation(title: "Status", detail: "Status detail", systemImage: image),
+                presentation: presentation,
                 scheme: .dark, capture: capture, onClearFilters: nil
             )
             defer { close(window) }
             layout(window)
             XCTAssertNotNil(capture.frames["clipboard.empty.title"])
             XCTAssertNil(capture.frames["clipboard.empty.action"])
+            XCTAssertEqual(capture.frames["clipboard.empty.detail"] != nil, presentation.detail != nil)
         }
     }
 

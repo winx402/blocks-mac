@@ -3,7 +3,7 @@ import Foundation
 
 struct ClipboardSearchStatusPresentation: Equatable {
     let title: String
-    let detail: String
+    let detail: String?
     let systemImage: String
 }
 
@@ -100,7 +100,7 @@ enum ClipboardSearchCoordinator {
         if recordsAreEmpty {
             return ClipboardSearchStatusPresentation(
                 title: L10n.string("clipboard.hardening.state.empty.title"),
-                detail: L10n.string("clipboard.hardening.state.empty.detail"),
+                detail: nil,
                 systemImage: "tray"
             )
         }
@@ -112,7 +112,7 @@ enum ClipboardSearchCoordinator {
         case .empty:
             return ClipboardSearchStatusPresentation(
                 title: L10n.string("clipboard.search.state.empty.title"),
-                detail: L10n.string("clipboard.search.state.empty.detail"),
+                detail: nil,
                 systemImage: "magnifyingglass"
             )
         case .emptyIndexing:

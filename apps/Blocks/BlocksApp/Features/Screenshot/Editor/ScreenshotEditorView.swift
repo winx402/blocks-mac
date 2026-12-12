@@ -1255,21 +1255,23 @@ private struct ScreenshotMoreToolsPanel: View {
 struct ScreenshotEditorPropertiesContentLayout: View {
     let maximumWidth: CGFloat
     let maximumPluginInspectorHeight: CGFloat
-    let propertyContent: AnyView
+    let propertyContent: AnyView?
     var pluginContent: AnyView? = nil
 
     var body: some View {
         VStack(spacing: BlocksVisualTokens.Spacing.xs) {
-            ScreenshotChromeContentLayout(
-                maximumWidth: maximumWidth,
-                height: ScreenshotDesignTokens.toolbarPropertyHeight
-            ) {
-                propertyContent
+            if let propertyContent {
+                ScreenshotChromeContentLayout(
+                    maximumWidth: maximumWidth,
+                    height: ScreenshotDesignTokens.toolbarPropertyHeight
+                ) {
+                    propertyContent
+                }
+                .blocksSurface(
+                    .panel,
+                    cornerRadius: BlocksVisualTokens.CornerRadius.section
+                )
             }
-            .blocksSurface(
-                .panel,
-                cornerRadius: BlocksVisualTokens.CornerRadius.section
-            )
 
             if let pluginContent {
                 ScreenshotPluginInspectorSection(
@@ -1358,14 +1360,19 @@ struct ScreenshotExpandedPropertiesRow: View {
         ScreenshotEditorPropertiesContentLayout(
             maximumWidth: maximumWidth,
             maximumPluginInspectorHeight: maximumPluginInspectorHeight,
-            propertyContent: AnyView(
-                ScreenshotChromePropertyStrip(
-                    propertyContents: AnyView(propertyContents),
-                    inspectorPresentationID: inspectorPresentationID
-                )
-            ),
+            propertyContent: propertyStrip,
             pluginContent: pluginContent
         )
+    }
+
+    private var propertyStrip: AnyView? {
+        guard store.activeToolbarItemID != .select || store.selectedElement != nil else {
+            return nil
+        }
+        return AnyView(ScreenshotChromePropertyStrip(
+            propertyContents: AnyView(propertyContents),
+            inspectorPresentationID: inspectorPresentationID
+        ))
     }
 }
 
@@ -1433,10 +1440,6 @@ private extension ScreenshotExpandedPropertiesRow {
                     onSelect: store.applyAspectSelection,
                     onSave: store.preferencesStore.saveCustomConstraint
                 )
-            } else if store.selectedTool == .select, store.selectedElement == nil {
-                Text(L10n.string("screenshot.editor.noSelection"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } else {
                 if store.selectedElement != nil { objectActions }
                 toolSpecificControls

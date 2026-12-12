@@ -52,11 +52,13 @@ struct BlocksApp: App {
             SettingsNavigationCommands()
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .appInfo) {
-                Button(appUpdates.checkButtonTitle) {
-                    appUpdates.checkForUpdates()
+                if DistributionChannel.current.supportsInAppUpdates {
+                    Button(appUpdates.checkButtonTitle) {
+                        appUpdates.checkForUpdates()
+                    }
+                    .disabled(!appUpdates.canCheckForUpdates)
+                    .help(appUpdates.statusText)
                 }
-                .disabled(!appUpdates.canCheckForUpdates)
-                .help(appUpdates.statusText)
             }
             CommandGroup(replacing: .appSettings) {
                 Button(L10n.string("menu.settings")) {
