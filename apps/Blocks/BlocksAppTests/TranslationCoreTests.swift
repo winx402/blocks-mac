@@ -783,10 +783,10 @@ final class TranslationCoreTests: XCTestCase {
     func testNoEnabledTranslationServiceWarningIsLocalized() throws {
         let expected = [
             "en":
-                "Translation is currently unavailable. Enable at least one service.",
+                "Enable at least one service to translate.",
             "ja":
-                "現在は翻訳できません。少なくとも1つのサービスを有効にしてください。",
-            "zh-Hans": "当前无法翻译，请至少启用一个服务。",
+                "翻訳するにはサービスを 1 つ以上有効にしてください。",
+            "zh-Hans": "启用至少一个服务即可翻译。",
         ]
 
         for (language, localizedValue) in expected {

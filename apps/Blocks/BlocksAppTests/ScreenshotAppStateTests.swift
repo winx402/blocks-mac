@@ -20643,7 +20643,12 @@ final class ScreenshotAppStateTests: XCTestCase {
             view.accessibilityLabel(),
             L10n.string("screenshot.selection.accessibility.canvas")
         )
-        XCTAssertFalse((view.accessibilityValue() as? String ?? "").isEmpty)
+        // Instructions are AXHelp, not the group's current value. Check the
+        // exact localized hint without requiring duplicate VoiceOver output.
+        let instructions = L10n.string("screenshot.selection.hint.ready")
+        XCTAssertFalse(instructions.isEmpty)
+        XCTAssertNotEqual(instructions, "screenshot.selection.hint.ready")
+        XCTAssertEqual(view.accessibilityHelp(), instructions)
     }
 
     func testSelectionToolbarDragHandleHasAtLeastThirtySixPointHitTarget() throws {
