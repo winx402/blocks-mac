@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum DeviceSSHAuthMethod: String, Codable, Sendable {
-    case password, agent, privateKey
+    case automatic, password, agent, privateKey
 }
 
 /// Only the non-secret settings of a completed login belong in the directory.
@@ -10,56 +10,98 @@ struct DeviceSSHLoginRecord: Codable, Equatable, Sendable {
     let method: DeviceSSHAuthMethod
     let privateKeyPath: String?
     let verifiedAt: Date
+    var alias: String? = nil
 }
 
 struct DeviceSSHCredentials: Sendable {
     var username = ""
-    var method: DeviceSSHAuthMethod = .password
+    var method: DeviceSSHAuthMethod = .automatic
+    var preferredAlias: String?
+    var overridesUsername = false
+    var configuration: DeviceSSHResolvedConfig?
     var privateKeyPath = ""
     var secret = ""
 
     init(record: DeviceSSHLoginRecord? = nil) {
         guard let record else { return }
         username = record.username
-        method = record.method
+        preferredAlias = record.alias
         privateKeyPath = record.privateKeyPath ?? ""
     }
 
     var isComplete: Bool {
-        guard !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        switch method {
-        case .password: return !secret.isEmpty
-        case .agent: return true
-        case .privateKey: return !privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        method != .privateKey || !privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+}
 
-    func verifiedLogin(for observation: DeviceObservation) async throws -> DeviceSSHLoginRecord {
-        var credentials = self
-        credentials.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await DeviceSSHLogin().verify(observation, credentials: credentials)
-        try Task.checkCancellation()
-        return DeviceSSHLoginRecord(
-            username: credentials.username, method: method,
-            privateKeyPath: method == .privateKey ? privateKeyPath : nil,
-            verifiedAt: Date()
-        )
+struct DeviceSSHConfigNotice: View {
+    @ObservedObject var interaction: DeviceSSHInteraction
+    var body: some View {
+        if let error = interaction.accessError {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+                Text(error.localizedDescription).font(.callout)
+                HStack {
+                    if interaction.requestedURL != nil {
+                        Button(L10n.string("devices.config.grant"), action: interaction.grantAccess)
+                    }
+                    Button(L10n.string("devices.config.manual"), action: interaction.skipConfiguration)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 
 struct DeviceSSHLoginForm: View {
     @Binding var credentials: DeviceSSHCredentials
+    @ObservedObject var interaction: DeviceSSHInteraction
 
     var body: some View {
-        SettingsSection(title: L10n.string("devices.login.title")) {
+        if interaction.accessError != nil {
+            DeviceSSHConfigNotice(interaction: interaction)
+        } else {
+            DisclosureGroup(isExpanded: $interaction.manual) {
+                fields
+            } label: {
+                HStack {
+                    Text(L10n.string("devices.config.options"))
+                    Spacer()
+                    if !interaction.manual {
+                        Text(summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+            }
+            .accessibilityIdentifier("devices.login.options")
+            .textFieldStyle(.roundedBorder)
+        }
+    }
+
+    private var summary: String {
+        switch credentials.method {
+        case .automatic: credentials.configuration?.alias ?? L10n.string("devices.config.automatic")
+        case .password: L10n.string("devices.login.password")
+        case .privateKey: L10n.string("devices.login.privateKey")
+        case .agent: "SSH Agent"
+        }
+    }
+
+    private var fields: some View {
+        SettingsSection(title: "") {
             SettingsFormRow(title: L10n.string("devices.login.username")) {
-                TextField(L10n.string("devices.login.username"), text: $credentials.username)
+                TextField(L10n.string("devices.login.username"), text: Binding(
+                    get: { credentials.username },
+                    set: {
+                        credentials.username = $0
+                        credentials.overridesUsername = !$0.isEmpty
+                    }
+                ), prompt: Text(credentials.configuration?.username ?? L10n.string("devices.config.automatic")))
                     .labelsHidden()
                     .accessibilityIdentifier("devices.login.username")
             }
             SettingsRowDivider()
             SettingsFormRow(title: L10n.string("devices.login.method")) {
                 Picker(L10n.string("devices.login.method"), selection: $credentials.method) {
+                    Text(L10n.string("devices.config.automatic")).tag(DeviceSSHAuthMethod.automatic)
                     Text(L10n.string("devices.login.password")).tag(DeviceSSHAuthMethod.password)
                     Text(L10n.string("devices.login.privateKey")).tag(DeviceSSHAuthMethod.privateKey)
                     Text("SSH Agent").tag(DeviceSSHAuthMethod.agent)
@@ -91,18 +133,7 @@ struct DeviceSSHLoginForm: View {
                     }
                 }
             }
-            if credentials.method != .agent {
-                SettingsRowDivider()
-                let label = L10n.string(credentials.method == .password ? "devices.login.password" : "devices.login.passphrase")
-                SettingsFormRow(title: label, detail: L10n.string("devices.login.once")) {
-                    SecureField(label, text: $credentials.secret)
-                        .labelsHidden()
-                        .accessibilityIdentifier("devices.login.secret")
-                }
-            }
         }
-        .textFieldStyle(.roundedBorder)
-        .onChange(of: credentials.method) { _, _ in credentials.secret = "" }
     }
 }
 
@@ -112,6 +143,7 @@ struct DeviceSSHVerifyPage: View {
     let colorHex: String
     let onBack: () -> Void
 
+    @StateObject private var interaction = DeviceSSHInteraction()
     @State private var credentials: DeviceSSHCredentials
     @State private var task: Task<Void, Never>?
     @State private var errorMessage: String?
@@ -135,8 +167,14 @@ struct DeviceSSHVerifyPage: View {
         ) {
             EmptyView()
         } content: {
-            DeviceSSHLoginForm(credentials: $credentials)
-                .disabled(task != nil || !isCurrent)
+            if let request = interaction.request {
+                DeviceSSHQuestion(interaction: interaction, request: request).id(request.id)
+            } else if task != nil || !interaction.loaded {
+                ProgressView(L10n.string("devices.ssh.checking"))
+            } else {
+                DeviceSSHLoginForm(credentials: $credentials, interaction: interaction)
+                    .disabled(!isCurrent)
+            }
             if !isCurrent {
                 SettingsSectionNote(text: L10n.string("devices.identity.review.stale"))
             } else if let errorMessage {
@@ -144,14 +182,20 @@ struct DeviceSSHVerifyPage: View {
                     .accessibilityIdentifier("devices.login.error")
             }
         } actions: {
-            if task != nil { ProgressView().controlSize(.small) }
             Button(L10n.string("common.cancel"), action: onBack)
-            Button(L10n.string("devices.login.verify"), action: verify)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!credentials.isComplete || task != nil || !isCurrent)
-                .accessibilityIdentifier("devices.login.submit")
+            if task == nil && interaction.request == nil {
+                Button(L10n.string("devices.login.verify"), action: verify)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!credentials.isComplete || !isCurrent || !interaction.loaded || interaction.accessError != nil)
+                    .accessibilityIdentifier("devices.login.submit")
+            }
+        }
+        .task {
+            await interaction.load()
+            if !Task.isCancelled && interaction.accessError == nil { verify() }
         }
         .onDisappear {
+            interaction.cancel()
             task?.cancel()
             credentials.secret = ""
         }
@@ -164,12 +208,16 @@ struct DeviceSSHVerifyPage: View {
             defer { task = nil }
             let result: DeviceSSHLoginRecord
             do {
-                result = try await credentials.verifiedLogin(for: entry.observation)
+                result = try await interaction.verify(entry.observation, credentials: credentials)
             } catch {
                 guard !Task.isCancelled else { return }
+                guard !(error is CancellationError) else { return }
                 errorMessage = error.localizedDescription
+                if error is DeviceSSHConfigError { return }
                 do {
-                    try model.invalidateSSHLogin(for: entry)
+                    try model.invalidateSSHLogin(
+                        for: entry, authenticationRejected: (error as? DeviceSSHLoginError) == .authenticationFailed
+                    )
                     if let updated = model.entries.first(where: { $0.id == entry.id }) {
                         entry = updated
                     }

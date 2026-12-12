@@ -51,10 +51,10 @@ struct DeviceManagementPane: View {
                             ForEach(model.profiles) { profile in
                                 let entries = model.savedEntries(for: profile.id)
                                 let name = model.displayName(for: profile)
-                                let status = DeviceReachabilityIndicator(result: model.reachability(for: entries, now: now), isSSH: entries.first?.observation.kind == .ssh && entries.allSatisfy { $0.observation.kind == .ssh })
+                                let status = DeviceStatusIndicator(result: model.deviceStatus(for: entries, now: now))
                                 let hasSSHIdentityConflict = entries.contains { conflicts.contains($0.id) }
                                 let summary = hasSSHIdentityConflict
-                                    ? L10n.format("devices.entry.fact", L10n.string("devices.identity.review"), status.summary)
+                                    ? L10n.format("devices.entry.fact", status.summary, L10n.string("devices.identity.review"))
                                     : status.summary
                                 Button {
                                     present(.profile(profile.id))
@@ -66,7 +66,7 @@ struct DeviceManagementPane: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(L10n.format("devices.details.accessibility", name))
-                                .help(summary)
+                                .help(L10n.format("devices.entry.fact", name, summary))
                                 .accessibilityValue(summary)
                                 .accessibilityIdentifier("devices.card." + profile.id.uuidString)
                             }
@@ -272,7 +272,7 @@ private struct DeviceSavedCard: View {
     let profile: DeviceProfile
     let name: String
     let entries: [DeviceServiceEntry]
-    let status: DeviceReachabilityIndicator
+    let status: DeviceStatusIndicator
     let hasSSHIdentityConflict: Bool
 
     var body: some View {
@@ -287,10 +287,12 @@ private struct DeviceSavedCard: View {
                 DeviceCardEmblem(appearance: appearance, size: 42)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name)
-                        .font(.headline)
-                        .lineLimit(1)
-                        .help(name)
+                    HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+                        Text(name)
+                            .font(.headline)
+                            .lineLimit(1)
+                        status.fixedSize(horizontal: true, vertical: false)
+                    }
 
                     Text(observation.map { $0.address ?? $0.name } ?? "")
                         .font(.caption.monospaced())
@@ -310,9 +312,10 @@ private struct DeviceSavedCard: View {
                 }
                 if hasSSHIdentityConflict {
                     Spacer(minLength: 0)
-                    Label(L10n.string("devices.identity.review"), systemImage: "exclamationmark.triangle")
+                    Image(systemName: "exclamationmark.triangle")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.orange)
+                        .help(L10n.string("devices.identity.review"))
                         .accessibilityHidden(true)
                 }
             }
@@ -321,7 +324,6 @@ private struct DeviceSavedCard: View {
             HStack {
                 Text(L10n.format("devices.cards.addressCount", String(entries.count)))
                 Spacer(minLength: BlocksVisualTokens.Spacing.xs)
-                status.layoutPriority(1)
                 Image(systemName: "arrow.right")
                     .accessibilityHidden(true)
             }
@@ -353,42 +355,52 @@ struct DeviceReachabilityTimeline<Content: View>: View {
     }
 }
 
-struct DeviceReachabilityIndicator: View {
-    let result: DeviceReachabilityResult
-    var isSSH = false
+private struct DeviceStatusIndicator: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
-    private var appearance: (key: String, symbol: String, color: Color) {
+    let result: DeviceStatusResult
+
+    private var appearance: (key: String, color: Color) {
         switch result.kind {
-        case .reachable: (isSSH ? "devices.login.verified" : "devices.status.reachable", "checkmark.circle.fill", .green)
-        case .unreachable: ("devices.status.unreachable", "xmark.circle.fill", .red)
-        case .unknown: (isSSH ? "devices.login.unverified" : "devices.status.unknown", "questionmark.circle", .secondary)
+        case .connected: ("devices.status.connected", .blue)
+        case .reachable: ("devices.status.reachable", .green)
+        case .unreachable: ("devices.status.unreachable", .red)
+        case .unknown: ("devices.status.unknown", .gray)
         }
     }
 
     private var title: String { L10n.string(appearance.key) }
 
-    private var timestamp: String? {
-        result.at.map {
-            L10n.format("devices.status.timestamp", $0.formatted(date: .abbreviated, time: .shortened))
-        }
-    }
-
     var summary: String {
-        guard let timestamp else { return title }
+        let timestamp = result.at.map {
+            let style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.languageDisplayLocale)
+            let key = result.kind == .connected ? "devices.status.connectionTimestamp" : "devices.status.timestamp"
+            return L10n.format(key, $0.formatted(style))
+        } ?? L10n.string("devices.status.noCheckTime")
         return L10n.format("devices.entry.fact", title, timestamp)
     }
 
     var body: some View {
-        Label {
-            Text(title)
-                .foregroundStyle(.secondary)
-        } icon: {
-            Image(systemName: appearance.symbol)
-                .foregroundStyle(appearance.color)
+        HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+            DeviceStatusDot(color: appearance.color)
+            if differentiateWithoutColor {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .font(.caption)
-        .fixedSize(horizontal: true, vertical: false)
         .accessibilityHidden(true)
+    }
+}
+
+struct DeviceStatusDot: View {
+    let color: Color
+
+    var body: some View {
+        Circle()
+            .fill(color)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
     }
 }
 

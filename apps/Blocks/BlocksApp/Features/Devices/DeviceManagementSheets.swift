@@ -217,8 +217,7 @@ struct DeviceDetailsSheet: View {
                                 }
                                 DeviceConnectionRow(
                                     entry: entry,
-                                    reachability: model.reachability(for: [entry], now: now),
-                                    activity: isExpanded ? model.activity(for: [entry]) : nil,
+                                    status: model.connectionStatus(for: entry, now: now),
                                     identityReviews: model.pendingReviews.filter {
                                         $0.hasSSHIdentityConflict && $0.candidateEntryIDs.contains(entry.id)
                                     },
@@ -517,8 +516,7 @@ struct DeviceProfilePage<HeaderActions: View, Content: View, Actions: View>: Vie
 
 private struct DeviceConnectionRow: View {
     let entry: DeviceServiceEntry
-    let reachability: DeviceReachabilityResult
-    let activity: DeviceActivity?
+    let status: DeviceConnectionStatus
     let identityReviews: [DeviceCandidate]
     let isExpanded: Bool
     let canMove: Bool
@@ -538,8 +536,9 @@ private struct DeviceConnectionRow: View {
     }
 
     var body: some View {
-        let status = DeviceReachabilityIndicator(result: reachability, isSSH: observation.kind == .ssh)
-        let summary = identityWarning.map { L10n.format("devices.entry.fact", $0, status.summary) } ?? status.summary
+        let appearance = statusAppearance
+        let title = L10n.string(appearance.key)
+        let summary = identityWarning.map { L10n.format("devices.entry.fact", title, $0) } ?? title
         let expansion = L10n.string(isExpanded ? "devices.profile.expanded" : "devices.profile.collapsed")
 
         VStack(alignment: .leading, spacing: 0) {
@@ -568,9 +567,16 @@ private struct DeviceConnectionRow: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .accessibilityHidden(true)
-                    } else {
-                        status.layoutPriority(1)
                     }
+
+                    HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+                        DeviceStatusDot(color: appearance.color)
+                        Text(title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityHidden(true)
 
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
@@ -595,18 +601,23 @@ private struct DeviceConnectionRow: View {
                     fact("devices.profile.serviceName", value: observation.name)
                     fact("devices.address", value: address)
                     fact("devices.profile.addedSource", value: addedSourceLabel)
+                    fact("devices.status.serviceReachability", value: serviceReachability)
+                    fact("devices.status.session", value: L10n.string(sessionKey))
                     if observation.kind == .ssh {
+                        fact("devices.login.verification", value: L10n.string(verificationKey))
                         if let login = entry.sshLogin {
                             fact("devices.login.username", value: login.username)
-                            fact("devices.login.lastSuccess", value: login.verifiedAt.formatted(date: .abbreviated, time: .standard))
+                            fact("devices.login.method", value: authenticationMethod(login.method))
+                            let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: L10n.languageDisplayLocale)
+                            fact("devices.login.lastSuccess", value: login.verifiedAt.formatted(style))
+                        } else {
+                            fact("devices.login.method", value: L10n.string("devices.login.verification.unverified"))
                         }
                         if identityReviews.isEmpty {
-                            Button(L10n.string("devices.login.verify"), action: onLogin)
+                            Button(L10n.string(verifyActionKey), action: onLogin)
                                 .focused(profileFocus, equals: .login(entry.id))
                                 .accessibilityIdentifier("devices.details.verifyLogin")
                         }
-                    } else if let status = protocolActivityText {
-                        fact("devices.status.protocolActivity", value: status)
                     }
                     ForEach(identityReviews, id: \.observation) { review in
                         Button(action: { onReview(review) }) {
@@ -629,27 +640,59 @@ private struct DeviceConnectionRow: View {
         }
     }
 
-    private var protocolActivityText: String? {
-        guard let activity else { return nil }
-        let key: String
-        switch activity.kind {
-        case .noAddresses, .unchecked, .checking: return nil
-        case .seen: key = "devices.status.seen"
-        case .sshVerified: key = "devices.status.sshVerified"
-        case .notSeen: key = "devices.status.notSeen"
-        case .inconclusive: key = "devices.status.inconclusive"
-        case .sshFailed: key = "devices.status.sshFailed"
-        case .needsReview:
-            guard identityReviews.isEmpty else { return nil }
-            key = "devices.status.needsReview"
+    private var statusAppearance: (key: String, color: Color) {
+        switch (status.session, status.reachability.kind, status.availability, status.verification) {
+        case (.connected, _, _, _): ("devices.status.connected", .blue)
+        case (.connecting, _, _, _): ("devices.status.connecting", .gray)
+        case (_, .unreachable, _, _): ("devices.status.unreachable", .red)
+        case (_, _, .available, _): ("devices.status.available", .green)
+        case (_, _, _, .failed): ("devices.status.authenticationFailed", .red)
+        case (_, .reachable, _, _): ("devices.status.reachable", .green)
+        default: ("devices.status.unknown", .gray)
         }
-        let title = L10n.string(key)
-        guard let activityTimestamp else { return title }
-        return L10n.format("devices.entry.fact", title, activityTimestamp)
     }
 
-    private var activityTimestamp: String? {
-        activity?.at?.formatted(date: .abbreviated, time: .shortened)
+    private var serviceReachability: String {
+        let key = switch status.reachability.kind {
+        case .reachable: "devices.status.reachable"
+        case .unreachable: "devices.status.unreachable"
+        case .unknown: "devices.status.unknown"
+        }
+        let title = L10n.string(key)
+        guard status.session != .connected, let checkedAt = status.reachability.at else { return title }
+        let style = Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.languageDisplayLocale)
+        let timestamp = L10n.format("devices.status.timestamp", checkedAt.formatted(style))
+        return L10n.format("devices.entry.fact", title, timestamp)
+    }
+
+    private var sessionKey: String {
+        switch status.session {
+        case .connected: "devices.status.connected"
+        case .connecting: "devices.status.connecting"
+        case .disconnected: "devices.status.disconnected"
+        }
+    }
+
+    private var verificationKey: String {
+        switch status.verification {
+        case .succeeded: "devices.login.verification.succeeded"
+        case .failed: "devices.login.verification.failed"
+        case .unverified: "devices.login.verification.unverified"
+        case .expired: "devices.login.verification.expired"
+        }
+    }
+
+    private var verifyActionKey: String {
+        entry.sshLogin == nil && status.verification == .unverified ? "devices.login.verify" : "devices.login.reverify"
+    }
+
+    private func authenticationMethod(_ method: DeviceSSHAuthMethod) -> String {
+        switch method {
+        case .automatic: L10n.string("devices.config.automatic")
+        case .password: L10n.string("devices.login.password")
+        case .agent: "SSH Agent"
+        case .privateKey: L10n.string("devices.login.privateKey")
+        }
     }
 
     private func reviewTitle(_ review: DeviceCandidate) -> String {

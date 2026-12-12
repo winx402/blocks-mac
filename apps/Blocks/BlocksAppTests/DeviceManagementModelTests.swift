@@ -558,19 +558,19 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertEqual(entries.map(\.observation), [open, closed, unresolved, malformed])
         XCTAssertEqual(model.candidates.first?.observation, nearby)
         XCTAssertEqual(model.activity(for: [entries[0]]).kind, .seen)
-        XCTAssertEqual(model.reachability(for: entries), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: entries), .init(.unknown))
 
         await model.checkReachability()
-        let result = model.reachability(for: entries)
+        let result = model.deviceStatus(for: entries)
         XCTAssertEqual(result.kind, .reachable)
-        XCTAssertEqual(model.reachability(for: [entries[1]]).kind, .unreachable)
-        XCTAssertEqual(model.reachability(for: [entries[1], entries[2]]).kind, .unknown)
-        XCTAssertEqual(model.reachability(for: [entries[1], entries[3]]).kind, .unknown)
-        XCTAssertEqual(model.reachability(for: [entries[3]]), .init(.unknown))
-        XCTAssertEqual(model.reachability(for: []), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entries[1]]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [entries[1], entries[2]]).kind, .unknown)
+        XCTAssertEqual(model.deviceStatus(for: [entries[1], entries[3]]).kind, .unknown)
+        XCTAssertEqual(model.deviceStatus(for: [entries[3]]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: []), .init(.unknown))
         let checkedAt = try XCTUnwrap(result.at)
-        XCTAssertEqual(model.reachability(for: [entries[0]], now: checkedAt.addingTimeInterval(299)), result)
-        XCTAssertEqual(model.reachability(for: [entries[0]], now: checkedAt.addingTimeInterval(300)), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entries[0]], now: checkedAt.addingTimeInterval(299)), result)
+        XCTAssertEqual(model.deviceStatus(for: [entries[0]], now: checkedAt.addingTimeInterval(300)), .init(.unknown))
     }
 
     func testReachabilityDiscardsCancelledChecksAndEvidenceForChangedEndpoints() async throws {
@@ -589,7 +589,7 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertTrue(model.isCheckingReachability)
         probes.finish(1, with: .success(.reachable))
         await initial.value
-        let firstResult = model.reachability(for: model.entries)
+        let firstResult = model.deviceStatus(for: model.entries)
         XCTAssertEqual(firstResult.kind, .reachable)
 
         let cancelled = Task { await model.checkReachability() }
@@ -598,16 +598,16 @@ final class DeviceManagementModelTests: XCTestCase {
         probes.finish(2, with: .success(.unreachable))
         await cancelled.value
         XCTAssertFalse(model.isCheckingReachability)
-        XCTAssertEqual(model.reachability(for: model.entries), firstResult)
+        XCTAssertEqual(model.deviceStatus(for: model.entries), firstResult)
 
         let stale = Task { await model.checkReachability() }
         await probes.waitForStart(3)
         await model.refresh()
         XCTAssertEqual(model.entries.first?.observation, replacement)
-        XCTAssertEqual(model.reachability(for: model.entries), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: model.entries), .init(.unknown))
         probes.finish(3, with: .success(.reachable))
         await stale.value
-        XCTAssertEqual(model.reachability(for: model.entries), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: model.entries), .init(.unknown))
     }
 
     func testReachabilityLimitsConcurrentChecksAndMergesIdenticalEndpoints() async throws {
@@ -636,7 +636,7 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertFalse(model.isCheckingReachability)
         XCTAssertEqual(probes.starts, 5)
         XCTAssertEqual(model.entries.count, 6)
-        XCTAssertEqual(model.reachability(for: model.entries).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .unreachable)
     }
 
     func testReachabilityMonitorChecksTheDirectoryImmediatelyAndPollsOnlyTheOpenProfile() async throws {
@@ -669,8 +669,8 @@ final class DeviceManagementModelTests: XCTestCase {
         probes.finish(1, with: .success(.unreachable))
         probes.finish(2, with: .success(.unreachable))
         await intervals.waitForStart(1)
-        XCTAssertEqual(model.reachability(for: [first]).kind, .unreachable)
-        XCTAssertEqual(model.reachability(for: [second]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [first]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [second]).kind, .unreachable)
 
         intervals.finish(1, with: .success(()))
         await probes.waitForStart(4)
@@ -683,14 +683,14 @@ final class DeviceManagementModelTests: XCTestCase {
         await probes.waitForStart(5)
         probes.finish(5, with: .success(.unreachable))
         await intervals.waitForStart(3)
-        XCTAssertEqual(model.reachability(for: [first]).kind, .unreachable)
-        XCTAssertEqual(model.reachability(for: [second]).kind, .reachable)
+        XCTAssertEqual(model.deviceStatus(for: [first]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [second]).kind, .reachable)
 
         intervals.finish(3, with: .success(()))
         await probes.waitForStart(6)
         probes.finish(6, with: .success(.reachable))
         await intervals.waitForStart(4)
-        XCTAssertEqual(model.reachability(for: [first]).kind, .reachable)
+        XCTAssertEqual(model.deviceStatus(for: [first]).kind, .reachable)
         XCTAssertEqual(probes.starts, 6)
         model.monitorReachability(in: nil)
         intervals.finish(4, with: .success(()))
@@ -715,7 +715,7 @@ final class DeviceManagementModelTests: XCTestCase {
         probes.finish(1, with: .success(.reachable))
         await intervals.waitForStart(1)
         XCTAssertEqual(probes.starts, 1)
-        let previous = model.reachability(for: model.entries)
+        let previous = model.deviceStatus(for: model.entries)
         XCTAssertEqual(previous.kind, .reachable)
 
         model.requestReachabilityCheck()
@@ -726,7 +726,7 @@ final class DeviceManagementModelTests: XCTestCase {
         model.monitorReachability(in: .directory)
         probes.finish(2, with: .success(.unreachable))
         await probes.waitForStart(3)
-        XCTAssertEqual(model.reachability(for: model.entries), previous)
+        XCTAssertEqual(model.deviceStatus(for: model.entries), previous)
         probes.finish(3, with: .success(.unknown))
         await intervals.waitForStart(2)
         XCTAssertEqual(probes.starts, 3)
@@ -763,11 +763,11 @@ final class DeviceManagementModelTests: XCTestCase {
         let model = DeviceManagementModel(fileURL: url)
 
         await model.checkReachability()
-        XCTAssertEqual(model.reachability(for: model.entries).kind, .reachable)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .reachable)
         close(descriptor)
         listening = false
         await model.checkReachability()
-        XCTAssertEqual(model.reachability(for: model.entries).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .unreachable)
     }
 
     func testSSHMonitoringKeepsTheBaselineAndWaitsForEvidenceThatTheChangedKeyReturned() async throws {
@@ -807,19 +807,20 @@ final class DeviceManagementModelTests: XCTestCase {
         model.monitorReachability(in: .directory)
 
         await probes.waitForStart(1)
-        probes.finish(1, with: .success(server([original])))
+        let handshake = server([original])
+        probes.finish(1, with: .success(handshake))
         await intervals.waitForStart(1)
         XCTAssertTrue(model.pendingReviews.isEmpty)
         XCTAssertEqual(model.entries, [saved, other])
-        XCTAssertEqual(model.reachability(for: [saved]), .init(.reachable, at: login.verifiedAt))
-        XCTAssertEqual(model.reachability(for: [other]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [saved]), .init(.reachable, at: handshake.observedAt))
+        XCTAssertEqual(model.deviceStatus(for: [other]).kind, .unreachable)
 
         intervals.finish(1, with: .success(()))
         await probes.waitForStart(2)
         probes.finish(2, with: .failure(DeviceSSHProbeError.noKeys))
         await intervals.waitForStart(2)
         XCTAssertTrue(model.pendingReviews.isEmpty)
-        XCTAssertEqual(model.reachability(for: [saved]), .init(.reachable, at: login.verifiedAt))
+        XCTAssertEqual(model.deviceStatus(for: [saved]), .init(.reachable, at: handshake.observedAt))
 
         intervals.finish(2, with: .success(()))
         await probes.waitForStart(3)
@@ -831,11 +832,11 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertEqual(review.candidateEntryIDs, [saved.id])
         XCTAssertEqual(review.observation, changed)
         XCTAssertEqual(model.entries.map(\.observation), [saved.observation, other.observation])
-        XCTAssertEqual(model.reachability(for: [saved]).kind, .unknown)
+        XCTAssertEqual(model.deviceStatus(for: [saved]).kind, .unknown)
         let reloaded = DeviceManagementModel(fileURL: url)
         XCTAssertEqual(reloaded.pendingReviews.first?.observation, changed)
         XCTAssertEqual(reloaded.entries, model.entries)
-        XCTAssertEqual(reloaded.reachability(for: reloaded.entries).kind, .unknown)
+        XCTAssertEqual(reloaded.deviceStatus(for: reloaded.entries).kind, .unknown)
 
         for (index, keys) in [[replacement, rsa], [rsa]].enumerated() {
             let round = index + 4
@@ -854,7 +855,8 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertTrue(model.pendingReviews.isEmpty)
         XCTAssertEqual(model.entries.map(\.observation), [saved.observation, other.observation])
         XCTAssertEqual(model.entries.first?.sshLogin, login)
-        XCTAssertEqual(model.reachability(for: [saved]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [saved]).kind, .reachable)
+        XCTAssertEqual(model.connectionStatus(for: saved).availability, .unverified)
         XCTAssertThrowsError(try model.confirm(review, replacing: saved.id)) { error in
             guard case DeviceDirectoryError.staleConfirmation = error else {
                 return XCTFail("Unexpected confirmation error: \(error)")
@@ -958,7 +960,8 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertEqual(model.entries.map(\.id), [entry.id])
         XCTAssertEqual(model.entries.map(\.deviceID), [profile.id])
         XCTAssertEqual(model.entries.map(\.observation), [confirmed])
-        XCTAssertEqual(model.reachability(for: model.entries), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: model.entries), .init(.reachable, at: confirmed.observedAt))
+        XCTAssertEqual(model.connectionStatus(for: entry).availability, .unverified)
         XCTAssertEqual(DeviceManagementModel(fileURL: url).entries, model.entries)
     }
 
@@ -1047,7 +1050,8 @@ final class DeviceManagementModelTests: XCTestCase {
         let newOwner = try model.save(candidate, nickname: nil)
         let newEntry = try XCTUnwrap(model.entries.first { $0.deviceID == newOwner })
         XCTAssertEqual(model.activity(for: [newEntry]), DeviceActivity(.sshVerified, at: new.observedAt))
-        XCTAssertEqual(model.reachability(for: [newEntry]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [newEntry]), .init(.reachable, at: new.observedAt))
+        XCTAssertEqual(model.connectionStatus(for: newEntry).availability, .unverified)
 
         let existing = Task { try await model.probeSSH(host: "server.local", port: 22) }
         await probes.waitForStart(2)
@@ -1055,7 +1059,7 @@ final class DeviceManagementModelTests: XCTestCase {
         probes.finish(2, with: .success(verified))
         _ = try await existing.value
         XCTAssertEqual(model.activity(for: [entry]), DeviceActivity(.sshVerified, at: verified.observedAt))
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entry]), .init(.reachable, at: verified.observedAt))
 
         let identityReview = Task { try await model.probeSSH(host: "server.local", port: 22) }
         await probes.waitForStart(3)
@@ -1064,98 +1068,151 @@ final class DeviceManagementModelTests: XCTestCase {
         _ = try await identityReview.value
         let review = try XCTUnwrap(model.pendingReviews.first)
         XCTAssertEqual(model.activity(for: [newEntry, entry]), DeviceActivity(.needsReview, at: changed.observedAt))
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
-        XCTAssertEqual(model.reachability(for: [entry, newEntry]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entry]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entry, newEntry]), .init(.reachable, at: new.observedAt))
         _ = try model.confirm(review, replacing: entryID)
         XCTAssertEqual(model.activity(for: [entry]), DeviceActivity(.unchecked))
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
+        XCTAssertEqual(model.deviceStatus(for: [entry]), .init(.unknown))
         XCTAssertEqual(model.activity(for: [entry, newEntry]), DeviceActivity(.sshVerified, at: new.observedAt))
     }
 
-    func testSSHLoginExpiresAndPassiveChecksNeverExtendIt() async throws {
+    func testSSHLoginAndHandshakeExpireIndependently() async throws {
         let url = try isolatedURL()
-        let observation = ssh("server.local", fingerprint: "known")
-        let model = DeviceManagementModel(
-            fileURL: url, scan: { .init(observations: [observation], issues: [], completedKinds: [.airplay, .ssh]) },
-            probeEntry: { _ in observation }, probeReachability: { _, _ in .reachable }
-        )
-        _ = try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil)
-        let entry = try XCTUnwrap(model.entries.first)
-
-        await model.checkReachability()
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
-        XCTAssertTrue(model.reachabilityExpirationDates(for: [entry]).isEmpty)
-
+        let baseline = ssh("server.local", fingerprint: "known")
         let login = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
-        try model.recordSSHLogin(login, for: entry)
-        await model.refresh()
+        let handshake = DeviceObservation(
+            kind: .ssh, name: baseline.name, host: baseline.host, port: baseline.port, model: nil,
+            evidence: baseline.evidence, source: baseline.source, observedAt: login.verifiedAt.addingTimeInterval(60)
+        )
+        let model = DeviceManagementModel(
+            fileURL: url, probeEntry: { _ in handshake }, probeReachability: { _, _ in .reachable }
+        )
+        try model.save(DeviceCandidate(baseline, match: .nearby(baseline)), nickname: nil, sshLogin: login)
+        let entry = try XCTUnwrap(model.entries.first)
         await model.checkReachability()
-
         let expiry = login.verifiedAt.addingTimeInterval(300)
-        let reloaded = DeviceManagementModel(fileURL: url)
-        XCTAssertEqual(reloaded.reachability(for: reloaded.entries), .init(.reachable, at: login.verifiedAt))
-        XCTAssertEqual(model.reachabilityExpirationDates(for: [entry]), [expiry])
-        XCTAssertEqual(model.reachability(for: [entry], now: expiry.addingTimeInterval(-1)),
-                       .init(.reachable, at: login.verifiedAt))
-        XCTAssertEqual(model.reachability(for: [entry], now: expiry), .init(.unknown))
-        XCTAssertEqual(reloaded.reachability(for: reloaded.entries, now: expiry), .init(.unknown))
+        XCTAssertEqual(Set(model.reachabilityExpirationDates(for: [entry])), [expiry, expiry.addingTimeInterval(60)])
+        let recent = model.connectionStatus(for: entry, now: expiry.addingTimeInterval(-1))
+        XCTAssertEqual(recent.availability, .available)
+        XCTAssertEqual(recent.verification, .succeeded)
+        XCTAssertEqual(recent.session, .disconnected)
+        let expired = model.connectionStatus(for: entry, now: expiry)
+        XCTAssertEqual(expired.availability, .unverified)
+        XCTAssertEqual(expired.verification, .expired)
+        XCTAssertEqual(model.deviceStatus(for: [entry], now: expiry), .init(.reachable, at: handshake.observedAt))
+        XCTAssertEqual(model.deviceStatus(for: [entry], now: expiry.addingTimeInterval(60)).kind, .unknown)
+        let reopened = DeviceManagementModel(fileURL: url)
+        XCTAssertEqual(reopened.connectionStatus(for: entry, now: expiry).verification, .expired)
+        XCTAssertEqual(reopened.deviceStatus(for: [entry], now: expiry).kind, .unknown)
     }
 
-    func testFailedSSHLoginRevokesReachabilityAndKeepsSavedConfiguration() async throws {
+    func testRejectedSSHLoginLeavesServiceReachableButUnavailable() async throws {
         let url = try isolatedURL()
         let observation = ssh("server.local", fingerprint: "known")
-        let model = DeviceManagementModel(
-            fileURL: url, probeEntry: { _ in observation }, probeReachability: { _, _ in .reachable }
-        )
-        let login = DeviceSSHLoginRecord(
-            username: "operator", method: .privateKey, privateKeyPath: "/Users/operator/.ssh/id_ed25519",
-            verifiedAt: .now
-        )
-        _ = try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil, sshLogin: login)
+        let model = DeviceManagementModel(fileURL: url, probeEntry: { _ in observation }, probeReachability: { _, _ in .reachable })
+        let login = DeviceSSHLoginRecord(username: "operator", method: .privateKey, privateKeyPath: "/tmp/test", verifiedAt: .now)
+        try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil, sshLogin: login)
         let entry = try XCTUnwrap(model.entries.first)
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.reachable, at: login.verifiedAt))
-
-        try model.invalidateSSHLogin(for: entry)
+        try model.invalidateSSHLogin(for: entry, authenticationRejected: true)
         await model.checkReachability()
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
-        let reloaded = DeviceManagementModel(fileURL: url)
-        let afterFailure = try XCTUnwrap(reloaded.entries.first)
-        XCTAssertEqual(afterFailure.sshLogin, login)
-        XCTAssertEqual(reloaded.reachability(for: [afterFailure]), .init(.unknown))
-
+        XCTAssertEqual(model.deviceStatus(for: [entry]).kind, .reachable)
+        let reopened = DeviceManagementModel(fileURL: url)
+        let rejected = try XCTUnwrap(reopened.entries.first)
+        XCTAssertEqual(rejected.sshLogin, login)
+        let status = reopened.connectionStatus(for: rejected)
+        XCTAssertEqual(status.availability, .unavailable)
+        XCTAssertEqual(status.verification, .failed)
+        XCTAssertEqual(status.reachability.kind, .reachable)
+        XCTAssertEqual(status.session, .disconnected)
         let retry = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
-        try reloaded.recordSSHLogin(retry, for: afterFailure)
-        XCTAssertThrowsError(try reloaded.invalidateSSHLogin(for: entry)) {
+        try reopened.recordSSHLogin(retry, for: rejected)
+        XCTAssertThrowsError(try reopened.invalidateSSHLogin(for: entry)) {
             XCTAssertEqual($0 as? DeviceDirectoryError, .staleConfirmation)
         }
-        XCTAssertEqual(reloaded.reachability(for: [entry]), .init(.reachable, at: retry.verifiedAt))
+        XCTAssertEqual(reopened.connectionStatus(for: entry).availability, .available)
+        XCTAssertEqual(reopened.connectionStatus(for: entry).verification, .succeeded)
     }
 
-    func testSSHPortRefusalRevokesReachabilityAndAnOpenPortAloneCannotRestoreIt() async throws {
+    func testSSHTCPByItselfDoesNotProveIdentityOrRestoreLogin() async throws {
         let url = try isolatedURL()
         let observation = ssh("server.local", fingerprint: "known")
         let probes = ControlledDeviceOperation<DeviceReachabilityKind>()
         let model = DeviceManagementModel(
-            fileURL: url, probeEntry: { _ in observation },
+            fileURL: url, probeEntry: { _ in throw DeviceSSHProbeError.noKeys },
             probeReachability: { _, _ in (try? await probes.run()) ?? .unknown }
         )
         let login = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
-        _ = try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil, sshLogin: login)
+        try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil, sshLogin: login)
         let entry = try XCTUnwrap(model.entries.first)
-
         let offline = Task { await model.checkReachability() }
         await probes.waitForStart(1)
         probes.finish(1, with: .success(.unreachable))
         await offline.value
-        XCTAssertEqual(model.reachability(for: [entry]).kind, .unreachable)
-
-        let backOnline = Task { await model.checkReachability() }
+        XCTAssertEqual(model.deviceStatus(for: [entry]).kind, .unreachable)
+        XCTAssertEqual(model.connectionStatus(for: entry).availability, .unavailable)
+        let online = Task { await model.checkReachability() }
         await probes.waitForStart(2)
         probes.finish(2, with: .success(.reachable))
-        await backOnline.value
-        XCTAssertEqual(model.reachability(for: [entry]), .init(.unknown))
-        let reloaded = DeviceManagementModel(fileURL: url)
-        XCTAssertEqual(reloaded.reachability(for: reloaded.entries), .init(.unknown))
+        await online.value
+        XCTAssertEqual(model.deviceStatus(for: [entry]).kind, .unknown)
+        XCTAssertEqual(model.connectionStatus(for: entry).verification, .unverified)
+        XCTAssertEqual(DeviceManagementModel(fileURL: url).deviceStatus(for: [entry]).kind, .unknown)
+    }
+
+    func testMultiProtocolSummaryAndSessionLifecycle() async throws {
+        let url = try isolatedURL()
+        let tv = airplay("Studio", deviceID: "01", host: "studio.local")
+        let ssh = ssh("studio.local", fingerprint: "known")
+        var directory = try DeviceDirectory(fileURL: url)
+        let saved = try directory.saveConnections([tv, ssh], to: nil, nickname: nil)
+        let model = DeviceManagementModel(
+            fileURL: url, probeEntry: { _ in ssh },
+            probeReachability: { _, port in port == 22 ? .reachable : .unreachable }
+        )
+        let display = saved.entries[0]
+        let terminal = saved.entries[1]
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .unknown)
+        await model.checkReachability()
+        XCTAssertEqual(model.deviceStatus(for: [display]).kind, .unreachable)
+        XCTAssertEqual(model.deviceStatus(for: [terminal]).kind, .reachable)
+        XCTAssertEqual(model.connectionStatus(for: terminal).availability, .unverified)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .reachable)
+        let first = try XCTUnwrap(model.beginSession(for: display))
+        XCTAssertEqual(model.connectionStatus(for: display).session, .connecting)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .reachable)
+        model.sessionConnected(first)
+        XCTAssertEqual(model.deviceStatus(for: [terminal, display]).kind, .connected)
+        XCTAssertEqual(model.connectionStatus(for: display).availability, .available)
+        let second = try XCTUnwrap(model.beginSession(for: display))
+        model.sessionConnected(second)
+        model.endSession(first)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .connected)
+        model.endSession(second)
+        model.sessionConnected(first)
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .reachable)
+        let old = try XCTUnwrap(model.beginSession(for: terminal))
+        model.sessionConnected(old)
+        try model.deleteProfile(saved.deviceID)
+        model.sessionConnected(old)
+        XCTAssertEqual(model.deviceStatus(for: saved.entries).kind, .unknown)
+    }
+
+    func testDeviceStatusPriorityIgnoresAuthAndInputOrder() {
+        let now = Date()
+        let down = DeviceConnectionStatus(reachability: .init(.unreachable, at: now), availability: .unavailable,
+                                          session: .disconnected, verification: .unverified)
+        let failed = DeviceConnectionStatus(reachability: .init(.reachable, at: now), availability: .unavailable,
+                                            session: .disconnected, verification: .failed)
+        let active = DeviceConnectionStatus(reachability: .init(.reachable, at: now), availability: .available,
+                                            session: .connected, verification: .unverified)
+        let cases: [([DeviceConnectionStatus], DeviceStatusResult.Kind)] = [
+            ([], .unknown), ([down, .unknown], .unknown), ([down, down], .unreachable),
+            ([failed, down], .reachable), ([failed, .unknown], .reachable), ([failed, active, down], .connected)
+        ]
+        for (connections, expected) in cases {
+            XCTAssertEqual(DeviceStatusResolver.resolve(connections).kind, expected)
+            XCTAssertEqual(DeviceStatusResolver.resolve(connections.reversed()).kind, expected)
+        }
     }
 
     func testResolvingOneBonjourReviewClearsTheOtherSuggestedAddressWarning() async throws {

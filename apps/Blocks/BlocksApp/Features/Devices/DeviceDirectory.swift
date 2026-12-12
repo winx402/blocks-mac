@@ -40,6 +40,7 @@ struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
     let addedSource: String?
     var sshLogin: DeviceSSHLoginRecord?
     fileprivate var sshLoginInvalidated: Bool?
+    fileprivate(set) var sshAuthenticationFailedAt: Date?
 
     init(
         id: UUID, deviceID: UUID, observation: DeviceObservation, addedSource: String? = nil,
@@ -57,6 +58,7 @@ struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
     }
 
     fileprivate mutating func invalidateSSHLogin() {
+        sshAuthenticationFailedAt = nil
         if sshLogin != nil { sshLoginInvalidated = true }
     }
 }
@@ -631,6 +633,7 @@ struct DeviceDirectory {
             }
             updated.entries[index].sshLogin = sshLogin
             updated.entries[index].sshLoginInvalidated = nil
+            updated.entries[index].sshAuthenticationFailedAt = nil
         }
         Self.clearSSHReviews(in: &updated, for: observation, candidateEntryIDs: [entryID])
         try commit(updated)
@@ -642,17 +645,20 @@ struct DeviceDirectory {
         try updateSSHLogin(for: entry, login: login)
     }
 
-    mutating func invalidateSSHLogin(for entry: DeviceServiceEntry) throws {
-        try updateSSHLogin(for: entry, login: nil)
+    mutating func invalidateSSHLogin(for entry: DeviceServiceEntry, rejectedAt: Date? = nil) throws {
+        try updateSSHLogin(for: entry, login: nil, rejectedAt: rejectedAt)
     }
 
-    private mutating func updateSSHLogin(for entry: DeviceServiceEntry, login: DeviceSSHLoginRecord?) throws {
+    private mutating func updateSSHLogin(
+        for entry: DeviceServiceEntry, login: DeviceSSHLoginRecord?, rejectedAt: Date? = nil
+    ) throws {
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
             throw DeviceDirectoryError.entryNotFound
         }
         let current = entries[index]
         guard entry.deviceID == current.deviceID, Self.sameSSHLoginTarget(entry.observation, current.observation),
-              entry.sshLogin == current.sshLogin, entry.sshLoginInvalidated == current.sshLoginInvalidated else {
+              entry.sshLogin == current.sshLogin, entry.sshLoginInvalidated == current.sshLoginInvalidated,
+              entry.sshAuthenticationFailedAt == current.sshAuthenticationFailedAt else {
             throw DeviceDirectoryError.staleConfirmation
         }
         var updated = snapshot
@@ -663,8 +669,10 @@ struct DeviceDirectory {
             }
             updated.entries[index].sshLogin = login
             updated.entries[index].sshLoginInvalidated = nil
+            updated.entries[index].sshAuthenticationFailedAt = nil
         } else {
             updated.entries[index].invalidateSSHLogin()
+            updated.entries[index].sshAuthenticationFailedAt = rejectedAt
         }
         try commit(updated)
     }
@@ -775,13 +783,21 @@ struct DeviceDirectory {
         try validateIdentity(observation)
     }
 
+    static func matchesSSHIdentity(_ response: DeviceObservation, of entry: DeviceServiceEntry) -> Bool {
+        let saved = entry.observation
+        guard saved.kind == .ssh, response.kind == .ssh, sameEndpoint(saved, response) else { return false }
+        let keys = identities(in: response)
+        let expected = identities(in: saved)
+        return !expected.isDisjoint(with: keys) && !conflicts(expected, with: keys) && !conflicts(keys, with: keys)
+    }
+
     private static func sameSSHLoginTarget(_ first: DeviceObservation, _ second: DeviceObservation) -> Bool {
         first.kind == .ssh && second.kind == .ssh && first.host == second.host && first.port == second.port
             && identities(in: first) == identities(in: second)
     }
 
     private static func updateObservation(_ observation: DeviceObservation, in entry: inout DeviceServiceEntry) {
-        if entry.sshLogin != nil, !sameSSHLoginTarget(entry.observation, observation) {
+        if entry.sshLogin != nil || entry.sshAuthenticationFailedAt != nil, !sameSSHLoginTarget(entry.observation, observation) {
             entry.invalidateSSHLogin()
         }
         entry.observation = observation
