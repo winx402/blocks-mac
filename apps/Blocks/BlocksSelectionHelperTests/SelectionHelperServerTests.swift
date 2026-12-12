@@ -78,6 +78,181 @@ final class SelectionHelperServerTests: XCTestCase {
     private let pairingCode = "123456"
     private let testAccessGroup = "TEAMID.app.blocks.shared"
 
+    func testPreferredSelectionSkipsDocumentDiscoveryAndKeepsCandidateOrder() {
+        let candidates = ["focused", "focused ancestor", "mouse", "mouse ancestor"]
+        for index in candidates.indices {
+            let strategy: SelectionAgentCaptureStrategy = index < 2 ? .focusedElement : .mouseHitTest
+            let selection = makeCandidateSelection(strategy: strategy, depth: index % 2)
+            var events: [String] = []
+            let response = SelectionHelperCandidateSearch.read(
+                requestID: "preferred",
+                hasFocusedElement: true,
+                preferredCandidates: candidates,
+                documentCandidates: { XCTFail("Unexpected document discovery"); return [] },
+                interruption: { nil },
+                readCandidate: { candidate in
+                    events.append(candidate)
+                    return candidate == candidates[index] ? .selected(selection) : .empty
+                }
+            )
+
+            XCTAssertEqual(response, .success(requestID: "preferred", selection: selection))
+            XCTAssertEqual(events, Array(candidates.prefix(index + 1)))
+        }
+    }
+
+    func testDocumentCandidatesAreDiscoveredOnlyAfterPreferredMisses() {
+        let selection = makeCandidateSelection(strategy: .focusedWindowDocument, depth: 2)
+        var events: [String] = []
+        let response = SelectionHelperCandidateSearch.read(
+            requestID: "document",
+            hasFocusedElement: true,
+            preferredCandidates: ["focused", "mouse"],
+            documentCandidates: {
+                events.append("discover")
+                return ["first document", "second document", "third document"]
+            },
+            interruption: { nil },
+            readCandidate: { candidate in
+                events.append(candidate)
+                return switch candidate {
+                case "focused": .empty
+                case "second document": .selected(selection)
+                default: .unavailable
+                }
+            }
+        )
+
+        XCTAssertEqual(response, .success(requestID: "document", selection: selection))
+        XCTAssertEqual(events, ["focused", "mouse", "discover", "first document", "second document"])
+    }
+
+    func testPreferredPasswordFieldAndOversizedSelectionDoNotSearchDocument() {
+        for code in [SelectionAgentFailureCode.passwordField, .selectionTooLarge] {
+            let response = SelectionHelperCandidateSearch.read(
+                requestID: "blocked",
+                hasFocusedElement: true,
+                preferredCandidates: ["focused", "mouse"],
+                documentCandidates: { XCTFail("Unexpected document discovery"); return [] },
+                interruption: { nil },
+                readCandidate: { candidate in
+                    XCTAssertEqual(candidate, "focused")
+                    return .failure(code)
+                }
+            )
+
+            XCTAssertEqual(response, .failure(requestID: "blocked", code: code))
+        }
+    }
+
+    func testCandidateSearchStopsOnCancellationOrDeadlineDuringPreferredRead() {
+        let selection = makeCandidateSelection(strategy: .focusedElement, depth: 0)
+        for code in [SelectionAgentFailureCode.cancelled, .timedOut] {
+            var stopped = false
+            let failure = SelectionAgentCaptureResponse.failure(requestID: "interrupted", code: code)
+            let response = SelectionHelperCandidateSearch.read(
+                requestID: "interrupted",
+                hasFocusedElement: true,
+                preferredCandidates: ["focused", "mouse"],
+                documentCandidates: { XCTFail("Unexpected document discovery"); return [] },
+                interruption: { stopped ? failure : nil },
+                readCandidate: { candidate in
+                    XCTAssertEqual(candidate, "focused")
+                    stopped = true
+                    return .selected(selection)
+                }
+            )
+
+            XCTAssertEqual(response, failure)
+        }
+    }
+
+    func testCandidateSearchStopsBeforeReadingPartiallyDiscoveredDocumentCandidates() {
+        var stopped = false
+        let failure = SelectionAgentCaptureResponse.failure(requestID: "interrupted", code: .timedOut)
+        let response = SelectionHelperCandidateSearch.read(
+            requestID: "interrupted",
+            hasFocusedElement: true,
+            preferredCandidates: ["focused"],
+            documentCandidates: { stopped = true; return ["document"] },
+            interruption: { stopped ? failure : nil },
+            readCandidate: { candidate in
+                XCTAssertEqual(candidate, "focused")
+                return .empty
+            }
+        )
+
+        XCTAssertEqual(response, failure)
+    }
+
+    func testCandidateSearchRetainsMissingUnavailableAndEmptyClassifications() {
+        let cases: [(Bool, [String], [String], SelectionAgentFailureCode)] = [
+            (false, [], [], .focusedElementUnavailable),
+            (true, [], [], .selectionUnavailable),
+            (false, ["mouse"], [], .selectionUnavailable),
+            (false, [], ["document"], .selectionUnavailable),
+            (true, ["empty"], ["document"], .emptySelection),
+            (true, ["focused"], ["empty"], .emptySelection),
+        ]
+        for (hasFocusedElement, preferred, document, code) in cases {
+            let response = SelectionHelperCandidateSearch.read(
+                requestID: "no-selection",
+                hasFocusedElement: hasFocusedElement,
+                preferredCandidates: preferred,
+                documentCandidates: { document },
+                interruption: { nil },
+                readCandidate: { $0 == "empty" ? .empty : .unavailable }
+            )
+            XCTAssertEqual(response, .failure(requestID: "no-selection", code: code))
+        }
+    }
+
+    func testAccessibilityPromptGateOnlyPromptsOnceAndRechecksTrustOnEveryRequest() {
+        var trusted = true
+        var promptCount = 0
+        let gate = SelectionHelperAccessibilityPromptGate(
+            isTrusted: { trusted },
+            prompt: { promptCount += 1; return false }
+        )
+
+        XCTAssertEqual(gate.request(), .trusted)
+        XCTAssertEqual(promptCount, 0)
+        trusted = false
+        XCTAssertEqual(gate.request(), .promptRequested)
+        XCTAssertEqual(gate.request(), .openSettings)
+        trusted = true
+        XCTAssertEqual(gate.request(), .trusted)
+        trusted = false
+        XCTAssertEqual(gate.request(), .openSettings)
+        XCTAssertEqual(promptCount, 1)
+    }
+
+    func testAccessibilityPromptGateClaimsBudgetBeforeInvokingSystemPrompt() {
+        weak var weakGate: SelectionHelperAccessibilityPromptGate?
+        let gate = SelectionHelperAccessibilityPromptGate(
+            isTrusted: { false },
+            prompt: {
+                XCTAssertEqual(weakGate?.request(), .openSettings)
+                return true
+            }
+        )
+        weakGate = gate
+
+        XCTAssertEqual(gate.request(), .trusted)
+        XCTAssertEqual(gate.request(), .openSettings)
+    }
+
+    private func makeCandidateSelection(
+        strategy: SelectionAgentCaptureStrategy,
+        depth: Int
+    ) -> SelectionAgentSelection {
+        SelectionAgentSelection(
+            text: "synthetic selection", range: nil, accessibilityScreenBounds: nil,
+            captureStrategy: strategy, candidateDepth: depth, role: nil, subrole: nil,
+            identifier: nil, domIdentifier: nil, chromeNodeIdentifier: nil
+        )
+    }
+
     func testCaptureTimeoutScopeConfiguresSystemWideBeforeAXAndRestoresAfterReturn() {
         let now = Date(timeIntervalSince1970: 100)
         var events: [String] = []

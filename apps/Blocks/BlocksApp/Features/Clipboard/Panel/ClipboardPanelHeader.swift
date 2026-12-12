@@ -115,23 +115,29 @@ struct ClipboardPanelHeader: View {
 
     private var sideHeader: some View {
         VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
-            HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-                searchBar
-                    .frame(
-                        minWidth: ClipboardPanelToolbarLayout.sideSearchMinimumWidth,
-                        idealWidth: ClipboardPanelToolbarLayout.sideSearchPreferredWidth,
-                        maxWidth: ClipboardPanelToolbarLayout.sideSearchMaximumWidth
-                    )
-                    .frame(height: ClipboardPanelToolbarLayout.searchHeight)
-
-                sideFilterStrip
-                    .layoutPriority(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: ClipboardPanelToolbarLayout.filterRowHeight)
-
-                sidePrimaryActionGroup
+            // Measure the actual localized buttons, not a ScrollView whose
+            // minimum width is zero. Keep all three discoverable on narrow sides.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                    searchBar
+                        .frame(minWidth: ClipboardPanelToolbarLayout.sideSearchMinimumWidth,
+                               idealWidth: ClipboardPanelToolbarLayout.sideSearchPreferredWidth,
+                               maxWidth: ClipboardPanelToolbarLayout.sideSearchMaximumWidth)
+                        .frame(height: ClipboardPanelToolbarLayout.searchHeight)
+                    sideFilterMenus.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    sidePrimaryActionGroup
+                }
+                .frame(height: ClipboardPanelToolbarLayout.headerRowHeight)
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.xs) {
+                    HStack(spacing: BlocksVisualTokens.Spacing.sm) {
+                        searchBar.frame(height: ClipboardPanelToolbarLayout.searchHeight)
+                        sidePrimaryActionGroup
+                    }
+                    ScrollView(.horizontal) { sideFilterMenus }
+                        .frame(height: ClipboardPanelToolbarLayout.filterRowHeight)
+                }
             }
-            .frame(height: ClipboardPanelToolbarLayout.headerRowHeight)
 
             HStack(spacing: BlocksVisualTokens.Spacing.sm) {
                 tagFilterStrip
@@ -143,19 +149,12 @@ struct ClipboardPanelHeader: View {
             }
             .frame(height: ClipboardPanelToolbarLayout.tagRowHeight)
         }
-        .frame(height: ClipboardPanelToolbarLayout.sideHeaderHeight, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var bottomTrailingActionGroup: some View {
         BlocksCompactActionGroup(density: .micro) {
-            if values.hasActiveFilters {
-                BlocksCompactIconButton(
-                    systemImage: "xmark.circle",
-                    label: L10n.string("clipboard.filter.clearAll"),
-                    density: .micro,
-                    action: actions.onClearAllFilters
-                )
-            }
+            clearAllSlot
 
             recorderStatusSlot
 
@@ -182,25 +181,22 @@ struct ClipboardPanelHeader: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
+    private var clearAllSlot: some View {
+        BlocksCompactIconButton(
+            systemImage: "xmark.circle",
+            label: L10n.string("clipboard.filter.clearAll"),
+            density: .micro,
+            action: actions.onClearAllFilters
+        )
+        .opacity(values.hasActiveFilters ? 1 : 0)
+        .disabled(!values.hasActiveFilters)
+        .allowsHitTesting(values.hasActiveFilters)
+        .accessibilityHidden(!values.hasActiveFilters)
+    }
+
     private var sidePrimaryActionGroup: some View {
         BlocksCompactActionGroup(density: .micro) {
-            Group {
-                if values.hasActiveFilters {
-                    BlocksCompactIconButton(
-                        systemImage: "xmark.circle",
-                        label: L10n.string("clipboard.filter.clearAll"),
-                        density: .micro,
-                        action: actions.onClearAllFilters
-                    )
-                } else {
-                    Color.clear
-                        .frame(
-                            width: ClipboardPanelToolbarLayout.actionButtonSize,
-                            height: ClipboardPanelToolbarLayout.actionButtonSize
-                        )
-                        .accessibilityHidden(true)
-                }
-            }
+            clearAllSlot
 
             BlocksCompactIconButton(
                 systemImage: "gearshape",
@@ -329,15 +325,13 @@ struct ClipboardPanelHeader: View {
         .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var sideFilterStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: BlocksVisualTokens.Spacing.xs) {
-                ForEach(ClipboardFilterGroup.nonTagCases) { group in
-                    sideFilterMenuGroup(
-                        group: group,
-                        showsIcon: ClipboardPanelToolbarLayout.sideFiltersShowIcons
-                    )
-                }
+    private var sideFilterMenus: some View {
+        HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+            ForEach(ClipboardFilterGroup.nonTagCases) { group in
+                sideFilterMenuGroup(
+                    group: group,
+                    showsIcon: ClipboardPanelToolbarLayout.sideFiltersShowIcons
+                )
             }
         }
     }

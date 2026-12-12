@@ -1030,6 +1030,8 @@ final class ClipboardStore: ObservableObject {
     let tagStore: ClipboardTagStore
     let detailStore: ClipboardDetailStore
     private var ocrScheduler: ClipboardOCRScheduler?
+    private var screenshotRecognition: ClipboardScreenshotRecognition?
+    private var recognitionPrivacy: (PrivacyPolicySnapshot, PrivacyCaptureAdmissionToken)?
     private var lastLoadLimit = 500
     private var repositoryHistoryExhausted = false
     private var payloadCache: [ClipboardPayloadCacheKey: ClipboardRecorderPayload] = [:]
@@ -1040,7 +1042,9 @@ final class ClipboardStore: ObservableObject {
     private var didScheduleIndexMaintenance = false
     @Published var records: [ClipboardRecorderRecord] = []
     @Published var filterState = ClipboardFilterState()
-    @Published var recorderPaused = false
+    @Published var recorderPaused = false {
+        didSet { if oldValue != recorderPaused { updateScreenshotRecognition() } }
+    }
     @Published var pasteAttempt: ClipboardPasteAttempt?
     @Published var floatingSelectedRecordID: String?
     @Published private(set) var repositoryUnavailable = false
@@ -1076,6 +1080,7 @@ final class ClipboardStore: ObservableObject {
         ocrQueue: ClipboardVisionOCRQueue? = nil,
         ocrCoordinator: LocalOCRCoordinator? = nil,
         ocrService: LocalVisionOCRService? = nil,
+        screenshotClassifier: @escaping ClipboardScreenshotRecognition.Classify = { ClipboardScreenshotClassifier.classify($0) },
         cleanupPolicyDebounce: Duration = .milliseconds(250),
         cleanupMutationPipelineHooks: ClipboardCleanupMutationPipelineHooks = ClipboardCleanupMutationPipelineHooks(),
         capturePersistencePipelineHooks: ClipboardCapturePersistencePipelineHooks = ClipboardCapturePersistencePipelineHooks(),
@@ -1178,7 +1183,40 @@ final class ClipboardStore: ObservableObject {
                 self?.refreshAfterOCRWork(recordIDs: recordIDs)
             }
         }
+        if let repository {
+            screenshotRecognition = ClipboardScreenshotRecognition(
+                repository: repository, mutations: repositoryMutationQueue,
+                gate: applicationUpdateGate, classify: screenshotClassifier
+            ) { [weak self] in
+                self?.scheduleTagSearchRefresh()
+            }
+            tagStore.$screenshotTag
+                .compactMap { $0?.isEnabled }
+                .removeDuplicates()
+                .sink { [weak self] enabled in self?.updateScreenshotRecognition(tagEnabled: enabled) }
+                .store(in: &cancellables)
+        }
         scheduleIndexMaintenance()
+    }
+
+    func configureScreenshotRecognition(privacy: PrivacyPolicySnapshot, admission: PrivacyCaptureAdmissionToken?) {
+        recognitionPrivacy = admission.map { (privacy, $0) }
+        updateScreenshotRecognition()
+    }
+
+    #if DEBUG
+    func waitForScreenshotRecognition() async {
+        await screenshotRecognition?.waitForIdle()
+    }
+    #endif
+
+    private func updateScreenshotRecognition(tagEnabled: Bool? = nil) {
+        guard !recorderPaused, (tagEnabled ?? tagStore.screenshotTag?.isEnabled) == true,
+              let (privacy, admission) = recognitionPrivacy else {
+            screenshotRecognition?.configure(policy: nil, admission: nil)
+            return
+        }
+        screenshotRecognition?.configure(policy: ClipboardCapturePolicy(privacySnapshot: privacy), admission: admission)
     }
 
     func configurePluginEventDispatcher(
@@ -1191,11 +1229,13 @@ final class ClipboardStore: ObservableObject {
 
     func pauseForApplicationUpdate() throws {
         try applicationUpdateGate.pauseIfIdle()
+        screenshotRecognition?.configure(policy: nil, admission: nil)
     }
 
     func resumeAfterCancelledApplicationUpdate() {
         applicationUpdateGate.resume()
         ocrScheduler?.resumeAfterCancelledApplicationUpdate()
+        updateScreenshotRecognition()
     }
 
     deinit {
@@ -1276,6 +1316,7 @@ final class ClipboardStore: ObservableObject {
                         if input.operation == "delete" { removeRecordFromPublishedState(recordID: id) }
                     }
                     _ = loadRepositoryState(limit: lastLoadLimit)
+                    if input.operation == "import" { screenshotRecognition?.schedule() }
                 }
                 await recordCommitGate.release(permit)
                 return result
@@ -1721,6 +1762,7 @@ final class ClipboardStore: ObservableObject {
                 return false
             }
             if snapshot.record.kind == .image {
+                if !result.skipped { screenshotRecognition?.schedule() }
                 ocrScheduler?.schedule(context: .clipboardImage, quietDelay: 1.5)
             }
             return true
@@ -1878,6 +1920,7 @@ final class ClipboardStore: ObservableObject {
         if !insertResult.duplicate,
            !insertResult.skipped,
            insertResult.record.kind == .image {
+            screenshotRecognition?.schedule()
             ocrScheduler?.schedule(context: .clipboardImage, quietDelay: 1.5)
         }
         return ClipboardLiveCaptureIngestResult(

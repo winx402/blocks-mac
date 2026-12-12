@@ -68,8 +68,10 @@ struct PermissionDiagnosticSnapshot: Equatable {
 
     var manualTCCResetCommand: String? {
         guard
+            !granted,
+            hasUsageDescription,
             let service = kind.tccResetService,
-            bundleID.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil
+            bundleID.range(of: #"\A[A-Za-z0-9][A-Za-z0-9.-]*\z"#, options: .regularExpression) != nil
         else {
             return nil
         }
@@ -100,6 +102,20 @@ struct PermissionStateSnapshot: Equatable {
         case .accessibility: accessibility
         case .inputMonitoring: inputMonitoring
         }
+    }
+
+    /// Only the explicitly requested recovery flow can reach this stage.
+    /// The runtime identity keeps guidance scoped to the current main App.
+    func manualTCCResetCommand(
+        for recovery: PermissionRecoveryState?,
+        currentMainAppBundleID: String?
+    ) -> String? {
+        guard let recovery, recovery.stage == .needsReauthorization,
+              let currentMainAppBundleID else { return nil }
+        let selected = diagnostic(for: recovery.kind)
+        guard selected.kind == recovery.kind,
+              selected.bundleID == currentMainAppBundleID else { return nil }
+        return selected.manualTCCResetCommand
     }
 
     var screenRecordingGranted: Bool {

@@ -30,6 +30,43 @@ private enum SelectionHelperSharedKeychainAccessGroup {
     }
 }
 
+/// The interactive Helper window and authenticated IPC requests share the same
+/// prompt budget. Status checks never consume it.
+@MainActor
+final class SelectionHelperAccessibilityPromptGate {
+    enum Result: Equatable {
+        case trusted
+        case promptRequested
+        case openSettings
+    }
+
+    static let processLifetimeShared = SelectionHelperAccessibilityPromptGate(
+        isTrusted: { AXIsProcessTrusted() },
+        prompt: {
+            let options = [
+                kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true,
+            ] as CFDictionary
+            return AXIsProcessTrustedWithOptions(options)
+        }
+    )
+
+    private let isTrusted: () -> Bool
+    private let prompt: () -> Bool
+    private var didRequestPrompt = false
+
+    init(isTrusted: @escaping () -> Bool, prompt: @escaping () -> Bool) {
+        self.isTrusted = isTrusted
+        self.prompt = prompt
+    }
+
+    func request() -> Result {
+        guard !isTrusted() else { return .trusted }
+        guard !didRequestPrompt else { return .openSettings }
+        didRequestPrompt = true
+        return prompt() ? .trusted : .promptRequested
+    }
+}
+
 private final class SelectionHelperCaptureService {
     private let cancellations =
         SelectionAgentCancellationRegistry()
@@ -71,11 +108,9 @@ private final class SelectionHelperCaptureService {
         AXIsProcessTrusted()
     }
 
+    @MainActor
     func requestPermission() -> Bool {
-        let options = [
-            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true,
-        ] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
+        SelectionHelperAccessibilityPromptGate.processLifetimeShared.request() == .trusted
     }
 
     func cancel(_ requestID: String) -> Bool {
@@ -829,6 +864,61 @@ struct SelectionHelperTextMarkerSnapshot: Equatable {
     }
 }
 
+enum SelectionHelperCandidateSearch {
+    enum ReadOutcome {
+        case selected(SelectionAgentSelection)
+        case empty
+        case unavailable
+        case failure(SelectionAgentFailureCode)
+    }
+
+    static func read<Candidate>(
+        requestID: String,
+        hasFocusedElement: Bool,
+        preferredCandidates: [Candidate],
+        documentCandidates: () -> [Candidate],
+        interruption: () -> SelectionAgentCaptureResponse?,
+        readCandidate: (Candidate) -> ReadOutcome
+    ) -> SelectionAgentCaptureResponse {
+        var sawEmptySelection = false
+
+        func readCandidates(_ candidates: [Candidate]) -> SelectionAgentCaptureResponse? {
+            for candidate in candidates {
+                if let failure = interruption() { return failure }
+                let outcome = readCandidate(candidate)
+                if let failure = interruption() { return failure }
+                switch outcome {
+                case let .selected(selection):
+                    return .success(requestID: requestID, selection: selection)
+                case .empty:
+                    sawEmptySelection = true
+                case .unavailable:
+                    break
+                case let .failure(code):
+                    return .failure(requestID: requestID, code: code)
+                }
+            }
+            return nil
+        }
+
+        if let response = readCandidates(preferredCandidates) { return response }
+        if let failure = interruption() { return failure }
+        let fallback = documentCandidates()
+        if let failure = interruption() { return failure }
+        if let response = readCandidates(fallback) { return response }
+        if let failure = interruption() { return failure }
+
+        let failureCode: SelectionAgentFailureCode = if sawEmptySelection {
+            .emptySelection
+        } else if !hasFocusedElement && preferredCandidates.isEmpty && fallback.isEmpty {
+            .focusedElementUnavailable
+        } else {
+            .selectionUnavailable
+        }
+        return .failure(requestID: requestID, code: failureCode)
+    }
+}
+
 private struct SelectionAgentCaptureWorker {
     private static let maximumAncestorDepth = 8
     private static let maximumDocumentDepth = 8
@@ -853,14 +943,6 @@ private struct SelectionAgentCaptureWorker {
         let element: AXUIElement
         let strategy: SelectionAgentCaptureStrategy
         let depth: Int
-    }
-
-    private enum CandidateReadOutcome {
-        case selected(SelectionAgentSelection)
-        case empty
-        case unavailable
-        case passwordField
-        case interrupted(SelectionAgentCaptureResponse)
     }
 
     let cancellations: SelectionAgentCancellationRegistry
@@ -982,11 +1064,11 @@ private struct SelectionAgentCaptureWorker {
     ) -> SelectionAgentCaptureResponse {
         var candidates: [Candidate] = []
         var seen: Set<CFHashCode> = []
-        var sawEmptySelection = false
         var diagnostics = SelectionHelperCaptureDiagnostics()
+        var documentCandidateCount = 0
         defer {
             Self.logger.info(
-                "capture paths request=\(request.requestID, privacy: .public) focused=\(focusedElement != nil, privacy: .public) candidates=\(candidates.count, privacy: .public) inspected=\(diagnostics.inspectedCandidates, privacy: .public) omitted=\(diagnostics.omittedCandidates, privacy: .public) hit=\(diagnostics.hitTest.rawValue, privacy: .public) states=\(diagnostics.records.joined(separator: ";"), privacy: .public)"
+                "capture paths request=\(request.requestID, privacy: .public) focused=\(focusedElement != nil, privacy: .public) candidates=\(candidates.count + documentCandidateCount, privacy: .public) inspected=\(diagnostics.inspectedCandidates, privacy: .public) omitted=\(diagnostics.omittedCandidates, privacy: .public) hit=\(diagnostics.hitTest.rawValue, privacy: .public) states=\(diagnostics.records.joined(separator: ";"), privacy: .public)"
             )
         }
 
@@ -1026,71 +1108,39 @@ private struct SelectionAgentCaptureWorker {
                 }
             }
         }
-        let focusedWindow = axElementAttribute(
-            kAXFocusedWindowAttribute as CFString,
-            from: applicationElement,
-            request: request
-        )
-        if let failure = interruptionFailure(for: request) {
-            return failure
-        }
-        if let focusedWindow {
-            appendDocumentCandidates(
-                from: focusedWindow,
-                into: &candidates,
-                seen: &seen,
-                request: request
-            )
-            if let failure = interruptionFailure(for: request) {
-                return failure
-            }
-        }
-
-        guard !candidates.isEmpty else {
-            return .failure(
-                requestID: request.requestID,
-                code: focusedElement == nil
-                    ? .focusedElementUnavailable
-                    : .selectionUnavailable
-            )
-        }
-
-        for candidate in candidates {
-            if let failure = interruptionFailure(for: request) {
-                return failure
-            }
-            var trace = SelectionHelperCaptureDiagnostics.Trace()
-            let outcome = readSelection(
-                in: candidate,
-                request: request,
-                trace: &trace
-            )
-            diagnostics.record(strategy: candidate.strategy, trace: trace)
-            switch outcome {
-            case let .selected(selection):
-                return .success(
-                    requestID: request.requestID,
-                    selection: selection
-                )
-            case .empty:
-                sawEmptySelection = true
-            case .unavailable:
-                break
-            case .passwordField:
-                return .failure(
-                    requestID: request.requestID,
-                    code: .passwordField
-                )
-            case let .interrupted(response):
-                return response
-            }
-        }
-
-        return .failure(
+        return SelectionHelperCandidateSearch.read(
             requestID: request.requestID,
-            code: sawEmptySelection
-                ? .emptySelection
-                : .selectionUnavailable
+            hasFocusedElement: focusedElement != nil,
+            preferredCandidates: candidates,
+            documentCandidates: {
+                // A bounded document walk can still use the entire request
+                // budget. Do not fetch the window until both preferred paths miss.
+                guard let focusedWindow = axElementAttribute(
+                    kAXFocusedWindowAttribute as CFString,
+                    from: applicationElement,
+                    request: request
+                ) else { return [] }
+                var fallback: [Candidate] = []
+                appendDocumentCandidates(
+                    from: focusedWindow,
+                    into: &fallback,
+                    seen: &seen,
+                    request: request
+                )
+                documentCandidateCount = fallback.count
+                return fallback
+            },
+            interruption: { interruptionFailure(for: request) },
+            readCandidate: { candidate in
+                var trace = SelectionHelperCaptureDiagnostics.Trace()
+                let outcome = readSelection(
+                    in: candidate,
+                    request: request,
+                    trace: &trace
+                )
+                diagnostics.record(strategy: candidate.strategy, trace: trace)
+                return outcome
+            }
         )
     }
 
@@ -1098,7 +1148,7 @@ private struct SelectionAgentCaptureWorker {
         in candidate: Candidate,
         request: SelectionAgentCaptureRequest,
         trace: inout SelectionHelperCaptureDiagnostics.Trace
-    ) -> CandidateReadOutcome {
+    ) -> SelectionHelperCandidateSearch.ReadOutcome {
         let element = candidate.element
         let role = stringAttribute(
             kAXRoleAttribute as CFString,
@@ -1106,16 +1156,16 @@ private struct SelectionAgentCaptureWorker {
             request: request
         )
         trace.role = .init(role)
-        if let failure = interruptionFailure(for: request) {
-            return .interrupted(failure)
+        if let code = interruptionFailure(for: request)?.failureCode {
+            return .failure(code)
         }
         let subrole = stringAttribute(
             kAXSubroleAttribute as CFString,
             from: element,
             request: request
         )
-        if let failure = interruptionFailure(for: request) {
-            return .interrupted(failure)
+        if let code = interruptionFailure(for: request)?.failureCode {
+            return .failure(code)
         }
         let isPasswordField = subrole == kAXSecureTextFieldSubrole as String
         if isPasswordField, candidate.strategy == .focusedWindowDocument {
@@ -1148,9 +1198,7 @@ private struct SelectionAgentCaptureWorker {
         case let .selected(value): selection = value
         case .empty: return .empty
         case .unavailable: return .unavailable
-        case .failure(.passwordField): return .passwordField
-        case let .failure(code):
-            return .interrupted(.failure(requestID: request.requestID, code: code))
+        case let .failure(code): return .failure(code)
         }
         let selectedText = selection.text
         var range = selection.range
@@ -1159,12 +1207,12 @@ private struct SelectionAgentCaptureWorker {
         // resolver. Only the direct path needs a separate best-effort anchor.
         if selection.source == .direct {
             range = selectedTextRange(from: element, request: request)
-            if let failure = interruptionFailure(for: request) {
-                return .interrupted(failure)
+            if let code = interruptionFailure(for: request)?.failureCode {
+                return .failure(code)
             }
             markerRange = selectedTextMarkerRange(from: element, request: request)
-            if let failure = interruptionFailure(for: request) {
-                return .interrupted(failure)
+            if let code = interruptionFailure(for: request)?.failureCode {
+                return .failure(code)
             }
         }
 
@@ -1175,8 +1223,8 @@ private struct SelectionAgentCaptureWorker {
                 in: element,
                 request: request
             )
-            if let failure = interruptionFailure(for: request) {
-                return .interrupted(failure)
+            if let code = interruptionFailure(for: request)?.failureCode {
+                return .failure(code)
             }
         }
         if selectionBounds == nil, let markerRange {
@@ -1185,14 +1233,14 @@ private struct SelectionAgentCaptureWorker {
                 in: element,
                 request: request
             )
-            if let failure = interruptionFailure(for: request) {
-                return .interrupted(failure)
+            if let code = interruptionFailure(for: request)?.failureCode {
+                return .failure(code)
             }
         }
         if selectionBounds == nil {
             selectionBounds = elementBounds(element, request: request)
-            if let failure = interruptionFailure(for: request) {
-                return .interrupted(failure)
+            if let code = interruptionFailure(for: request)?.failureCode {
+                return .failure(code)
             }
         }
         let identifier = stringAttribute(
@@ -1200,24 +1248,24 @@ private struct SelectionAgentCaptureWorker {
             from: element,
             request: request
         )
-        if let failure = interruptionFailure(for: request) {
-            return .interrupted(failure)
+        if let code = interruptionFailure(for: request)?.failureCode {
+            return .failure(code)
         }
         let domIdentifier = stringAttribute(
             "AXDOMIdentifier" as CFString,
             from: element,
             request: request
         )
-        if let failure = interruptionFailure(for: request) {
-            return .interrupted(failure)
+        if let code = interruptionFailure(for: request)?.failureCode {
+            return .failure(code)
         }
         let chromeNodeIdentifier = stringAttribute(
             "ChromeAXNodeId" as CFString,
             from: element,
             request: request
         )
-        if let failure = interruptionFailure(for: request) {
-            return .interrupted(failure)
+        if let code = interruptionFailure(for: request)?.failureCode {
+            return .failure(code)
         }
         return .selected(
             SelectionAgentSelection(
@@ -3232,12 +3280,12 @@ private final class SelectionHelperAppModel:
     func requestPermission() {
         guard let lease = server?.beginUserOperation() else { return }
         defer { lease.release() }
-        let options = [
-            kAXTrustedCheckOptionPrompt
-                .takeUnretainedValue() as String: true,
-        ] as CFDictionary
-        accessibilityTrusted =
-            AXIsProcessTrustedWithOptions(options)
+        let result = SelectionHelperAccessibilityPromptGate.processLifetimeShared.request()
+        accessibilityTrusted = result == .trusted
+        if result == .openSettings,
+           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {

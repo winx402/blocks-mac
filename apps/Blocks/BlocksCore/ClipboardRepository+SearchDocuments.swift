@@ -640,30 +640,9 @@ public extension ClipboardRepository {
     }
 
     private func tagSearchTokens(recordID: String) throws -> [String] {
-        try database.connection.withStatement(
-            """
-            SELECT clipboard_tags.display_name, clipboard_tags.normalized_name
-            FROM clipboard_record_tags
-            JOIN clipboard_tags ON clipboard_tags.id = clipboard_record_tags.tag_id
-            WHERE clipboard_record_tags.record_id = ?
-            ORDER BY
-                CASE WHEN clipboard_tags.built_in_kind = 'favorite' THEN 0 ELSE 1 END,
-                clipboard_tags.sort_order ASC,
-                clipboard_tags.display_name ASC
-            """,
-            bindings: [.string(recordID)]
-        ) { statement in
-            var tokens: [String] = []
-            while try statement.step() {
-                if let display = statement.columnString(0), !display.isEmpty {
-                    tokens.append(display)
-                }
-                if let normalized = statement.columnString(1), !normalized.isEmpty {
-                    tokens.append(normalized)
-                }
-            }
-            return Array(Set(tokens)).sorted()
-        }
+        let tags = try ClipboardTagRepository(repository: self)
+            .loadRecordTags(recordIDs: [recordID], ensuringScreenshotTag: false)[recordID, default: []]
+        return Array(Set(tags.flatMap { [$0.displayName, $0.normalizedName] }.filter { !$0.isEmpty })).sorted()
     }
 
     private func searchDocument(record: ClipboardRecorderRecord) throws -> ClipboardSearchDocument {

@@ -101,6 +101,12 @@ public final class ClipboardTagRepository {
     }
 
     public func loadRecordTags(recordIDs: [String]) throws -> [String: [ClipboardTag]] {
+        try loadRecordTags(recordIDs: recordIDs, ensuringScreenshotTag: true)
+    }
+
+    /// Search indexing uses the same effective membership as the clipboard UI,
+    /// but only reads the built-in tag that the schema has already seeded.
+    func loadRecordTags(recordIDs: [String], ensuringScreenshotTag: Bool) throws -> [String: [ClipboardTag]] {
         guard !recordIDs.isEmpty else {
             return [:]
         }
@@ -139,23 +145,10 @@ public final class ClipboardTagRepository {
             }
             return tagsByRecord
         }
-        let screenshotTag = try ensureScreenshotTag()
-        guard screenshotTag.isEnabled else { return tagsByRecord }
-        let screenshotRecordIDs = try database.connection.withStatement(
-            """
-            SELECT id
-            FROM clipboard_items
-            WHERE id IN (\(placeholders)) AND origin_kind = ?
-            """,
-            bindings: recordIDs.map(SQLiteBinding.string) + [.string(ClipboardRecordOrigin.screenshot.rawValue)]
-        ) { statement in
-            var result: [String] = []
-            while try statement.step() {
-                if let recordID = statement.columnString(0) { result.append(recordID) }
-            }
-            return result
-        }
-        for recordID in screenshotRecordIDs where !tagsByRecord[recordID, default: []].contains(where: { $0.id == screenshotTag.id }) {
+        let screenshotTag = try ensuringScreenshotTag ? ensureScreenshotTag() : loadTag(id: Self.screenshotTagID)
+        guard let screenshotTag, screenshotTag.isEnabled else { return tagsByRecord }
+        for recordID in try screenshotRecordIDs(limitedTo: recordIDs)
+            where !tagsByRecord[recordID, default: []].contains(where: { $0.id == screenshotTag.id }) {
             tagsByRecord[recordID, default: []].append(screenshotTag)
         }
         return tagsByRecord
@@ -627,6 +620,100 @@ public final class ClipboardTagRepository {
         try insertRecordTag(recordID: recordID, tagID: screenshot.id)
     }
 
+    /// Includes historical captures, newest created first. The cursor uses
+    /// capture time rather than last-copied time so recopying an image cannot
+    /// move it out from under an in-progress scan.
+    public func pendingScreenshotImages(
+        limit: Int,
+        before cursor: ClipboardRecorderRecord? = nil
+    ) throws -> [ClipboardRecorderRecord] {
+        guard limit > 0 else { return [] }
+        let repository = repository ?? ClipboardRepository(database: database, databaseOnly: ())
+        let cursorCondition = cursor == nil ? "" : "AND (clipboard_items.created_at, clipboard_items.id) < (?, ?)"
+        let cursorBindings: [SQLiteBinding] = cursor.map {
+            [.double($0.createdAt.timeIntervalSince1970), .string($0.id)]
+        } ?? []
+        return try repository.queryRecords(
+            """
+            SELECT \(repository.recordColumns)
+            FROM clipboard_items
+            WHERE \(Self.externalImageEligibility)
+              AND EXISTS (SELECT 1 FROM clipboard_tags WHERE id = ? AND is_enabled = 1)
+              AND NOT EXISTS (
+                  SELECT 1 FROM clipboard_screenshot_classifications
+                  WHERE \(Self.currentScreenshotClassification)
+              )
+              \(cursorCondition)
+            ORDER BY clipboard_items.created_at DESC, clipboard_items.id DESC
+            LIMIT ?
+            """,
+            bindings: [.string(Self.screenshotTagID)] + cursorBindings + [.int(limit)]
+        )
+    }
+
+    /// Saves a result only for the image whose signature the classifier read.
+    /// An automatic result is write-once; a manual correction always wins.
+    /// Neither operation turns a clipboard record into a Blocks capture.
+    @discardableResult
+    public func setScreenshotClassification(
+        recordID: String,
+        signature: String,
+        isScreenshot: Bool,
+        manual: Bool
+    ) throws -> ClipboardTagMutationResult? {
+        try database.connection.transaction {
+            guard let screenshot = try loadTag(id: Self.screenshotTagID), screenshot.isEnabled else { return nil }
+            let eligible = try database.connection.firstInt(
+                """
+                SELECT 1 FROM clipboard_items
+                WHERE id = ? AND signature_sha256 = ? AND \(Self.externalImageEligibility)
+                """,
+                bindings: [.string(recordID), .string(signature)]
+            )
+            guard eligible == 1 else { return nil }
+            let previousResult = try database.connection.firstInt(
+                """
+                SELECT is_screenshot FROM clipboard_screenshot_classifications
+                WHERE record_id = ? AND signature_sha256 = ?
+                """,
+                bindings: [.string(recordID), .string(signature)]
+            )
+            guard manual || previousResult == nil else { return nil }
+            let legacyMembership = try hasRecordTag(recordID: recordID, tagID: screenshot.id)
+
+            try database.connection.withStatement(
+                """
+                INSERT INTO clipboard_screenshot_classifications (record_id, signature_sha256, is_screenshot, is_manual)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(record_id) DO UPDATE SET
+                    signature_sha256 = excluded.signature_sha256,
+                    is_screenshot = excluded.is_screenshot,
+                    is_manual = excluded.is_manual
+                """,
+                bindings: [.string(recordID), .string(signature), .bool(isScreenshot), .bool(manual)]
+            ) { statement in _ = try statement.step() }
+
+            if legacyMembership && !isScreenshot {
+                try database.connection.withStatement(
+                    "DELETE FROM clipboard_record_tags WHERE record_id = ? AND tag_id = ?",
+                    bindings: [.string(recordID), .string(screenshot.id)]
+                ) { statement in _ = try statement.step() }
+            }
+            guard (previousResult == 1 || legacyMembership) != isScreenshot else {
+                return ClipboardTagMutationResult(changedTagIDs: [], affectedRecordIDs: [])
+            }
+            if !legacyMembership { // Removing a legacy association already advances the revision via its trigger.
+                try database.connection.withStatement(
+                    "UPDATE clipboard_tags SET content_revision = content_revision + 1, updated_at = ? WHERE id = ?",
+                    bindings: [.double(Date().timeIntervalSince1970), .string(screenshot.id)]
+                ) { statement in _ = try statement.step() }
+            }
+            return try markSearchDocumentsDirtyInTransaction(for: ClipboardTagMutationResult(
+                changedTagIDs: [screenshot.id], affectedRecordIDs: [recordID]
+            ))
+        }
+    }
+
     @discardableResult
     public func setScreenshotTagEnabled(
         _ enabled: Bool,
@@ -634,7 +721,7 @@ public final class ClipboardTagRepository {
     ) throws -> ClipboardTagMutationResult {
         try database.connection.transaction {
             let screenshot = try ensureScreenshotTag()
-            let affectedRecordIDs = try screenshotOriginRecordIDs()
+            let affectedRecordIDs = try screenshotRecordIDs()
             try database.connection.withStatement(
                 """
                 UPDATE clipboard_tags
@@ -658,10 +745,45 @@ public final class ClipboardTagRepository {
         }
     }
 
-    private func screenshotOriginRecordIDs() throws -> [String] {
-        try database.connection.withStatement(
-            "SELECT id FROM clipboard_items WHERE origin_kind = ?",
-            bindings: [.string(ClipboardRecordOrigin.screenshot.rawValue)]
+    private static let externalImageEligibility = """
+        clipboard_items.origin_kind = 'clipboard' AND clipboard_items.kind = 'image'
+        AND clipboard_items.restorable = 1 AND clipboard_items.excluded = 0 AND clipboard_items.snapshot_skipped = 0
+        AND EXISTS (
+            SELECT 1 FROM clipboard_payloads
+            WHERE clipboard_payloads.record_id = clipboard_items.id AND clipboard_payloads.kind = 'image'
+              AND (length(clipboard_payloads.png_data) > 0 OR length(clipboard_payloads.png_sidecar_path) > 0)
+        )
+        """
+
+    private static let currentScreenshotClassification = """
+        clipboard_screenshot_classifications.record_id = clipboard_items.id
+        AND clipboard_screenshot_classifications.signature_sha256 = clipboard_items.signature_sha256
+        """
+
+    private func screenshotRecordIDs(limitedTo recordIDs: [String]? = nil) throws -> [String] {
+        let recordIDCondition = recordIDs.map { ids in
+            "AND clipboard_items.id IN (\(ids.map { _ in "?" }.joined(separator: ",")))"
+        } ?? ""
+        // With explicit IDs, loadRecordTags already included materialized
+        // memberships. Include them when toggling to refresh every index hit.
+        let legacyCondition = recordIDs == nil ? """
+            OR EXISTS (
+                SELECT 1 FROM clipboard_record_tags
+                WHERE clipboard_record_tags.record_id = clipboard_items.id AND clipboard_record_tags.tag_id = ?
+            )
+            """ : ""
+        return try database.connection.withStatement(
+            """
+            SELECT clipboard_items.id FROM clipboard_items
+            WHERE (clipboard_items.origin_kind = 'screenshot'
+                   OR (EXISTS (
+                           SELECT 1 FROM clipboard_screenshot_classifications
+                           WHERE \(Self.currentScreenshotClassification) AND is_screenshot = 1
+                       ) AND \(Self.externalImageEligibility))
+                   \(legacyCondition))
+              \(recordIDCondition)
+            """,
+            bindings: recordIDs?.map(SQLiteBinding.string) ?? [.string(Self.screenshotTagID)]
         ) { statement in
             var result: [String] = []
             while try statement.step() {

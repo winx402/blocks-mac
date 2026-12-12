@@ -121,15 +121,13 @@ final class ClipboardHistoryReadPipeline: @unchecked Sendable {
                 loadedRecordTags = result.recordTags
             }
 
-            var mergedRecordTags = request.recordTags
-            for (recordID, tags) in loadedRecordTags {
-                mergedRecordTags[recordID] = tags
-            }
+            // A missing row in this complete batch means "no tags". Reusing a
+            // stale cached tag here would keep an unmarked screenshot visible.
             let tags = trimmed.isEmpty ? try tagRepository?.loadTags(includingDisabledScreenshot: true) : nil
             let filtered = ClipboardSearchCoordinator.applyFilters(
                 sourceRecords,
                 filterState: request.filterState,
-                recordTags: mergedRecordTags
+                recordTags: loadedRecordTags
             )
             let limited = Array(filtered.prefix(safeLimit))
             let previews = try repository.loadPreviewSnapshots(

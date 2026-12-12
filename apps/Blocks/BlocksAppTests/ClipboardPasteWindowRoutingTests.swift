@@ -48,8 +48,16 @@ final class ClipboardPasteWindowRoutingTests: XCTestCase {
     func testDiagnosticsNeverIncludeWindowTitleOrOtherProcessMetadata() {
         var target = window(106, bounds: editorBounds)
         target[kCGWindowName as String] = "private-title-must-not-appear"
-        let summary = ClipboardPasteTargetEligibility.windowDiagnostics(
-            processIdentifier: 92, windows: [target, window(999, pid: 93, bounds: editorBounds)])
+        let windows = [target, window(999, pid: 93, bounds: editorBounds)]
+            + (200...210).map { window($0, bounds: editorBounds) }
+        let candidates = ClipboardPasteTargetEligibility.windowCandidates(processIdentifier: 92, windows: windows)
+        let snapshot = ClipboardPasteFocusSnapshot(
+            target: .init(bundleIdentifier: nil, processIdentifier: 92, launchDate: nil),
+            windowID: 106, windowCandidates: candidates)
+        let summary = snapshot.windowSummary
+        XCTAssertEqual(candidates.count, 8)
+        XCTAssertTrue(summary.contains("order=2,id=200"))
+        XCTAssertFalse(summary.contains("id=207"))
         XCTAssertTrue(summary.contains("id=106"))
         XCTAssertFalse(summary.contains("private-title"))
         XCTAssertFalse(summary.contains("999"))

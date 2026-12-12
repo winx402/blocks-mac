@@ -7,8 +7,13 @@ final class PermissionAssistPanelSessionModel: ObservableObject {
     @Published private(set) var session: PermissionAssistSession?
     @Published private(set) var appURL: URL
     var appDisplayName: String {
-        let bundle = Bundle(url: appURL)
-        return (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+        Self.displayName(for: appURL, bundle: Bundle(url: appURL))
+    }
+    var mainAppDisplayName: String {
+        Self.displayName(for: Bundle.main.bundleURL, bundle: Bundle.main)
+    }
+    private static func displayName(for appURL: URL, bundle: Bundle?) -> String {
+        (bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? (bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String)
             ?? appURL.deletingPathExtension().lastPathComponent
     }
@@ -81,6 +86,13 @@ struct PermissionAssistPanelView: View {
                         cornerRadius: BlocksVisualTokens.CornerRadius.section
                     )
 
+                    if session.kind == .accessibility && sessionModel.isSeparateTarget {
+                        Text(L10n.format("permission.assist.separateHelperEntry", sessionModel.mainAppDisplayName))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     Button(L10n.format("permission.assist.revealTarget", sessionModel.appDisplayName)) {
                         NSWorkspace.shared.activateFileViewerSelecting([sessionModel.appURL])
                     }
@@ -141,6 +153,7 @@ struct PermissionAssistPanelView: View {
             Text(L10n.format("permission.assist.targetDetail", sessionModel.appDisplayName))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if session.kind == .accessibility && sessionModel.isSeparateTarget {
                 Text(L10n.string("permission.assist.helperPurpose"))
                     .font(.caption)

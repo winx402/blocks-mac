@@ -448,25 +448,38 @@ public final class ClipboardRepository: @unchecked Sendable {
     /// Preview generation uses this path on a background queue so SwiftUI body
     /// evaluation never performs database I/O or full-payload conversion.
     public func readImageData(recordID: String) throws -> Data? {
-        try database.connection.withStatement(
+        let location = try database.connection.withStatement(
             """
             SELECT png_data, png_sidecar_path, png_payload_sha256
             FROM clipboard_payloads
             WHERE record_id = ?
             """,
             bindings: [.string(recordID)]
-        ) { statement in
+        ) { statement -> (inlineData: Data?, path: String?, digest: String?)? in
             guard try statement.step() else {
                 return nil
             }
             if let sidecarPath = statement.columnString(1), !sidecarPath.isEmpty {
-                return try blobStore.read(
-                    relativePath: sidecarPath,
-                    expectedSHA256: statement.columnString(2)
-                )
+                return (nil, sidecarPath, statement.columnString(2))
             }
-            return statement.columnData(0)
+            return (statement.columnData(0), nil, nil)
         }
+        guard let location else { return nil }
+        guard let path = location.path else { return location.inlineData }
+
+        // Disk I/O and hashing must not hold the shared database lock. If the
+        // row was deleted or the sidecar replaced in the meantime, an old
+        // file (or an ENOENT for that file) is not the current image payload.
+        let read = Result { try blobStore.read(relativePath: path, expectedSHA256: location.digest) }
+        let current = try database.connection.firstInt(
+            """
+            SELECT 1 FROM clipboard_payloads
+            WHERE record_id = ? AND png_sidecar_path = ? AND png_payload_sha256 IS ?
+            """,
+            bindings: [.string(recordID), .string(path), optionalString(location.digest)]
+        )
+        guard current == 1 else { return nil }
+        return try read.get()
     }
 
     @discardableResult

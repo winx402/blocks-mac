@@ -917,6 +917,27 @@ final class ActionBrokerUpdateSafetyTests: XCTestCase {
         XCTAssertNotNil(try fixture.migrationJournal.load())
     }
 
+    func testLoadedLegacyConnectionFailureSurfacesMigrationWithoutStoppingUnverifiedService() async throws {
+        for failure in [ActionBrokerUpdateError.connectionUnavailable, .timedOut, .unsupportedPeer, .untrustedPeer] {
+            let fixture = BrokerServiceUpdateFixture()
+            fixture.enableReachableLegacy()
+            fixture.legacyConnectError = failure
+            let manager = fixture.makeManager(appOwned: true, legacyStatus: .enabled)
+            do {
+                try await manager.prepareForApplicationUpdate()
+                XCTFail("Unverified peer must block replacement")
+            } catch {
+                let drain = ApplicationLifecycleCoordinator.ParticipantDrainError(participantID: "actionBroker", underlying: error)
+                XCTAssertEqual(drain.sourceUpgradeErrorCode, "legacy_broker_requires_migration")
+            }
+            await manager.resumeAfterCancelledApplicationUpdate()
+            XCTAssertTrue(fixture.legacySession.prepareTokens.isEmpty)
+            XCTAssertNil(try fixture.migrationJournal.load())
+            XCTAssertEqual(fixture.legacyUnregisterCount, 0)
+            XCTAssertEqual(fixture.registerCount, 0)
+        }
+    }
+
     func testLoadedLegacyBusyUnsupportedUntrustedAndUnknownPeersNeverReachUnregister() async throws {
         for error in [ActionBrokerUpdateError.busy, .unsupportedPeer, .untrustedPeer,
                       .connectionUnavailable, .timedOut, .preparationRejected, .preparationInProgress] {

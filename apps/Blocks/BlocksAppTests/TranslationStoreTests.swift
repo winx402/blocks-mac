@@ -18271,7 +18271,7 @@ private final class ControlledRetryTranslationAdapter:
 }
 
 @MainActor
-private final class ControlledStreamingTranslationAdapter:
+final class ControlledStreamingTranslationAdapter:
     TranslationServiceAdapter
 {
     let descriptor: TranslationServiceDescriptor

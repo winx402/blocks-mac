@@ -114,7 +114,6 @@ struct TranslationPanelInlineFeedbackView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
 
             if presentation.occurrenceCount > 1 {
                 Text("×\(presentation.occurrenceCount)")
@@ -129,6 +128,10 @@ struct TranslationPanelInlineFeedbackView: View {
                 .buttonStyle(.borderless)
                 .controlSize(.mini)
                 .lineLimit(1)
+                // Keep the recovery action readable. The title can wrap; a
+                // higher-priority flexible title used to consume this slot.
+                .fixedSize(horizontal: true, vertical: false)
+                .blocksInteractionGeometryProbe("translation.panel.feedback.action")
                 .focused($focusedControl, equals: .action)
                 .accessibilityHint(action.accessibilityHint ?? "")
                 .frame(minHeight: TranslationPanelMetrics.compactIconHitTarget)

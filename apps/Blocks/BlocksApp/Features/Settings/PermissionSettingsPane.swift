@@ -348,16 +348,6 @@ struct PermissionDiagnosticCard: View {
                     }
                 }
             }
-            if let command = diagnostic.manualTCCResetCommand {
-                Text(L10n.string("settings.permissionRecovery.manualOnly"))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(command)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .accessibilityLabel(L10n.string("settings.permissionRecovery.commandAccessibility"))
-                Text(L10n.string("settings.permissionRecovery.consequence"))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
         .font(.caption)
         .padding(.vertical, BlocksVisualTokens.Spacing.xs)

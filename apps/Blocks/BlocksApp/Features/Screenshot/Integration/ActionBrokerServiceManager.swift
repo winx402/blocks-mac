@@ -1061,7 +1061,22 @@ final class ActionBrokerServiceManager: ObservableObject {
             guard legacyService.status() == .enabled, updateRecoveryStorageAvailable else {
                 throw ActionBrokerUpdateError.legacyRegistrationRequiresMigration
             }
-            let session = try await legacyMigrationConnect(nil)
+            let session: any ActionBrokerLegacyMigrationSession
+            do {
+                session = try await legacyMigrationConnect(nil)
+            } catch let error as ActionBrokerUpdateError {
+                // Before a session exists we cannot prove idle, pause the peer
+                // or unregister it. Preserve the actionable migration category
+                // across the source-upgrade protocol, not an opaque drain error.
+                switch error {
+                case .connectionUnavailable, .timedOut, .unsupportedPeer, .untrustedPeer:
+                    let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "app.blocks",
+                                        category: "action-broker")
+                    logger.error("legacy-migration stage=connect reason=\(error.rawValue, privacy: .public)")
+                    throw ActionBrokerUpdateError.legacyRegistrationRequiresMigration
+                default: throw error
+                }
+            }
             var retained = false
             defer { if !retained { session.invalidate() } }
             try checkLegacyMigrationCanContinue()

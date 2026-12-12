@@ -4,7 +4,7 @@ import SwiftUI
 struct ClipboardRecordContextMenu: View {
     let record: ClipboardRecorderRecord
     let ocrState: ClipboardOCRState
-    let tagStore: ClipboardTagStore
+    @ObservedObject var tagStore: ClipboardTagStore
     let onPaste: () -> Void
     let onTranslate: () -> Void
     let onRetryOCR: () -> Void
@@ -57,6 +57,22 @@ struct ClipboardRecordContextMenu: View {
             toggleTag: onToggleTag,
             createTag: onCreateTag
         )
+
+        if let action = tagStore.screenshotMarkAction(for: record) {
+            let shouldMark = action == .mark
+            Button {
+                Task { @MainActor in
+                    _ = await tagStore.setScreenshotClassification(for: record, isScreenshot: shouldMark)
+                }
+            } label: {
+                Label(
+                    shouldMark
+                        ? L10n.string("clipboard.context.markAsScreenshot")
+                        : L10n.string("clipboard.context.removeScreenshotMark"),
+                    systemImage: shouldMark ? "camera.fill" : "camera"
+                )
+            }
+        }
 
         if let pluginActions {
             Divider()

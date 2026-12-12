@@ -4616,6 +4616,46 @@ final class TranslationEntryBridgeTests: XCTestCase {
         }
     }
 
+    func testSelectionHelperUpdateAuthenticatedBusyDefersWithoutSendingQuit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("blocksHelper.app")
+        try makeSelectionHelperBundle(at: helper)
+        let key = Data(repeating: 0x53, count: 32)
+        let connection = SelectionHelperAuthenticatedConnectionStub(
+            key: key, disconnectResult: .failure(.timedOut),
+            health: .init(helperVersion: "fixture", accessibilityTrusted: false,
+                          capabilities: [BlocksSelectionHelperProtocol.updateLifecycleCapability]),
+            authenticatedResponder: { command in
+                switch command.kind {
+                case .prepareForApplicationUpdate:
+                    return .success(.init(booleanValue: false, failureCode: "helper_busy"))
+                case .resumeAfterCancelledApplicationUpdate: return .success(.init(booleanValue: true))
+                default: XCTFail("Unexpected command"); return .failure(.invalidResponse)
+                }
+            })
+        let recorder = SelectionHelperUpdateLifecycleDiagnosticRecorder()
+        let client = SelectionHelperClient(
+            keyStore: SelectionHelperKeyStoreStub(key: key), connection: connection,
+            applicationLocator: selectionHelperFixtureLocator(candidates: [helper], running: [helper]),
+            requestIdleExit: { XCTFail("Do not bypass a busy response"); return nil },
+            updateLifecycleDiagnosticRecorder: { recorder.append($0) })
+        do {
+            try await client.prepareForApplicationUpdate()
+            XCTFail("Busy helper must veto installation")
+        } catch {
+            let failure = AppUpdatePreparationFailure(error: ApplicationLifecycleCoordinator.ParticipantDrainError(
+                participantID: "helper", underlying: error))
+            XCTAssertEqual(failure.reason, .helperBusy)
+            XCTAssertTrue(failure.shouldDeferSilently)
+        }
+        XCTAssertEqual(recorder.events.last, .failed(.prepare, .helperBusy))
+        await client.resumeAfterCancelledApplicationUpdate()
+        XCTAssertNotNil(client.beginApplicationOperation())
+        XCTAssertEqual(connection.authenticatedCommands.map(\.kind),
+                       [.health, .prepareForApplicationUpdate, .resumeAfterCancelledApplicationUpdate])
+    }
+
     func testSelectionHelperUpdateRealRefusedPortUsesOneIdleExitAndRestoresOnAbort() async throws {
         // Reserve a private ephemeral loopback port without listening. Exercise
         // real NWConnection refusal without touching the installed Helper.

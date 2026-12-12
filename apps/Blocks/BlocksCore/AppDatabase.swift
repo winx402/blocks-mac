@@ -55,6 +55,9 @@ public final class AppDatabase {
             "clipboard_record_tags_content_revision_delete",
             "device_directory_state", "device_profiles", "device_service_entries",
             "device_ssh_reviews", "device_lifecycle_events",
+            "clipboard_screenshot_classifications",
+            "idx_clipboard_items_screenshot_classification_candidates",
+            "clipboard_items_invalidate_screenshot_classification",
         ]
         for name in requiredObjects {
             if try connection.firstInt("SELECT COUNT(*) FROM sqlite_master WHERE name = ?", bindings: [.string(name)]) != 1 {
@@ -205,6 +208,7 @@ struct MigrationRunner {
         // pending v17 addition can be safely appended without allocating v18.
         try repairV17ClipboardTagSchema()
         try repairV17DeviceDirectorySchema()
+        try repairV17ClipboardScreenshotClassificationSchema()
         return ftsEnabled
     }
 
@@ -302,6 +306,32 @@ struct MigrationRunner {
                 sequence INTEGER PRIMARY KEY,
                 payload BLOB NOT NULL
             );
+            """
+        )
+    }
+
+    private func repairV17ClipboardScreenshotClassificationSchema() throws {
+        try connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS clipboard_screenshot_classifications (
+                record_id TEXT PRIMARY KEY NOT NULL REFERENCES clipboard_items(id) ON DELETE CASCADE,
+                signature_sha256 TEXT NOT NULL,
+                is_screenshot INTEGER NOT NULL CHECK (is_screenshot IN (0, 1)),
+                is_manual INTEGER NOT NULL CHECK (is_manual IN (0, 1))
+            );
+            CREATE INDEX IF NOT EXISTS idx_clipboard_items_screenshot_classification_candidates
+            ON clipboard_items(created_at DESC, id DESC)
+            WHERE origin_kind = 'clipboard' AND kind = 'image' AND restorable = 1
+                AND excluded = 0 AND snapshot_skipped = 0;
+            CREATE TRIGGER IF NOT EXISTS clipboard_items_invalidate_screenshot_classification
+            AFTER UPDATE OF signature_sha256, origin_kind, kind, restorable, excluded, snapshot_skipped
+            ON clipboard_items
+            WHEN OLD.signature_sha256 != NEW.signature_sha256 OR OLD.origin_kind != NEW.origin_kind
+              OR OLD.kind != NEW.kind OR OLD.restorable != NEW.restorable
+              OR OLD.excluded != NEW.excluded OR OLD.snapshot_skipped != NEW.snapshot_skipped
+            BEGIN
+                DELETE FROM clipboard_screenshot_classifications WHERE record_id = OLD.id;
+            END;
             """
         )
     }

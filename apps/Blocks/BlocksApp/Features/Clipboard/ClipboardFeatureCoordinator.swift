@@ -140,6 +140,7 @@ final class ClipboardFeatureCoordinator {
     var latestPendingLiveCapture: ClipboardLiveCaptureSnapshot?
     let liveCaptureGeneration = ClipboardCaptureGeneration()
     private var privacyCaptureAuthorizationObservation: AnyCancellable?
+    private var liveCaptureEnabled = false
     var plainTextCopyTask: Task<Void, Never>?
     var plainTextCopyTaskOwner: UUID?
     var plainTextCopyPayloadReader: @MainActor (
@@ -203,6 +204,8 @@ final class ClipboardFeatureCoordinator {
             .$privacyCaptureAuthorizationGeneration
             .sink { [weak self] _ in
                 self?.invalidateLiveCapturePersistence()
+                // Published emits before the new privacy generation opens.
+                Task { @MainActor [weak self] in self?.syncScreenshotRecognition() }
             }
     }
 
@@ -257,6 +260,8 @@ final class ClipboardFeatureCoordinator {
 
     func startLiveCapture() {
         guard featureAvailabilityStore.clipboardEnabled else { return }
+        liveCaptureEnabled = true
+        syncScreenshotRecognition()
         invalidateLiveCapturePersistence()
         liveCaptureService.start(
             prefilterProvider: { [weak self] sourceApp in
@@ -289,7 +294,16 @@ final class ClipboardFeatureCoordinator {
         )
     }
 
+    private func syncScreenshotRecognition() {
+        clipboardStore.configureScreenshotRecognition(
+            privacy: privacyStore.policySnapshot,
+            admission: liveCaptureEnabled && isClipboardFeatureEnabled ? privacyStore.captureAdmissionToken : nil
+        )
+    }
+
     func disableRuntime() {
+        liveCaptureEnabled = false
+        syncScreenshotRecognition()
         pluginRuntime?.invalidateFeatureAdmission(for: .clipboard)
         liveCaptureService.stop()
         invalidateLiveCapturePersistence()

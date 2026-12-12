@@ -80,6 +80,11 @@ enum ClipboardPanelTagMutation: Equatable, Sendable {
     }
 }
 
+enum ClipboardScreenshotMarkAction: Equatable {
+    case mark
+    case removeMark
+}
+
 struct ClipboardPluginEnsureTagAttachment: Sendable {
     let tagID: String
     let created: Bool
@@ -287,6 +292,15 @@ final class ClipboardTagStore: ObservableObject {
             return false
         }
         return isTagged(recordID: recordID, tagID: favoriteTag.id)
+    }
+
+    func screenshotMarkAction(for record: ClipboardRecorderRecord) -> ClipboardScreenshotMarkAction? {
+        guard let screenshotTag, screenshotTag.isEnabled,
+              record.origin == .clipboard, record.kind == .image,
+              record.restorable, !record.excluded, !record.snapshotSkipped else {
+            return nil
+        }
+        return isTagged(recordID: record.id, tagID: screenshotTag.id) ? .removeMark : .mark
     }
 
     func recordCount(tagID: String) -> Int {
@@ -881,6 +895,24 @@ final class ClipboardTagStore: ObservableObject {
                     selectedTagID: currentSelectedTagID
                 )
             )
+        } != nil
+    }
+
+    @discardableResult
+    func setScreenshotClassification(for record: ClipboardRecorderRecord, isScreenshot: Bool) async -> Bool {
+        guard screenshotMarkAction(for: record) != nil else { return false }
+        let recordID = record.id
+        let signature = record.signatureSHA256
+        return await performRepositoryMutation { repository in
+            guard let result = try repository.setScreenshotClassification(
+                recordID: recordID,
+                signature: signature,
+                isScreenshot: isScreenshot,
+                manual: true
+            ) else {
+                throw ClipboardTagMutationError.revisionConflict
+            }
+            return ClipboardTagRepositoryMutation(result: result)
         } != nil
     }
 

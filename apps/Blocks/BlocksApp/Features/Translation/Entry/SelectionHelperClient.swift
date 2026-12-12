@@ -880,6 +880,7 @@ final class SelectionHelperClient: @unchecked Sendable {
             case updateCapabilityMissing = "update_capability_missing"
             case prepareTransportFailure = "prepare_transport_failure"
             case prepareRejected = "prepare_rejected"
+            case helperBusy = "helper_busy"
             case terminateTransportFailure = "terminate_transport_failure"
             case terminateRejected = "terminate_rejected"
             case processExitTimeout = "process_exit_timeout"
@@ -992,6 +993,10 @@ final class SelectionHelperClient: @unchecked Sendable {
                 throw SelectionHelperUpdatePreparationFailure.preparationUnavailable
             }
             guard preparation.booleanValue == true else {
+                if preparation.booleanValue == false, preparation.failureCode == "helper_busy" {
+                    recordUpdateLifecycle(.failed(.prepare, .helperBusy))
+                    throw ApplicationOperationAdmissionGate.AdmissionError.busy("Selection Helper requests")
+                }
                 recordUpdateLifecycle(.failed(.prepare, .prepareRejected))
                 throw SelectionHelperUpdatePreparationFailure.preparationRejected
             }

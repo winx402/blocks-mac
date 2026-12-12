@@ -379,9 +379,56 @@ struct ClipboardNativeFilterMenu: NSViewRepresentable {
             NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         }
 
-        // The existing SwiftUI label supplies the complete surface. The native
-        // control still owns every pixel of its frame for hit testing and AX.
-        override func draw(_ dirtyRect: NSRect) {}
+        // The SwiftUI label owns selection, the native responder owns focus.
+        // Use the bottom inset of the hit target, not AppKit's rectangular
+        // popup ring. A pointer selection must not look like Tab navigation.
+        private var keyboardFocus = false
+        var showsKeyboardFocus: Bool {
+            keyboardFocus && window?.isKeyWindow == true && window?.firstResponder === self
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            keyboardFocus = !isHandlingMouseDown && NSApp.currentEvent?.type != .leftMouseDown
+            needsDisplay = true
+            return true
+        }
+
+        override func resignFirstResponder() -> Bool {
+            guard super.resignFirstResponder() else { return false }
+            keyboardFocus = false
+            needsDisplay = true
+            return true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+                center.removeObserver(self, name: name, object: nil)
+                if let window {
+                    center.addObserver(self, selector: #selector(refreshFocus), name: name, object: window)
+                }
+            }
+            if window == nil { keyboardFocus = false }
+            needsDisplay = true
+        }
+
+        @objc private func refreshFocus(_ notification: Notification) { needsDisplay = true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard showsKeyboardFocus else { return }
+            let rect = NSRect(x: bounds.minX + 6, y: isFlipped ? bounds.maxY - 4 : bounds.minY + 2,
+                              width: max(0, bounds.width - 12), height: 2)
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
+        }
+
+        override func keyDown(with event: NSEvent) {
+            keyboardFocus = true
+            needsDisplay = true
+            super.keyDown(with: event)
+        }
 
         func prepareForMenuInteraction() {
             tracking?.begin()
@@ -410,6 +457,8 @@ struct ClipboardNativeFilterMenu: NSViewRepresentable {
         }
 
         override func mouseDown(with event: NSEvent) {
+            keyboardFocus = false
+            needsDisplay = true
             diagnosticMouseAttempt = ClipboardFilterInteractionDiagnostics.MouseAttempt(event)
             isHandlingMouseDown = true
             recordDiagnostic(.mouseDown)

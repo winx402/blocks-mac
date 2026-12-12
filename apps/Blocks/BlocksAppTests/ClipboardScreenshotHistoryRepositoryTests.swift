@@ -822,6 +822,36 @@ final class ClipboardScreenshotHistoryRepositoryTests: XCTestCase {
         XCTAssertTrue(try columnNames(table: "clipboard_tags", database: reopened).contains("content_revision"))
     }
 
+    func testV17ScreenshotClassificationRepairBacksUpExistingDatabaseBeforeAddingSchema() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let png = pngData(seed: 123)
+        let record = makeImageRecord(id: "pre-classification", png: png)
+        _ = try fixture.repository.insert(record: record, payload: makePayload(recordID: record.id, png: png))
+        try fixture.database.connection.execute(
+            """
+            DROP TRIGGER clipboard_items_invalidate_screenshot_classification;
+            DROP INDEX idx_clipboard_items_screenshot_classification_candidates;
+            DROP TABLE clipboard_screenshot_classifications;
+            """
+        )
+        fixture.database.close()
+
+        let reopened = try AppDatabase.open(environment: StorageEnvironment(rootDirectory: fixture.root))
+        defer { reopened.close() }
+        XCTAssertEqual(try reopened.userVersion(), 17)
+        XCTAssertTrue(try reopened.tableExists("clipboard_screenshot_classifications"))
+        XCTAssertEqual(try ClipboardTagRepository(database: reopened).pendingScreenshotImages(limit: 10).map(\.id), [record.id])
+        let backupDirectory = fixture.root.appendingPathComponent("MigrationBackups", isDirectory: true)
+        let backups = try FileManager.default.contentsOfDirectory(at: backupDirectory, includingPropertiesForKeys: nil)
+        XCTAssertEqual(backups.count, 1)
+        let backupURL = try XCTUnwrap(backups.first).appendingPathComponent("Blocks-schema-17.sqlite")
+        let backup = try SQLiteConnection(url: backupURL, readOnly: true)
+        defer { backup.close() }
+        XCTAssertEqual(try backup.firstInt("SELECT COUNT(*) FROM sqlite_master WHERE name = 'clipboard_screenshot_classifications'"), 0)
+        XCTAssertEqual(try backup.firstString("SELECT id FROM clipboard_items"), record.id)
+    }
+
     func testPayloadReplacementAndDetailConflictEnqueueOldSidecarsInTheirTransactions() throws {
         let fixture = try makeFixture(sidecarDeletionFailureInjector: { _ in throw SidecarDeleteFailure() })
         defer { fixture.close() }
@@ -1641,6 +1671,182 @@ final class ClipboardScreenshotHistoryRepositoryTests: XCTestCase {
             try fixture.repository.loadScreenshotHistory(after: nil, limit: 10).map(\.id),
             [screenshot.id]
         )
+    }
+
+    func testScreenshotClassificationCandidatesPageHistoricalImagesByCaptureTimeAndID() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let tags = ClipboardTagRepository(database: fixture.database)
+        let oldest = makeImageRecord(id: "oldest", png: pngData(seed: 110), createdAt: Date(timeIntervalSince1970: 1))
+        let sameTime = Date(timeIntervalSince1970: 2)
+        let first = makeImageRecord(id: "b", png: pngData(seed: 111), createdAt: sameTime)
+        let second = makeImageRecord(id: "a", png: pngData(seed: 112), createdAt: sameTime)
+        let notRestorable = makeImageRecord(id: "not-restorable", png: pngData(seed: 113), restorable: false)
+        let excluded = makeImageRecord(id: "excluded", png: pngData(seed: 114), excluded: true)
+        let skipped = makeImageRecord(id: "skipped", png: pngData(seed: 115), snapshotSkipped: true)
+        let missing = makeImageRecord(id: "missing", png: pngData(seed: 116))
+        let samples: [(ClipboardRecorderRecord, UInt8)] = [
+            (oldest, 110), (first, 111), (second, 112), (notRestorable, 113), (excluded, 114), (skipped, 115), (missing, 116),
+        ]
+        for (record, seed) in samples {
+            _ = try fixture.repository.insert(record: record, payload: makePayload(recordID: record.id, png: pngData(seed: seed)))
+        }
+        try fixture.database.connection.execute("DELETE FROM clipboard_payloads WHERE record_id = 'missing'")
+        let capturePNG = pngData(seed: 117)
+        let capture = makeImageRecord(id: "built-in", png: capturePNG)
+        let committed = try fixture.repository.commitScreenshotHistory(
+            request: ScreenshotHistoryCommitRequest(record: capture, pngData: capturePNG, ocrState: .notRequired)
+        )
+        let text = makeTextRecord(id: "text", text: "not an image")
+        _ = try fixture.repository.insert(record: text, payload: .init(recordID: text.id, kind: .text, text: "not an image"))
+        _ = try fixture.repository.markCopied(recordID: oldest.id)
+
+        let page = try tags.pendingScreenshotImages(limit: 1)
+        XCTAssertEqual(page.map(\.id), [first.id])
+        XCTAssertEqual(try tags.pendingScreenshotImages(limit: 2, before: try XCTUnwrap(page.last)).map(\.id), [second.id, oldest.id])
+        XCTAssertTrue(try tags.pendingScreenshotImages(limit: 2, before: oldest).isEmpty)
+        XCTAssertTrue(try tags.pendingScreenshotImages(limit: 0).isEmpty)
+        for ineligible in [notRestorable, excluded, skipped, missing, committed.record, text] {
+            XCTAssertNil(try tags.setScreenshotClassification(
+                recordID: ineligible.id, signature: ineligible.signatureSHA256, isScreenshot: true, manual: true
+            ))
+        }
+        _ = try tags.setScreenshotTagEnabled(false)
+        XCTAssertTrue(try tags.pendingScreenshotImages(limit: 10).isEmpty)
+        XCTAssertNil(try tags.setScreenshotClassification(
+            recordID: first.id, signature: first.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        _ = try tags.setScreenshotTagEnabled(true)
+        XCTAssertEqual(try tags.pendingScreenshotImages(limit: 10).map(\.id), [first.id, second.id, oldest.id])
+    }
+
+    func testExternalScreenshotClassificationPersistsCorrectsSearchAndDoesNotChangeOrigin() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let tags = ClipboardTagRepository(repository: fixture.repository)
+        let png = pngData(seed: 118)
+        let image = makeImageRecord(id: "external-capture", png: png)
+        let photoPNG = pngData(seed: 119)
+        let photo = makeImageRecord(id: "external-photo", png: photoPNG)
+        _ = try fixture.repository.insert(record: image, payload: makePayload(recordID: image.id, png: png))
+        _ = try fixture.repository.insert(record: photo, payload: makePayload(recordID: photo.id, png: photoPNG))
+        let tagID = ClipboardTagRepository.screenshotTagID
+        XCTAssertTrue(try fixture.repository.search("screenshot", limit: 10).isEmpty)
+
+        let positive = try XCTUnwrap(tags.setScreenshotClassification(
+            recordID: image.id, signature: image.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        XCTAssertEqual(positive.changedTagIDs, [tagID])
+        XCTAssertEqual(positive.searchInvalidation.affectedRecordIDs, [image.id])
+        let photoBefore = try fixture.repository.loadSearchDocument(recordID: photo.id)
+        let negative = try XCTUnwrap(tags.setScreenshotClassification(
+            recordID: photo.id, signature: photo.signatureSHA256, isScreenshot: false, manual: false
+        ))
+        XCTAssertTrue(negative.changedTagIDs.isEmpty)
+        XCTAssertTrue(negative.searchInvalidation.affectedRecordIDs.isEmpty)
+        XCTAssertEqual(try fixture.repository.loadSearchDocument(recordID: photo.id)?.updatedAt, photoBefore?.updatedAt)
+        XCTAssertTrue(try tags.pendingScreenshotImages(limit: 10).isEmpty)
+        XCTAssertEqual(try fixture.repository.search("screenshot", limit: 10).map(\.id), [image.id])
+
+        let repeatImage = makeImageRecord(id: "duplicate-copy", png: png)
+        let duplicate = try fixture.repository.insert(record: repeatImage, payload: makePayload(recordID: repeatImage.id, png: png))
+        XCTAssertTrue(duplicate.duplicate)
+        XCTAssertEqual(duplicate.record.id, image.id)
+        XCTAssertEqual(duplicate.record.origin, .clipboard)
+        XCTAssertEqual(try tags.loadRecordTags(recordIDs: [image.id])[image.id]?.map(\.id), [tagID])
+        XCTAssertTrue(try fixture.repository.loadScreenshotHistory(after: nil, limit: 10).isEmpty)
+        XCTAssertThrowsError(try fixture.repository.requireScreenshotRecord(recordID: image.id)) {
+            XCTAssertEqual($0 as? ScreenshotHistoryRepositoryActionError, .recordNotFound)
+        }
+
+        XCTAssertEqual(try tags.setScreenshotTagEnabled(false).affectedRecordIDs, [image.id])
+        XCTAssertTrue(try fixture.repository.search("screenshot", limit: 10).isEmpty)
+        XCTAssertTrue(try tags.loadRecordTags(recordIDs: [image.id])[image.id, default: []].isEmpty)
+        XCTAssertEqual(try tags.setScreenshotTagEnabled(true).affectedRecordIDs, [image.id])
+        XCTAssertEqual(try fixture.repository.search("screenshot", limit: 10).map(\.id), [image.id])
+
+        XCTAssertEqual(try tags.setScreenshotClassification(
+            recordID: image.id, signature: image.signatureSHA256, isScreenshot: false, manual: true
+        )?.affectedRecordIDs, [image.id])
+        fixture.database.close()
+        let reopened = try AppDatabase.open(environment: StorageEnvironment(rootDirectory: fixture.root))
+        defer { reopened.close() }
+        let reopenedTags = ClipboardTagRepository(database: reopened)
+        XCTAssertTrue(try reopenedTags.pendingScreenshotImages(limit: 10).isEmpty)
+        XCTAssertNil(try reopenedTags.setScreenshotClassification(
+            recordID: image.id, signature: image.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        XCTAssertNil(try reopenedTags.setScreenshotClassification(
+            recordID: photo.id, signature: photo.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        XCTAssertEqual(try reopenedTags.setScreenshotClassification(
+            recordID: photo.id, signature: photo.signatureSHA256, isScreenshot: true, manual: true
+        )?.affectedRecordIDs, [photo.id])
+        XCTAssertNil(try reopenedTags.setScreenshotClassification(
+            recordID: photo.id, signature: photo.signatureSHA256, isScreenshot: false, manual: false
+        ))
+        XCTAssertEqual(try ClipboardRepository(database: reopened).search("screenshot", limit: 10).map(\.id), [photo.id])
+    }
+
+    func testScreenshotClassificationRejectsStaleContentAndDoesNotSurviveDeletion() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let tags = ClipboardTagRepository(database: fixture.database)
+        let png = pngData(seed: 120)
+        let original = makeImageRecord(id: "original", png: png)
+        _ = try fixture.repository.insert(record: original, payload: makePayload(recordID: original.id, png: png))
+        XCTAssertNotNil(try tags.setScreenshotClassification(
+            recordID: original.id, signature: original.signatureSHA256, isScreenshot: true, manual: true
+        ))
+        let changedSignature = sha256(pngData(seed: 121))
+        try fixture.database.connection.withStatement(
+            "UPDATE clipboard_items SET signature_sha256 = ? WHERE id = ?",
+            bindings: [.string(changedSignature), .string(original.id)]
+        ) { statement in _ = try statement.step() }
+        XCTAssertNil(try tags.setScreenshotClassification(
+            recordID: original.id, signature: original.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        XCTAssertTrue(try tags.loadRecordTags(recordIDs: [original.id])[original.id, default: []].isEmpty)
+        XCTAssertEqual(try tags.pendingScreenshotImages(limit: 10).map(\.signatureSHA256), [changedSignature])
+        XCTAssertNotNil(try tags.setScreenshotClassification(
+            recordID: original.id, signature: changedSignature, isScreenshot: false, manual: true
+        ))
+        _ = try fixture.repository.delete(recordID: original.id)
+        XCTAssertEqual(try fixture.database.connection.firstInt("SELECT COUNT(*) FROM clipboard_screenshot_classifications"), 0)
+
+        let recaptured = makeImageRecord(id: "recaptured", png: png, signatureOverride: changedSignature)
+        _ = try fixture.repository.insert(record: recaptured, payload: makePayload(recordID: recaptured.id, png: png))
+        XCTAssertNil(try tags.setScreenshotClassification(
+            recordID: original.id, signature: changedSignature, isScreenshot: true, manual: false
+        ))
+        XCTAssertEqual(try tags.pendingScreenshotImages(limit: 10).map(\.id), [recaptured.id])
+        XCTAssertTrue(try tags.loadRecordTags(recordIDs: [recaptured.id])[recaptured.id, default: []].isEmpty)
+    }
+
+    func testScreenshotClassificationRollsBackWhenIndexUpdateFails() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let tags = ClipboardTagRepository(database: fixture.database)
+        let png = pngData(seed: 122)
+        let image = makeImageRecord(id: "classification-rollback", png: png)
+        _ = try fixture.repository.insert(record: image, payload: makePayload(recordID: image.id, png: png))
+        let revision = try tags.ensureScreenshotTag().contentRevision
+        try fixture.database.connection.execute(
+            """
+            CREATE TRIGGER reject_classification_index_update
+            BEFORE UPDATE OF tag_tokens_json ON clipboard_search_documents
+            WHEN NEW.record_id = 'classification-rollback'
+            BEGIN
+                SELECT RAISE(ABORT, 'injected classification index failure');
+            END;
+            """
+        )
+        XCTAssertThrowsError(try tags.setScreenshotClassification(
+            recordID: image.id, signature: image.signatureSHA256, isScreenshot: true, manual: false
+        ))
+        XCTAssertEqual(try tags.ensureScreenshotTag().contentRevision, revision)
+        XCTAssertEqual(try tags.pendingScreenshotImages(limit: 10).map(\.id), [image.id])
+        XCTAssertTrue(try tags.loadRecordTags(recordIDs: [image.id])[image.id, default: []].isEmpty)
     }
 
     func testDuplicateCommitKeepsCurrentIDAndMergesFavoriteOrdinaryTagsTitleAndUserOCR() throws {
@@ -2957,6 +3163,84 @@ final class ClipboardScreenshotHistoryRepositoryTests: XCTestCase {
         XCTAssertThrowsError(try fixture.repository.readImageData(recordID: record.id)) { error in
             XCTAssertEqual(error as? BlobStoreError, .integrityCheckFailed(relativePath))
         }
+    }
+
+    func testPausedImageReadDoesNotBlockAnotherSidecarInsertAndSearch() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let first = pngData(seed: 63)
+        let old = makeImageRecord(id: "history", png: first)
+        let next = pngData(seed: 64)
+        let fresh = makeImageRecord(id: "fresh", png: next, customTitle: "NewImageWhileReading")
+        let payload = makePayload(recordID: fresh.id, png: next)
+        XCTAssertGreaterThan(next.count, fixture.blobStore.sidecarThresholdBytes)
+        _ = try fixture.repository.insert(record: old, payload: makePayload(recordID: old.id, png: first))
+        let opened = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let read = expectation(description: "snapshot read finishes")
+        let inserted = expectation(description: "write and search finish while old read is blocked")
+        fixture.blobStore.testCheckpointHandler = { checkpoint in
+            if case .readDescriptorOpened = checkpoint {
+                opened.signal()
+                XCTAssertEqual(resume.wait(timeout: .now() + 5), .success)
+            }
+        }
+        let repository = fixture.repository
+        DispatchQueue.global().async {
+            defer { read.fulfill() }
+            do {
+                let data = try repository.readImageData(recordID: old.id)
+                XCTAssertEqual(data, first)
+            } catch { XCTFail("read: \(error)") }
+        }
+        XCTAssertEqual(opened.wait(timeout: .now() + 2), .success)
+        DispatchQueue.global().async {
+            defer { inserted.fulfill() }
+            do {
+                _ = try repository.insert(record: fresh, payload: payload)
+                let ids = try repository.search("NewImageWhileReading", limit: 2).map(\.id)
+                XCTAssertEqual(ids, [fresh.id])
+            } catch { XCTFail("insert: \(error)") }
+        }
+        wait(for: [inserted], timeout: 2)
+        resume.signal()
+        wait(for: [read], timeout: 3)
+    }
+
+    func testClipboardSidecarReadAllowsConcurrentDeletionAndDiscardsOldBytes() throws {
+        let fixture = try makeFixture()
+        defer { fixture.close() }
+        let png = pngData(seed: 124)
+        let record = makeImageRecord(id: "delete-during-image-read", png: png)
+        _ = try fixture.repository.insert(record: record, payload: makePayload(recordID: record.id, png: png))
+        let relativePath = try XCTUnwrap(fixture.database.connection.firstString(
+            "SELECT png_sidecar_path FROM clipboard_payloads WHERE record_id = ?",
+            bindings: [.string(record.id)]
+        ))
+
+        let deletionCommitted = DispatchSemaphore(value: 0)
+        let deletionFinished = expectation(description: "deletion and sidecar cleanup finish")
+        let deletionError = ThreadSafeErrorBox()
+        fixture.blobStore.testCheckpointHandler = { checkpoint in
+            guard checkpoint == .readDescriptorOpened(relativePath) else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                defer { deletionFinished.fulfill() }
+                do {
+                    _ = try fixture.repository.delete(
+                        recordID: record.id,
+                        onCommittedDeletion: { _ in deletionCommitted.signal() }
+                    )
+                } catch {
+                    deletionError.store(error)
+                }
+            }
+            XCTAssertEqual(deletionCommitted.wait(timeout: .now() + 2), .success, "Blob I/O must not hold the SQL connection lock")
+        }
+
+        XCTAssertNil(try fixture.repository.readImageData(recordID: record.id))
+        wait(for: [deletionFinished], timeout: 5)
+        XCTAssertNil(deletionError.value)
+        XCTAssertNil(try fixture.repository.loadRecord(recordID: record.id))
     }
 }
 

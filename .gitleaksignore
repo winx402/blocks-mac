@@ -1,0 +1,2 @@
+# SSH options only: IgnoreUnknown=UseKeychain, UseKeychain=no, AddKeysToAgent=no.
+8ac5ef000d70666cf8c0139c0c8d1c5bda9e0049:apps/Blocks/BlocksApp/Features/Devices/DeviceSSHLogin.swift:generic-api-key:94

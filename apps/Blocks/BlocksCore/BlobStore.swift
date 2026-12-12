@@ -182,26 +182,29 @@ public final class BlobStore {
 
     public func read(relativePath: String, expectedSHA256: String?) throws -> Data {
         try validate(relativePath: relativePath)
-        guard let data = try withRootDescriptor(createIfMissing: false, { rootDescriptor in
+        // Pin the validated file while holding the directory lock. Reads use
+        // that descriptor, never a second lookup of the possibly replaced name.
+        // Atomic writers can now commit other blobs during disk I/O and hashing.
+        let (descriptor, rootIdentity): (Int32, stat) = try operationLock.withLock {
+            guard let root = try openRootDescriptor(createIfMissing: false) else {
+                throw BlobStoreError.fileSystemFailure(ENOENT)
+            }
+            defer { close(root.descriptor) }
+            testCheckpointHandler?(.rootDescriptorOpened)
             let descriptor = try openRegularFile(
                 relativePath,
-                rootDescriptor: rootDescriptor,
+                rootDescriptor: root.descriptor,
                 missingError: .fileSystemFailure(ENOENT)
             )
-            defer { close(descriptor) }
-            testCheckpointHandler?(.readDescriptorOpened(relativePath))
-            let data = try readData(
-                descriptor: descriptor,
-                relativePath: relativePath
-            )
-            if let expectedSHA256,
-               sha256(data) != expectedSHA256.lowercased() {
-                throw BlobStoreError.integrityCheckFailed(relativePath)
-            }
-            return data
-        }) else {
-            throw BlobStoreError.fileSystemFailure(ENOENT)
+            return (descriptor, root.metadata)
         }
+        defer { close(descriptor) }
+        testCheckpointHandler?(.readDescriptorOpened(relativePath))
+        let data = try readData(descriptor: descriptor, relativePath: relativePath)
+        if let expectedSHA256, sha256(data) != expectedSHA256.lowercased() {
+            throw BlobStoreError.integrityCheckFailed(relativePath)
+        }
+        try verifyRootIdentity(rootIdentity)
         return data
     }
 

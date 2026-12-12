@@ -16,7 +16,7 @@ struct PermissionRecoveryView: View {
             preferredHeight: 460
         ) {
             if let state = store.recoveryState {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.md) {
                     Text(permissionTitle(state.kind)).font(.headline)
                     Label(
                         L10n.string("settings.permissionRecovery.stage.\(state.stage.rawValue)"),
@@ -34,6 +34,11 @@ struct PermissionRecoveryView: View {
                             Button(L10n.string("settings.permissionShowInFinder")) {
                                 store.revealCurrentAppInFinder()
                             }
+                        }
+                        if let command = store.permissionSnapshot.manualTCCResetCommand(
+                            for: state, currentMainAppBundleID: Bundle.main.bundleIdentifier
+                        ) {
+                            manualResetGuidance(command: command)
                         }
                     }
                     if state.stage == .restartFailed {
@@ -78,6 +83,23 @@ struct PermissionRecoveryView: View {
                 store.refreshPermissionState()
             }
         }
+    }
+
+    private func manualResetGuidance(command: String) -> some View {
+        DisclosureGroup(L10n.string("settings.permissionRecovery.manualResetDisclosure")) {
+            VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+                Text(L10n.string("settings.permissionRecovery.consequence"))
+                Text(L10n.string("settings.permissionRecovery.manualOnly"))
+                Text(command)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("permissionRecovery.manualResetCommand")
+            }
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, BlocksVisualTokens.Spacing.sm)
+        }
+        .accessibilityIdentifier("permissionRecovery.manualReset")
     }
 
     private func permissionTitle(_ kind: PermissionDiagnosticKind) -> String {

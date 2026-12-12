@@ -1,4 +1,5 @@
 import AppKit
+import BlocksCore
 import SwiftUI
 import XCTest
 @testable import Blocks
@@ -129,6 +130,101 @@ final class ClipboardContextMenuInteractionTests: XCTestCase {
             XCTAssertEqual(actions.favorite, 0)
             XCTAssertEqual(actions.remove, 0)
         }
+    }
+
+    func testScreenshotMarkActionOffersTheOppositeClassificationForAnExternalImage() {
+        let store = ClipboardTagStore(repository: nil)
+        let record = makeScreenshotMarkRecord()
+        let screenshotTag = makeScreenshotTag()
+
+        store.applyReadSnapshot(
+            tags: [screenshotTag],
+            recordTags: [:],
+            recordIDs: [record.id],
+            replacesRecordTags: true
+        )
+        XCTAssertEqual(store.screenshotMarkAction(for: record), .mark)
+
+        store.applyReadSnapshot(
+            tags: nil,
+            recordTags: [record.id: [screenshotTag]],
+            recordIDs: [record.id],
+            replacesRecordTags: true
+        )
+        XCTAssertEqual(store.screenshotMarkAction(for: record), .removeMark)
+    }
+
+    func testScreenshotMarkActionIsHiddenForNativeScreenshotsAndInvalidRecords() {
+        let store = ClipboardTagStore(repository: nil)
+        let screenshotTag = makeScreenshotTag()
+        let nativeScreenshot = makeScreenshotMarkRecord(origin: .screenshot)
+        store.applyReadSnapshot(
+            tags: [screenshotTag],
+            recordTags: [nativeScreenshot.id: [screenshotTag]],
+            recordIDs: [nativeScreenshot.id],
+            replacesRecordTags: true
+        )
+        XCTAssertNil(store.screenshotMarkAction(for: nativeScreenshot))
+        XCTAssertNil(store.screenshotMarkAction(for: makeScreenshotMarkRecord(kind: .text)))
+        XCTAssertNil(store.screenshotMarkAction(for: makeScreenshotMarkRecord(isRestorable: false)))
+        XCTAssertNil(store.screenshotMarkAction(for: makeScreenshotMarkRecord(isExcluded: true)))
+        XCTAssertNil(store.screenshotMarkAction(for: makeScreenshotMarkRecord(snapshotSkipped: true)))
+    }
+
+    func testScreenshotMarkActionAndMutationAreUnavailableWhenTheTagIsDisabledOrMissing() async {
+        let store = ClipboardTagStore(repository: nil)
+        let record = makeScreenshotMarkRecord()
+        XCTAssertNil(store.screenshotMarkAction(for: record))
+
+        let disabledTag = makeScreenshotTag(isEnabled: false)
+        store.applyReadSnapshot(
+            tags: [disabledTag],
+            recordTags: [:],
+            recordIDs: [record.id],
+            replacesRecordTags: true
+        )
+        XCTAssertNil(store.screenshotMarkAction(for: record))
+        let didMark = await store.setScreenshotClassification(for: record, isScreenshot: true)
+        XCTAssertFalse(didMark)
+        XCTAssertNil(store.lastMutationResult)
+    }
+
+    private func makeScreenshotMarkRecord(
+        origin: ClipboardRecordOrigin = .clipboard,
+        kind: ClipboardRecorderItemKind = .image,
+        isRestorable: Bool = true,
+        isExcluded: Bool = false,
+        snapshotSkipped: Bool = false
+    ) -> ClipboardRecorderRecord {
+        ClipboardRecorderRecord(
+            id: UUID().uuidString,
+            createdAt: Date(),
+            changeCount: 1,
+            kind: kind,
+            formatSummary: ClipboardRecorderFormatSummary(itemCount: 1, types: ["public.png"], byteCount: 100),
+            sourceApp: nil,
+            signatureSHA256_12: "b1c2d3e4f567",
+            fixtureOwned: true,
+            restorable: isRestorable,
+            excluded: isExcluded,
+            snapshotSkipped: snapshotSkipped,
+            summary: "Record fixture",
+            origin: origin
+        )
+    }
+
+    private func makeScreenshotTag(isEnabled: Bool = true) -> ClipboardTag {
+        ClipboardTag(
+            id: ClipboardTagRepository.screenshotTagID,
+            displayName: "Screenshot",
+            normalizedName: "screenshot",
+            colorToken: "blue",
+            sortOrder: 1,
+            builtInKind: .screenshot,
+            isEnabled: isEnabled,
+            createdAt: Date(),
+            updatedAt: Date()
+        )
     }
 
     private func pointerSurface(in view: NSView) -> ClipboardRecordPointerSurfaceView? {

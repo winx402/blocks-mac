@@ -122,15 +122,29 @@ enum ClipboardPasteTargetEligibility {
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
-    static func windowDiagnostics(processIdentifier: pid_t, windows: [[String: Any]]) -> String {
-        windows.enumerated().filter {
-            ($0.element[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processIdentifier
-        }.prefix(8).map { index, window in
+    struct WindowCandidate: CustomStringConvertible {
+        let order: Int
+        let id: UInt32
+        let layer: Int
+        let alpha: Double
+        let bounds: CGRect?
+
+        var description: String {
+            "order=\(order),id=\(id),layer=\(layer),alpha=\(alpha),bounds=\(String(describing: bounds))"
+        }
+    }
+
+    static func windowCandidates(processIdentifier: pid_t, windows: [[String: Any]]) -> [WindowCandidate] {
+        var candidates: [WindowCandidate] = []
+        for (index, window) in windows.enumerated() {
+            guard (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processIdentifier else { continue }
             let id = (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
             let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
             let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
-            return "order=\(index),id=\(id),layer=\(layer),alpha=\(alpha),bounds=\(String(describing: windowBounds(window)))"
-        }.joined(separator: ";")
+            candidates.append(.init(order: index, id: id, layer: layer, alpha: alpha, bounds: windowBounds(window)))
+            if candidates.count == 8 { break }
+        }
+        return candidates
     }
 
     private static func eligibleApplicationWithoutWindowCheck(
@@ -327,6 +341,9 @@ struct ClipboardPasteFocusSnapshot {
     /// not a prerequisite for a user-requested paste into this window.
     let windowID: CGWindowID?
     let usesFocusedWindowEvidence: Bool
+    /// A bounded, title-free summary from the exact window list used to route.
+    let windowCandidates: [ClipboardPasteTargetEligibility.WindowCandidate]
+    var windowSummary: String { windowCandidates.map(\.description).joined(separator: ";") }
     let focusedWindow: AXUIElement?
     let focusedElement: AXUIElement?
     let focusedSemantics: ClipboardAXEditableSemantics?
@@ -339,11 +356,13 @@ struct ClipboardPasteFocusSnapshot {
         focusedSemantics: ClipboardAXEditableSemantics? = nil,
         focusedIdentity: ClipboardPasteFocusIdentity? = nil,
         windowID: CGWindowID? = nil,
-        usesFocusedWindowEvidence: Bool = false
+        usesFocusedWindowEvidence: Bool = false,
+        windowCandidates: [ClipboardPasteTargetEligibility.WindowCandidate] = []
     ) {
         self.target = target
         self.windowID = windowID
         self.usesFocusedWindowEvidence = usesFocusedWindowEvidence
+        self.windowCandidates = windowCandidates
         self.focusedWindow = focusedWindow
         self.focusedElement = focusedElement
         self.focusedSemantics = focusedSemantics
@@ -991,9 +1010,10 @@ final class ClipboardAutoPasteCoordinator {
             focusedWindowBounds: focusedBounds
         )
         logger.info("capture target=\(target.bundleIdentifier ?? "unknown", privacy: .public) route=window-preserving windowID=\(windowID ?? 0) focusedWindowEvidence=\(focusedBounds != nil) launchIdentity=\(target.launchDate != nil)")
-        logger.debug("capture targetPID=\(target.processIdentifier) candidates=\(ClipboardPasteTargetEligibility.windowDiagnostics(processIdentifier: target.processIdentifier, windows: windows), privacy: .public)")
         return ClipboardPasteFocusSnapshot(
-            target: target, windowID: windowID, usesFocusedWindowEvidence: focusedBounds != nil
+            target: target, windowID: windowID, usesFocusedWindowEvidence: focusedBounds != nil,
+            windowCandidates: ClipboardPasteTargetEligibility.windowCandidates(
+                processIdentifier: target.processIdentifier, windows: windows)
         )
     }
 
@@ -1305,10 +1325,7 @@ final class ClipboardAutoPasteCoordinator {
             return .windowUnverifiable
         }
         guard current.windowID == capturedWindow else {
-            let windows = CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
-            ) as? [[String: Any]] ?? []
-            Self.logger.warning("paste cancelled stage=target-window-changed targetPID=\(target.processIdentifier) expectedWindow=\(capturedWindow) actualWindow=\(current.windowID ?? 0) candidates=\(ClipboardPasteTargetEligibility.windowDiagnostics(processIdentifier: target.processIdentifier, windows: windows), privacy: .public)")
+            Self.logger.warning("paste cancelled stage=target-window-changed targetPID=\(target.processIdentifier) expectedWindow=\(capturedWindow) actualWindow=\(current.windowID ?? 0) previous=\(captured.windowSummary, privacy: .public) candidates=\(current.windowSummary, privacy: .public)")
             return .windowChanged
         }
         return nil

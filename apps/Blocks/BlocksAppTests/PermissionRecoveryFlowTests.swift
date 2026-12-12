@@ -39,6 +39,43 @@ final class PermissionRecoveryFlowTests: XCTestCase {
         fixture.tickets.clear()
     }
 
+    func testManualResetGuidanceRequiresExplicitRecoveryAndStillDeniedPermission() {
+        let denied = snapshot()
+        XCTAssertNil(denied.manualTCCResetCommand(for: nil, currentMainAppBundleID: "app.blocks.app"))
+        for stage in [
+            PermissionRecoveryStage.checking, .restartSuggested, .restarting, .restartScheduled,
+            .resumingAfterRestart, .recovered, .restartFailed
+        ] {
+            XCTAssertNil(denied.manualTCCResetCommand(
+                for: .init(kind: .accessibility, stage: stage), currentMainAppBundleID: "app.blocks.app"
+            ), "Must not offer a reset during \(stage)")
+        }
+        XCTAssertNil(snapshot(accessibility: true).manualTCCResetCommand(
+            for: .init(kind: .accessibility, stage: .needsReauthorization), currentMainAppBundleID: "app.blocks.app"
+        ), "A fresh passing sample must hide guidance even before the recovery stage updates")
+    }
+
+    func testManualResetGuidanceTargetsSelectedServiceAndCurrentMainAppBundleOnly() {
+        let screen = PermissionRecoveryState(kind: .screenRecording, stage: .needsReauthorization)
+        let accessibility = PermissionRecoveryState(kind: .accessibility, stage: .needsReauthorization)
+        let input = PermissionRecoveryState(kind: .inputMonitoring, stage: .needsReauthorization)
+        for bundleID in ["app.blocks.app", "app.blocks.dev"] {
+            let denied = snapshot(bundleID: bundleID)
+            XCTAssertEqual(denied.manualTCCResetCommand(for: screen, currentMainAppBundleID: bundleID),
+                           "tccutil reset ScreenCapture \(bundleID)")
+            XCTAssertEqual(denied.manualTCCResetCommand(for: accessibility, currentMainAppBundleID: bundleID),
+                           "tccutil reset Accessibility \(bundleID)")
+            XCTAssertNil(denied.manualTCCResetCommand(for: input, currentMainAppBundleID: bundleID))
+        }
+        XCTAssertNil(snapshot(bundleID: "app.blocks.selection-helper")
+            .manualTCCResetCommand(for: accessibility, currentMainAppBundleID: "app.blocks.app"))
+        XCTAssertNil(snapshot().manualTCCResetCommand(for: screen, currentMainAppBundleID: nil))
+        for unsafeBundleID in ["", "-option", "app.blocks.dev\n", "app.blocks.dev; echo"] {
+            XCTAssertNil(snapshot(bundleID: unsafeBundleID)
+                .manualTCCResetCommand(for: screen, currentMainAppBundleID: unsafeBundleID))
+        }
+    }
+
     func testFixedCertificateAndAdHocHaveSameRecoveryEligibility() async {
         for signature in ["signed-no-team", "adhoc", "unknown"] {
             let fixture = makeFixture(initial: snapshot(signature: signature))
@@ -588,11 +625,12 @@ final class PermissionRecoveryFlowTests: XCTestCase {
         postEvent: Bool? = nil,
         signature: String = "signed",
         processID: Int32? = 101,
-        capturedAt: Date = Date(timeIntervalSince1970: 1)
+        capturedAt: Date = Date(timeIntervalSince1970: 1),
+        bundleID: String = "app.blocks.app"
     ) -> PermissionStateSnapshot {
         func diagnostic(_ kind: PermissionDiagnosticKind, _ granted: Bool) -> PermissionDiagnosticSnapshot {
             PermissionDiagnosticSnapshot(
-                kind: kind, granted: granted, bundleID: "app.blocks.app",
+                kind: kind, granted: granted, bundleID: bundleID,
                 appPath: "/Applications/Blocks.app", signatureKind: signature,
                 teamID: signature == "signed" ? "KF86YN2FLJ" : nil,
                 hasUsageDescription: true, lastCheckedAt: capturedAt,
