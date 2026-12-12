@@ -27,7 +27,7 @@ extension DeviceDiscovery {
         }
         let host = try Self.sshHost(address)
         guard (1...65535).contains(port) else { throw DeviceSSHProbeError.invalidPort }
-        let fingerprints = try await fingerprint(host: host, port: port, observation: observation)
+        let target = try await sshTarget(host: host, port: port, observation: observation)
 
         return DeviceObservation(
             kind: .ssh,
@@ -35,18 +35,31 @@ extension DeviceDiscovery {
             host: host,
             port: port,
             model: observation.model,
-            evidence: fingerprints,
+            evidence: Array(Set(target.keys.map(\.evidence))).sorted { ($0.kind, $0.value) < ($1.kind, $1.value) },
             source: observation.source,
             observedAt: Date(),
             discoveryInstance: observation.discoveryInstance
         )
     }
 
-    private func fingerprint(
+    func pinnedSSHTarget(for observation: DeviceObservation) async throws -> DeviceSSHVerifiedTarget {
+        try Task.checkCancellation()
+        guard observation.kind == .ssh, let address = observation.host, let port = observation.port else {
+            throw DeviceSSHProbeError.missingAddress
+        }
+        let host = try Self.sshHost(address)
+        guard (1...65535).contains(port) else { throw DeviceSSHProbeError.invalidPort }
+        let expected = Set(observation.evidence.filter { $0.kind.hasPrefix("ssh.") })
+        guard !expected.isEmpty else { throw DeviceSSHLoginError.missingHostKey }
+        return try await sshTarget(host: host, port: port, observation: observation, matching: expected)
+    }
+
+    private func sshTarget(
         host: String,
         port: Int,
-        observation: DeviceObservation
-    ) async throws -> [DeviceIdentityEvidence] {
+        observation: DeviceObservation,
+        matching expected: Set<DeviceIdentityEvidence>? = nil
+    ) async throws -> DeviceSSHVerifiedTarget {
         let deadline = DispatchTime.now() + sshTimeout
         var ipv4 = in_addr()
         let addresses: [String]
@@ -64,17 +77,25 @@ extension DeviceDiscovery {
         // Each exchange uses one numeric address, so DNS cannot mix keys from different hosts.
         let candidates = Array(addresses.prefix(4))
         var failure = DeviceSSHProbeError.noKeys
+        var sawDifferentKey = false
         for (index, address) in candidates.enumerated() {
             try Task.checkCancellation()
             let now = DispatchTime.now()
-            guard now < deadline else { throw DeviceSSHProbeError.timeout }
+            guard now < deadline else {
+                failure = .timeout
+                break
+            }
             let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
             let timeout = remaining / Double(candidates.count - index)
             do {
                 let output = try await DeviceSSHKeyScan().run(host: address, port: port, timeout: timeout)
                 try Task.checkCancellation()
-                let fingerprints = Self.sshFingerprints(output.keys)
-                if !fingerprints.isEmpty { return fingerprints }
+                let keys = DeviceSSHHostKey.parse(output.keys)
+                let matchingKeys = expected.map { expected in keys.filter { expected.contains($0.evidence) } } ?? keys
+                if !matchingKeys.isEmpty {
+                    return DeviceSSHVerifiedTarget(address: address, port: port, keys: matchingKeys)
+                }
+                sawDifferentKey = sawDifferentKey || !keys.isEmpty
                 let diagnostic = output.diagnostics.lowercased()
                 if diagnostic.contains("connection refused") {
                     failure = .refused
@@ -85,6 +106,7 @@ extension DeviceDiscovery {
                 failure = error
             }
         }
+        if sawDifferentKey { throw DeviceSSHLoginError.hostKeyChanged }
         throw failure
     }
 
@@ -140,10 +162,26 @@ extension DeviceDiscovery {
     }
 
     static func sshFingerprints(_ output: String) -> [DeviceIdentityEvidence] {
+        Array(Set(DeviceSSHHostKey.parse(output).map(\.evidence))).sorted { ($0.kind, $0.value) < ($1.kind, $1.value) }
+    }
+}
+
+struct DeviceSSHVerifiedTarget: Sendable {
+    let address: String
+    let port: Int
+    let keys: [DeviceSSHHostKey]
+}
+
+struct DeviceSSHHostKey: Hashable, Sendable {
+    let algorithm: String
+    let publicKey: String
+    let evidence: DeviceIdentityEvidence
+
+    static func parse(_ output: String) -> [Self] {
         let supportedAlgorithms: Set<String> = [
             "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521"
         ]
-        var fingerprints: Set<DeviceIdentityEvidence> = []
+        var keys: Set<Self> = []
         for line in output.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.count == 3, supportedAlgorithms.contains(String(fields[1])),
@@ -152,9 +190,13 @@ extension DeviceDiscovery {
                   key.count > 4 + fields[1].utf8.count else { continue }
             let digest = Data(SHA256.hash(data: key)).base64EncodedString()
                 .trimmingCharacters(in: CharacterSet(charactersIn: "="))
-            fingerprints.insert(DeviceIdentityEvidence(kind: "ssh.\(fields[1])", value: "SHA256:\(digest)"))
+            keys.insert(Self(
+                algorithm: String(fields[1]),
+                publicKey: key.base64EncodedString(),
+                evidence: DeviceIdentityEvidence(kind: "ssh.\(fields[1])", value: "SHA256:\(digest)")
+            ))
         }
-        return fingerprints.sorted { ($0.kind, $0.value) < ($1.kind, $1.value) }
+        return keys.sorted { ($0.algorithm, $0.publicKey) < ($1.algorithm, $1.publicKey) }
     }
 }
 

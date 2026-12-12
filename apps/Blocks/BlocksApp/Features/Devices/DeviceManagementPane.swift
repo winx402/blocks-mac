@@ -51,7 +51,7 @@ struct DeviceManagementPane: View {
                             ForEach(model.profiles) { profile in
                                 let entries = model.savedEntries(for: profile.id)
                                 let name = model.displayName(for: profile)
-                                let status = DeviceReachabilityIndicator(result: model.reachability(for: entries, now: now))
+                                let status = DeviceReachabilityIndicator(result: model.reachability(for: entries, now: now), isSSH: entries.first?.observation.kind == .ssh && entries.allSatisfy { $0.observation.kind == .ssh })
                                 let hasSSHIdentityConflict = entries.contains { conflicts.contains($0.id) }
                                 let summary = hasSSHIdentityConflict
                                     ? L10n.format("devices.entry.fact", L10n.string("devices.identity.review"), status.summary)
@@ -355,12 +355,13 @@ struct DeviceReachabilityTimeline<Content: View>: View {
 
 struct DeviceReachabilityIndicator: View {
     let result: DeviceReachabilityResult
+    var isSSH = false
 
     private var appearance: (key: String, symbol: String, color: Color) {
         switch result.kind {
-        case .reachable: ("devices.status.reachable", "checkmark.circle.fill", .green)
+        case .reachable: (isSSH ? "devices.login.verified" : "devices.status.reachable", "checkmark.circle.fill", .green)
         case .unreachable: ("devices.status.unreachable", "xmark.circle.fill", .red)
-        case .unknown: ("devices.status.unknown", "questionmark.circle", .secondary)
+        case .unknown: (isSSH ? "devices.login.unverified" : "devices.status.unknown", "questionmark.circle", .secondary)
         }
     }
 

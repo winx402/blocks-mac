@@ -15,15 +15,19 @@ struct DeviceDetailsSheet: View {
 
     fileprivate enum ProfileFocus: Hashable {
         case menu
+        case addConnection
+        case login(UUID)
         case move(UUID)
         case review(entryID: UUID, candidateID: String)
     }
 
     private enum Page {
         case profile
+        case addConnection(DeviceConnectionSelection)
         case appearance
         case rename
         case delete
+        case login(DeviceServiceEntry)
         case move(DeviceServiceEntry)
         case review(DeviceCandidate, entryID: UUID)
     }
@@ -70,6 +74,18 @@ struct DeviceDetailsSheet: View {
         switch page {
         case .profile:
             profilePage(profile: profile, entries: entries, name: name, appearance: appearance)
+        case .addConnection(let selection):
+            DeviceAddForm(
+                model: model,
+                source: .supplement(profile.id, selection),
+                colorHex: appearance.colorHex,
+                onCancel: showProfile,
+                onSaved: { id in
+                    returnFocus = nil
+                    openProfile(id)
+                    model.requestReachabilityCheck()
+                }
+            )
         case .appearance:
             DeviceAppearanceEditor(
                 name: name,
@@ -101,6 +117,8 @@ struct DeviceDetailsSheet: View {
                 try model.deleteProfile(profile.id)
                 dismiss()
             }
+        case .login(let entry):
+            DeviceSSHVerifyPage(model: model, entry: entry, colorHex: appearance.colorHex, onBack: showProfile)
         case .move(let entry):
             DeviceEntryOwnershipPage(
                 model: model,
@@ -207,6 +225,7 @@ struct DeviceDetailsSheet: View {
                                     isExpanded: isExpanded,
                                     canMove: model.storageError == nil,
                                     onToggle: { toggleEntry(entry.id) },
+                                    onLogin: { showPage(.login(entry), from: .login(entry.id)) },
                                     onMove: { showPage(.move(entry), from: .move(entry.id)) },
                                     onReview: { showPage(.review($0, entryID: entry.id), from: .review(entryID: entry.id, candidateID: $0.id)) },
                                     profileFocus: $focusedAction
@@ -217,6 +236,12 @@ struct DeviceDetailsSheet: View {
                     .blocksSurface(.section)
                 }
             }
+
+            DeviceAvailableConnections(
+                model: model, profileID: profile.id, name: name, entries: entries,
+                onSelect: { showPage(.addConnection($0), from: .addConnection) }
+            )
+            .focused($focusedAction, equals: .addConnection)
         } actions: {
             EmptyView()
         }
@@ -251,6 +276,93 @@ struct DeviceDetailsSheet: View {
             returnFocus = .menu
         }
         showProfile()
+    }
+}
+
+private struct DeviceAvailableConnections: View {
+    @ObservedObject var model: DeviceManagementModel
+    let profileID: UUID
+    let name: String
+    let entries: [DeviceServiceEntry]
+    let onSelect: (DeviceConnectionSelection) -> Void
+
+    @State private var observations: [DeviceCandidate] = []
+    @State private var discoveryFailed = false
+    @State private var isScanning = false
+
+    var body: some View {
+        let saved = Set(entries.map(\.observation.kind))
+        let missing = Set(DeviceServiceKind.allCases).subtracting(saved)
+        let available = model.availableConnections(for: profileID, from: observations)
+            .filter { missing.contains($0.observation.kind) }
+        let manual = missing.contains(.ssh) && !available.contains { $0.observation.kind == .ssh }
+        let shouldDiscover = !entries.isEmpty && !missing.isEmpty
+        VStack(alignment: .leading, spacing: 0) {
+            if isScanning {
+                ProgressView(L10n.string("devices.connections.searching"))
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if !available.isEmpty || manual || discoveryFailed {
+                VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+                    Text(L10n.string("devices.connections.available"))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 0) {
+                        ForEach(available) { item in
+                            addRow(title: item.observation.protocolName,
+                                   detail: item.observation.address,
+                                   id: item.observation.kind.rawValue) {
+                                onSelect(DeviceConnectionSelection(name: name, candidates: [item]))
+                            }
+                        }
+                        if manual {
+                            if !available.isEmpty { Divider() }
+                            addRow(title: L10n.string("devices.connections.manualSSH"), detail: nil, id: "manual") {
+                                onSelect(DeviceConnectionSelection(
+                                    name: name, candidates: [],
+                                    host: entries.first?.observation.host, manualSSH: true
+                                ))
+                            }
+                        }
+                    }
+                    .blocksSurface(.section)
+                    if discoveryFailed {
+                        Text(L10n.string("devices.discovery.partial")).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .disabled(model.storageError != nil)
+        .task(id: profileID) {
+            observations = []
+            discoveryFailed = false
+            guard shouldDiscover, model.storageError == nil else { return }
+            isScanning = true
+            defer { isScanning = false }
+            do {
+                let result = try await model.discoverConnections()
+                if !Task.isCancelled { observations = result }
+            } catch {
+                if !Task.isCancelled { discoveryFailed = true }
+            }
+        }
+    }
+
+    private func addRow(title: String, detail: String?, id: String, action: @escaping () -> Void) -> some View {
+        BlocksInteractiveRowButton(action: action) {
+            HStack(spacing: BlocksVisualTokens.Spacing.md) {
+                Image(systemName: "plus.circle").foregroundStyle(.tint).frame(width: 34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.callout.weight(.semibold))
+                    if let detail { Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }
+            .padding(10)
+            .contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("devices.details.add." + id)
     }
 }
 
@@ -411,6 +523,7 @@ private struct DeviceConnectionRow: View {
     let isExpanded: Bool
     let canMove: Bool
     let onToggle: () -> Void
+    let onLogin: () -> Void
     let onMove: () -> Void
     let onReview: (DeviceCandidate) -> Void
     let profileFocus: FocusState<DeviceDetailsSheet.ProfileFocus?>.Binding
@@ -425,7 +538,7 @@ private struct DeviceConnectionRow: View {
     }
 
     var body: some View {
-        let status = DeviceReachabilityIndicator(result: reachability)
+        let status = DeviceReachabilityIndicator(result: reachability, isSSH: observation.kind == .ssh)
         let summary = identityWarning.map { L10n.format("devices.entry.fact", $0, status.summary) } ?? status.summary
         let expansion = L10n.string(isExpanded ? "devices.profile.expanded" : "devices.profile.collapsed")
 
@@ -482,7 +595,17 @@ private struct DeviceConnectionRow: View {
                     fact("devices.profile.serviceName", value: observation.name)
                     fact("devices.address", value: address)
                     fact("devices.profile.addedSource", value: addedSourceLabel)
-                    if let status = protocolActivityText {
+                    if observation.kind == .ssh {
+                        if let login = entry.sshLogin {
+                            fact("devices.login.username", value: login.username)
+                            fact("devices.login.lastSuccess", value: login.verifiedAt.formatted(date: .abbreviated, time: .standard))
+                        }
+                        if identityReviews.isEmpty {
+                            Button(L10n.string("devices.login.verify"), action: onLogin)
+                                .focused(profileFocus, equals: .login(entry.id))
+                                .accessibilityIdentifier("devices.details.verifyLogin")
+                        }
+                    } else if let status = protocolActivityText {
                         fact("devices.status.protocolActivity", value: status)
                     }
                     ForEach(identityReviews, id: \.observation) { review in

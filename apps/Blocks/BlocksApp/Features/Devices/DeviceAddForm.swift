@@ -2,7 +2,28 @@ import SwiftUI
 
 enum DeviceAddSource {
     case hub
+    case supplement(UUID, DeviceConnectionSelection)
     case review(DeviceCandidate, entryID: UUID)
+}
+
+struct DeviceConnectionSelection {
+    let name: String
+    let candidates: [DeviceCandidate]
+    let host: String
+    var checked: Set<String>
+    var manualSSH: Bool
+
+    var canEnterSSH: Bool {
+        !candidates.contains { $0.observation.kind == .ssh }
+    }
+
+    init(name: String, candidates: [DeviceCandidate], host: String? = nil, manualSSH: Bool = false) {
+        self.name = name
+        self.candidates = candidates
+        self.host = host ?? candidates.first?.observation.host ?? ""
+        self.checked = Set(candidates.prefix(1).map(\.id))
+        self.manualSSH = manualSSH
+    }
 }
 
 enum DeviceIntakeLayout {
@@ -21,8 +42,8 @@ struct DeviceAddForm: View {
 
     @State private var method: DeviceAddMethod = .nearby
     @State private var scannedEntryIDs: Set<UUID>?
-    @State private var expandedNearbyGroupID: String?
-    @State private var expandedSavedProfileID: UUID?
+    @State private var selection: DeviceConnectionSelection?
+    @State private var selectedGroupID: String?
     @State private var nearbyScrollOffset: CGFloat = 0
     @State private var nearbyFocusRequest: String?
     @State private var selectedNearby: DeviceCandidate?
@@ -32,6 +53,7 @@ struct DeviceAddForm: View {
     @State private var selectedDeviceID: UUID?
     @State private var selectedEntryID: UUID?
     @State private var preparedCandidate: DeviceCandidate?
+    @State private var credentials = DeviceSSHCredentials()
     @State private var checkTask: Task<Void, Never>?
     @State private var checkError: String?
     @State private var saveError: String?
@@ -49,6 +71,11 @@ struct DeviceAddForm: View {
         self.colorHex = colorHex
         self.onCancel = onCancel
         self.onSaved = onSaved
+        if case .supplement(let id, let options) = source {
+            _selection = State(initialValue: options)
+            _selectedDeviceID = State(initialValue: id)
+            _host = State(initialValue: options.host)
+        }
     }
 
     var body: some View {
@@ -86,6 +113,10 @@ struct DeviceAddForm: View {
 
                 if let candidate {
                     candidateContent(candidate)
+                        .disabled(checkTask != nil)
+                } else if let selection {
+                    connectionOptions(selection)
+                        .disabled(checkTask != nil)
                 } else if let selectedNearby {
                     SettingsSection(title: L10n.string("devices.entry.discovered")) {
                         DeviceEntryFacts(observation: selectedNearby.observation)
@@ -96,14 +127,11 @@ struct DeviceAddForm: View {
                     DeviceNearbyIntake(
                         model: model,
                         scannedEntryIDs: $scannedEntryIDs,
-                        expandedGroupID: $expandedNearbyGroupID,
-                        expandedProfileID: $expandedSavedProfileID,
                         focusRequest: $nearbyFocusRequest,
-                        onSelect: selectNearby
+                        onSelect: selectNearby,
+                        onOpenProfile: onSaved
                     )
                 }
-
-                checkFeedback
 
                 if let saveError {
                     SettingsInlineFeedback(kind: .error, title: L10n.string("devices.saveFailed"), detail: saveError)
@@ -119,6 +147,18 @@ struct DeviceAddForm: View {
                 .frame(width: 0, height: 0)
             }
         } actions: {
+            if checkTask != nil {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel(L10n.string("devices.ssh.checking"))
+                    .accessibilityIdentifier("devices.ssh.checking")
+            } else if let checkError {
+                Label(checkError, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.primary)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("devices.ssh.checkError")
+            }
             Button(L10n.string(!isHub || candidate?.matchedEntryID == nil ? "common.cancel" : "common.close")) {
                 stopCheck()
                 onCancel()
@@ -129,7 +169,10 @@ struct DeviceAddForm: View {
             primaryAction
         }
         .textFieldStyle(.roundedBorder)
-        .onDisappear(perform: stopCheck)
+        .onDisappear {
+            stopCheck()
+            credentials.secret = ""
+        }
     }
 
     private var candidate: DeviceCandidate? {
@@ -143,7 +186,7 @@ struct DeviceAddForm: View {
     }
 
     private var isChoosingMethod: Bool {
-        isHub && selectedNearby == nil && candidate == nil
+        isHub && selectedNearby == nil && candidate == nil && selection == nil
     }
 
     private var showsManualInput: Bool {
@@ -151,14 +194,12 @@ struct DeviceAddForm: View {
     }
 
     private var methodToolbar: some View {
-        DeviceAddMethodPicker(selection: Binding(get: { method }, set: chooseMethod))
+        DeviceAddMethodPicker(selection: Binding(get: { method }, set: { chooseMethod($0) }))
             .frame(maxWidth: .infinity)
             .overlay(alignment: .trailing) {
                 if method == .nearby && model.storageError == nil {
                     let title = L10n.string("devices.add.rescan")
                     Button {
-                        expandedNearbyGroupID = nil
-                        expandedSavedProfileID = nil
                         nearbyScrollOffset = 0
                         scannedEntryIDs = nil
                     } label: {
@@ -188,6 +229,7 @@ struct DeviceAddForm: View {
             if candidate.needsConfirmation { return candidate.reviewStatus.message }
             return L10n.string(candidate.matchedEntryID == nil ? "devices.add.saveTitle" : "devices.entry.saved")
         }
+        if let selection { return selection.name }
         return L10n.string(isSSH ? "devices.addSSH" : "devices.addEntry")
     }
 
@@ -204,6 +246,136 @@ struct DeviceAddForm: View {
             return !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && checkedPort != nil
         }
         return selectedNearby?.observation.kind == .ssh
+    }
+
+    @ViewBuilder
+    private func connectionOptions(_ options: DeviceConnectionSelection) -> some View {
+        let manualAllowed = options.canEnterSSH && !hasSavedSSH
+        SettingsSection(title: L10n.string("devices.profile.connections")) {
+            ForEach(options.candidates) { choice in
+                if choice.id != options.candidates.first?.id { SettingsRowDivider() }
+                Toggle(isOn: Binding(get: { options.checked.contains(choice.id) }, set: { enabled in
+                    if enabled { selection?.checked.insert(choice.id) }
+                    else {
+                        selection?.checked.remove(choice.id)
+                        if choice.observation.kind == .ssh { credentials.secret = "" }
+                    }
+                    clearSelectionErrors()
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(choice.observation.protocolName)
+                        if let address = choice.observation.address {
+                            Text(address).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.checkbox)
+                .frame(minHeight: SettingsLayout.rowMinHeight)
+                .accessibilityIdentifier("devices.connections." + choice.observation.kind.rawValue)
+            }
+            if manualAllowed {
+                if !options.candidates.isEmpty { SettingsRowDivider() }
+                SettingsCheckbox(L10n.string("devices.connections.manualSSH"), isOn: Binding(
+                    get: { options.manualSSH }, set: {
+                        selection?.manualSSH = $0
+                        if !$0 { credentials.secret = "" }
+                        clearSelectionErrors()
+                    }
+                ))
+                .frame(maxWidth: .infinity, minHeight: SettingsLayout.rowMinHeight, alignment: .leading)
+                .accessibilityIdentifier("devices.connections.manual")
+            }
+        }
+        if manualAllowed && options.manualSSH { manualForm }
+        if includesSSH(options) { loginForm }
+        if isHub { saveOptions }
+    }
+
+    private var loginForm: some View {
+        DeviceSSHLoginForm(credentials: $credentials)
+            .disabled(checkTask != nil)
+    }
+
+    private func includesSSH(_ options: DeviceConnectionSelection) -> Bool {
+        (options.manualSSH && !hasSavedSSH) || options.candidates.contains {
+            $0.observation.kind == .ssh && options.checked.contains($0.id)
+        }
+    }
+
+    private func needsLogin(_ candidate: DeviceCandidate) -> Bool {
+        candidate.observation.kind == .ssh && candidate.matchedEntryID == nil && !candidate.conflictingEvidence
+    }
+
+    private var hasSavedSSH: Bool {
+        guard let selectedDeviceID else { return false }
+        return model.savedEntries(for: selectedDeviceID).contains { $0.observation.kind == .ssh }
+    }
+
+    private func clearSelectionErrors() {
+        checkError = nil
+        saveError = nil
+    }
+
+    private func canSaveSelection(_ options: DeviceConnectionSelection) -> Bool {
+        guard model.storageError == nil, checkTask == nil else { return false }
+        if includesSSH(options) && !credentials.isComplete { return false }
+        if options.manualSSH && !hasSavedSSH {
+            return checkedPort != nil && !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !options.checked.isEmpty
+    }
+
+    private func saveSelection(_ options: DeviceConnectionSelection) {
+        guard canSaveSelection(options) else { return }
+        clearSelectionErrors()
+        let manualPort = options.manualSSH && !hasSavedSSH ? checkedPort : nil
+        let target = selectedDeviceID
+        let usingOnlyManualSSH = options.checked.isEmpty && manualPort != nil
+        let name = usingOnlyManualSSH && nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? options.name : nickname
+        let address = host
+        checkTask = Task {
+            defer { if !Task.isCancelled { checkTask = nil } }
+            var ready: [DeviceCandidate] = []
+            do {
+                for choice in options.candidates where options.checked.contains(choice.id) {
+                    try Task.checkCancellation()
+                    ready.append(try await model.prepare(choice))
+                }
+                if let manualPort {
+                    try Task.checkCancellation()
+                    ready.append(try await model.probeSSH(host: address, port: manualPort))
+                }
+            } catch {
+                if !Task.isCancelled { checkError = error.localizedDescription }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            if let existing = ready.first(where: { $0.matchedEntryID != nil || $0.needsConfirmation }) {
+                if let entryID = existing.matchedEntryID, let entry = model.entries.first(where: { $0.id == entryID }) {
+                    saveError = L10n.format("devices.connections.duplicate", ownerName(for: entry))
+                } else if existing.hasSSHIdentityConflict {
+                    preparedCandidate = existing
+                } else {
+                    saveError = L10n.string("devices.ownership.weak")
+                }
+                return
+            }
+            let login: DeviceSSHLoginRecord?
+            if let ssh = ready.first(where: { $0.observation.kind == .ssh }) {
+                do {
+                    login = try await credentials.verifiedLogin(for: ssh.observation)
+                } catch {
+                    if !Task.isCancelled { checkError = error.localizedDescription }
+                    return
+                }
+            } else {
+                login = nil
+            }
+            guard !Task.isCancelled else { return }
+            save { try model.saveConnections(ready, to: target, nickname: name, sshLogin: login) }
+        }
     }
 
     private var manualForm: some View {
@@ -226,23 +398,13 @@ struct DeviceAddForm: View {
         }
         .disabled(checkTask != nil)
         .onAppear { hostFocused = true }
-        .onChange(of: host) { _, _ in checkError = nil }
-        .onChange(of: portText) { _, _ in checkError = nil }
-    }
-
-    @ViewBuilder
-    private var checkFeedback: some View {
-        if checkTask != nil {
-            HStack(spacing: BlocksVisualTokens.Spacing.sm) {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text(L10n.string("devices.ssh.checking")).foregroundStyle(.secondary)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("devices.ssh.checking")
+        .onChange(of: host) { _, _ in
+            checkError = nil
+            credentials.secret = ""
         }
-        if let checkError {
-            SettingsInlineFeedback(kind: .error, title: L10n.string("devices.ssh.checkFailed"), detail: checkError)
-                .accessibilityIdentifier("devices.ssh.checkError")
+        .onChange(of: portText) { _, _ in
+            checkError = nil
+            credentials.secret = ""
         }
     }
 
@@ -259,7 +421,11 @@ struct DeviceAddForm: View {
     private func ordinaryCandidateContent(_ candidate: DeviceCandidate) -> some View {
         let relatedEntries = savedEntries(for: candidate)
         let chosenEntry = chosenEntry(for: candidate)
-        if relatedEntries.isEmpty {
+        if relatedEntries.isEmpty, needsLogin(candidate), let address = candidate.observation.address {
+            Text(address)
+                .font(.body.monospaced())
+                .textSelection(.enabled)
+        } else if relatedEntries.isEmpty {
             SettingsSection(title: L10n.string("devices.entry.discovered")) {
                 DeviceEntryFacts(observation: candidate.observation)
             }
@@ -294,6 +460,7 @@ struct DeviceAddForm: View {
                 detail: L10n.string("devices.identity.inconclusive")
             )
         } else {
+            if needsLogin(candidate) { loginForm }
             if let chosenEntry {
                 confirmSameEntry(candidate, entry: chosenEntry)
             }
@@ -321,7 +488,7 @@ struct DeviceAddForm: View {
 
             HStack(alignment: .top, spacing: BlocksVisualTokens.Spacing.sm) {
                 SettingsSection(title: L10n.string("devices.identity.saved")) {
-                    if isHub && relatedEntries.count > 1 { entryPicker(relatedEntries) }
+                    if (isHub || selection != nil) && relatedEntries.count > 1 { entryPicker(relatedEntries) }
                     if let savedEntry {
                         DeviceEntryFacts(observation: savedEntry.observation, owner: ownerName(for: savedEntry))
                     }
@@ -347,7 +514,15 @@ struct DeviceAddForm: View {
 
     @ViewBuilder
     private var primaryAction: some View {
-        if let candidate, candidate.matchedEntryID == nil {
+        if candidate == nil, let selection {
+            let action = includesSSH(selection) ? "devices.login.save" : (isHub ? "common.save" : "devices.connections.add")
+            Button(L10n.string(action)) {
+                saveSelection(selection)
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canSaveSelection(selection))
+            .accessibilityIdentifier("devices.connections.save")
+        } else if let candidate, candidate.matchedEntryID == nil {
             if candidate.hasSSHIdentityConflict {
                 Button(L10n.string("devices.identity.replace.action")) {
                     guard let entry = chosenEntry(for: candidate) else { return }
@@ -357,21 +532,24 @@ struct DeviceAddForm: View {
                 .accessibilityIdentifier("devices.confirmEntry")
             } else if !candidate.hasAmbiguousSSHIdentity {
                 if let selectedDeviceID {
-                    Button(L10n.string("devices.add.link")) {
-                        save { try model.associate(candidate, with: selectedDeviceID) }
+                    Button(L10n.string(needsLogin(candidate) ? "devices.login.save" : "devices.add.link")) {
+                        verifiedSave(candidate) { try model.associate(candidate, with: selectedDeviceID, sshLogin: $0) }
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave(candidate) || !model.profiles.contains(where: { $0.id == selectedDeviceID }))
                     .accessibilityIdentifier("devices.link")
                 } else {
-                    Button(L10n.string("common.save")) {
-                        save { try model.save(candidate, nickname: nickname) }
+                    Button(L10n.string(needsLogin(candidate) ? "devices.login.save" : "common.save")) {
+                        verifiedSave(candidate) { try model.save(candidate, nickname: nickname, sshLogin: $0) }
                     }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!canSave(candidate))
                     .accessibilityIdentifier("devices.saveNew")
                 }
             }
+        } else if let entryID = candidate?.matchedEntryID, let entry = model.entries.first(where: { $0.id == entryID }) {
+            Button(L10n.string("devices.profile.title")) { onSaved(entry.deviceID) }
+                .accessibilityIdentifier("devices.login.openProfile")
         } else if candidate == nil && isSSH && (showsManualInput || checkError != nil) {
             Button(L10n.string(checkError == nil ? "devices.add.continue" : "common.retry"), action: beginCheck)
                 .keyboardShortcut(.defaultAction)
@@ -383,8 +561,8 @@ struct DeviceAddForm: View {
     private func confirmSameEntry(_ candidate: DeviceCandidate, entry: DeviceServiceEntry) -> some View {
         SettingsSection(title: "") {
             SettingsActionRow(title: ownerName(for: entry), detail: L10n.string("devices.entry.useSaved.detail")) {
-                Button(L10n.string("devices.entry.useSaved.action")) {
-                    save { try model.confirm(candidate, replacing: entry.id) }
+                Button(L10n.string(needsLogin(candidate) ? "devices.login.confirm" : "devices.entry.useSaved.action")) {
+                    verifiedSave(candidate) { try model.confirm(candidate, replacing: entry.id, sshLogin: $0) }
                 }
                 .disabled(!canSave(candidate))
                 .accessibilityIdentifier("devices.confirmEntry")
@@ -414,13 +592,16 @@ struct DeviceAddForm: View {
                     title: L10n.string("devices.nickname"),
                     detail: L10n.string("devices.nickname.new")
                 ) {
-                    TextField(L10n.string("devices.nickname"), text: $nickname, prompt: Text(candidate?.observation.name ?? ""))
+                    TextField(L10n.string("devices.nickname"), text: $nickname, prompt: Text(selection?.name ?? candidate?.observation.name ?? ""))
                         .labelsHidden()
                         .accessibilityIdentifier("devices.nickname")
                 }
             }
         }
-        .onChange(of: selectedDeviceID) { _, _ in saveError = nil }
+        .onChange(of: selectedDeviceID) { _, _ in
+            clearSelectionErrors()
+            if hasSavedSSH { selection?.manualSSH = false }
+        }
         .onChange(of: nickname) { _, _ in saveError = nil }
     }
 
@@ -446,6 +627,7 @@ struct DeviceAddForm: View {
 
     private func canSave(_ candidate: DeviceCandidate) -> Bool {
         guard checkTask == nil, model.storageError == nil else { return false }
+        if needsLogin(candidate) && !credentials.isComplete { return false }
         return candidate.observation.kind != .ssh || candidate.observation.hasSSHFingerprint
     }
 
@@ -465,8 +647,20 @@ struct DeviceAddForm: View {
 
     private func goBack() {
         stopCheck()
+        if selection != nil, preparedCandidate != nil {
+            preparedCandidate = nil
+            selectedEntryID = nil
+            return
+        }
         if isHub {
-            nearbyFocusRequest = selectedNearby?.id
+            if scannedEntryIDs != nil { scannedEntryIDs = model.matchedEntryIDs }
+            nearbyFocusRequest = selectedGroupID
+            selectedGroupID = nil
+            if selection != nil {
+                selection = nil
+                host = ""
+                portText = "22"
+            }
             clearReview()
             selectedNearby = nil
         } else {
@@ -474,8 +668,17 @@ struct DeviceAddForm: View {
         }
     }
 
-    private func selectNearby(_ candidate: DeviceCandidate) {
+    private func selectNearby(_ group: DeviceNearbyResults.CandidateGroup) {
+        guard let candidate = group.candidates.first else { return }
         clearReview()
+        selectedGroupID = group.id
+        if !candidate.needsConfirmation {
+            let options = DeviceConnectionSelection(name: group.name, candidates: group.candidates)
+            selection = options
+            host = options.host
+            portText = "22"
+            return
+        }
         selectedNearby = candidate
         if candidate.observation.kind == .ssh && !candidate.observation.hasSSHFingerprint {
             beginCheck()
@@ -519,11 +722,33 @@ struct DeviceAddForm: View {
 
     private func clearReview() {
         preparedCandidate = nil
+        credentials = DeviceSSHCredentials()
         nickname = ""
         selectedDeviceID = nil
         selectedEntryID = nil
         checkError = nil
         saveError = nil
+    }
+
+    private func verifiedSave(
+        _ candidate: DeviceCandidate, action: @escaping (DeviceSSHLoginRecord?) throws -> UUID
+    ) {
+        guard canSave(candidate) else { return }
+        guard needsLogin(candidate) else {
+            save { try action(nil) }
+            return
+        }
+        clearSelectionErrors()
+        checkTask = Task {
+            defer { if !Task.isCancelled { checkTask = nil } }
+            do {
+                let login = try await credentials.verifiedLogin(for: candidate.observation)
+                guard !Task.isCancelled else { return }
+                save { try action(login) }
+            } catch {
+                if !Task.isCancelled { checkError = error.localizedDescription }
+            }
+        }
     }
 
     private func save(_ action: () throws -> UUID) {

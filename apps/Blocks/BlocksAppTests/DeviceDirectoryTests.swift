@@ -302,6 +302,183 @@ final class DeviceDirectoryTests: XCTestCase {
         }
     }
 
+    func testSaveConnectionsCreatesAndExtendsOneProfileAcrossReopen() throws {
+        try withDirectory { file in
+            var directory = try DeviceDirectory(fileURL: file)
+            let display = airPlay("Studio", host: "studio.local", id: "01")
+            let remoteShell = ssh(host: "studio.local", fingerprints: ["shell"], source: localSSH)
+            let created = try directory.saveConnections([display, remoteShell], to: nil, nickname: "  工作室  ")
+            let profile = try XCTUnwrap(directory.profiles.first)
+            XCTAssertEqual(profile.id, created.deviceID)
+            XCTAssertEqual(profile.nickname, "工作室")
+            XCTAssertEqual(profile.fallbackName, "Studio")
+            XCTAssertEqual(created.entries.map(\.observation), [display, remoteShell])
+            XCTAssertEqual(created.entries.map(\.addedSource), [display.source, remoteShell.source])
+            XCTAssertEqual(directory.lifecycleEvents.map(\.kind), [.created])
+            XCTAssertEqual(directory.lifecycleEvents.first?.entryIDs, created.entries.map(\.id))
+
+            var reopened = try DeviceDirectory(fileURL: file)
+            XCTAssertEqual(reopened.profiles, [profile])
+            XCTAssertEqual(reopened.entries, created.entries)
+            let secondDisplay = airPlay("Studio Display", host: "display.local", id: "02")
+            let secondShell = ssh(host: "admin.local", fingerprints: ["admin"])
+            let added = try reopened.saveConnections(
+                [secondDisplay, secondShell], to: profile.id, nickname: "忽略这个名字"
+            )
+            XCTAssertEqual(added.deviceID, profile.id)
+
+            let persisted = try DeviceDirectory(fileURL: file)
+            XCTAssertEqual(persisted.profiles, [profile])
+            XCTAssertEqual(persisted.entries, created.entries + added.entries)
+            XCTAssertEqual(Set(persisted.entries.map(\.deviceID)), [profile.id])
+            XCTAssertEqual(persisted.lifecycleEvents.map(\.kind), [.created, .associated])
+            XCTAssertEqual(persisted.lifecycleEvents.last?.entryIDs, added.entries.map(\.id))
+            XCTAssertEqual(persisted.lifecycleEvents.last?.targetProfileID, profile.id)
+        }
+    }
+
+    func testVerifiedSSHLoginBelongsToOnlyOneConnectionInABatch() throws {
+        try withDirectory { file in
+            var directory = try DeviceDirectory(fileURL: file)
+            let display = airPlay("Studio", host: "studio.local", id: "01")
+            let remoteShell = ssh(host: "studio.local", fingerprints: ["shell"])
+            let secondShell = ssh(host: "other.local", fingerprints: ["other"])
+            let login = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
+            XCTAssertThrowsError(try directory.saveConnections(
+                [display, remoteShell, secondShell], to: nil, nickname: nil, sshLogin: login
+            ))
+            XCTAssertTrue(directory.profiles.isEmpty)
+            XCTAssertTrue(directory.entries.isEmpty)
+
+            let saved = try directory.saveConnections(
+                [display, remoteShell], to: nil, nickname: nil, sshLogin: login
+            )
+            XCTAssertEqual(saved.entries.map(\.sshLogin), [nil, login])
+            XCTAssertEqual(try DeviceDirectory(fileURL: file).entries, saved.entries)
+        }
+    }
+
+    func testSSHLoginDoesNotFollowAnEndpointChangeOrFingerprintReplacement() throws {
+        try withDirectory { file in
+            var directory = try DeviceDirectory(fileURL: file)
+            let original = ssh(host: "studio.local", fingerprints: ["original"])
+            let login = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
+            let saved = try directory.saveEntry(original, nickname: nil, sshLogin: login)
+            let moved = ssh(host: "other.local", fingerprints: ["original"], time: 2)
+            _ = try directory.ingest([moved])
+
+            let movedEntry = try XCTUnwrap(directory.entries.first)
+            XCTAssertEqual(movedEntry.observation, moved)
+            XCTAssertEqual(movedEntry.sshLogin, login)
+            XCTAssertNil(movedEntry.validSSHLogin)
+            XCTAssertThrowsError(try directory.recordSSHLogin(login, for: saved)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .staleConfirmation)
+            }
+            XCTAssertThrowsError(try directory.recordSSHLogin(login, for: movedEntry)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .staleConfirmation)
+            }
+
+            let fresh = DeviceSSHLoginRecord(
+                username: login.username, method: login.method, privateKeyPath: nil,
+                verifiedAt: login.verifiedAt.addingTimeInterval(1)
+            )
+            try directory.recordSSHLogin(fresh, for: movedEntry)
+            let replacement = ssh(host: "other.local", fingerprints: ["replacement"], time: 3)
+            XCTAssertThrowsError(try directory.confirm(replacement, replacing: saved.id, sshLogin: fresh)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .staleConfirmation)
+            }
+            // A confirmation without current authentication can update identity in legacy callers.
+            _ = try directory.confirm(replacement, replacing: saved.id)
+            let reloaded = try DeviceDirectory(fileURL: file)
+            XCTAssertEqual(reloaded.entries.first?.observation, replacement)
+            XCTAssertEqual(reloaded.entries.first?.sshLogin, fresh)
+            XCTAssertNil(reloaded.entries.first?.validSSHLogin)
+        }
+    }
+
+    func testSaveConnectionsRejectsRepeatsAndConflictsWithoutSavingEarlierSelections() throws {
+        try withDirectory { file in
+            var directory = try DeviceDirectory(fileURL: file)
+            let existing = try directory.saveEntry(ssh(host: "nas.local", fingerprints: ["nas"]), nickname: nil)
+            let display = airPlay("Studio", host: "studio.local", id: "01")
+            let remoteShell = ssh(host: "studio.local", fingerprints: ["shell"])
+            let conflictingShell = ssh(host: "STUDIO.local.", fingerprints: ["other"], time: 2)
+            let renamedAddress = ssh(host: "other.local", fingerprints: ["nas"], time: 2)
+            let revision = try storedRevision(at: file)
+
+            XCTAssertThrowsError(try directory.saveConnections([], to: existing.deviceID, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .noConnectionsSelected)
+            }
+            XCTAssertThrowsError(try directory.saveConnections([display, display], to: nil, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .entryAlreadySaved)
+            }
+            XCTAssertThrowsError(try directory.saveConnections([display, remoteShell, conflictingShell], to: nil, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .conflictingIdentityEvidence)
+            }
+            XCTAssertThrowsError(try directory.saveConnections([display, renamedAddress], to: nil, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .entryAlreadySaved)
+            }
+            let changedFingerprint = ssh(host: "nas.local", fingerprints: ["other"], time: 2)
+            XCTAssertThrowsError(try directory.saveConnections([display, changedFingerprint], to: existing.deviceID, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .conflictingIdentityEvidence)
+            }
+            let uncheckedShell = ssh(host: "studio.local", fingerprints: [])
+            XCTAssertThrowsError(try directory.saveConnections([display, uncheckedShell], to: existing.deviceID, nickname: nil)) {
+                XCTAssertEqual($0 as? DeviceDirectoryError, .sshFingerprintRequired)
+            }
+
+            XCTAssertEqual(directory.entries, [existing])
+            XCTAssertEqual(directory.profiles.map(\.id), [existing.deviceID])
+            XCTAssertEqual(directory.lifecycleEvents.map(\.kind), [.created])
+            XCTAssertEqual(try storedRevision(at: file), revision)
+            let reopened = try DeviceDirectory(fileURL: file)
+            XCTAssertEqual(reopened.entries, [existing])
+            XCTAssertEqual(reopened.profiles, directory.profiles)
+            XCTAssertEqual(reopened.lifecycleEvents, directory.lifecycleEvents)
+        }
+    }
+
+    func testSaveConnectionsRollsBackProfileAndEntriesWhenSQLiteWriteFails() throws {
+        try withDirectory { file in
+            let environment = StorageEnvironment(rootDirectory: file.deletingLastPathComponent())
+            let database = try AppDatabase.open(environment: environment)
+            var directory = try DeviceDirectory(database: database, legacyFileURL: file)
+            let display = airPlay("Studio", host: "studio.local", id: "01")
+            let remoteShell = ssh(host: "studio.local", fingerprints: ["shell"])
+            let login = DeviceSSHLoginRecord(username: "operator", method: .agent, privateKeyPath: nil, verifiedAt: .now)
+            let revision = try storedRevision(at: file)
+            try database.connection.execute(
+                """
+                CREATE TRIGGER reject_second_device_entry BEFORE INSERT ON device_service_entries
+                WHEN NEW.position = 1
+                BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;
+                """
+            )
+
+            XCTAssertThrowsError(try directory.saveConnections(
+                [display, remoteShell], to: nil, nickname: nil, sshLogin: login
+            )) {
+                XCTAssertNil($0 as? DeviceDirectoryError)
+            }
+            XCTAssertTrue(directory.profiles.isEmpty)
+            XCTAssertTrue(directory.entries.isEmpty)
+            XCTAssertTrue(directory.lifecycleEvents.isEmpty)
+            XCTAssertEqual(try storedRevision(at: file), revision)
+
+            let reopened = try DeviceDirectory(fileURL: file)
+            XCTAssertTrue(reopened.profiles.isEmpty)
+            XCTAssertTrue(reopened.entries.isEmpty)
+            XCTAssertTrue(reopened.lifecycleEvents.isEmpty)
+
+            try database.connection.execute("DROP TRIGGER reject_second_device_entry")
+            let retried = try directory.saveConnections(
+                [display, remoteShell], to: nil, nickname: nil, sshLogin: login
+            )
+            XCTAssertEqual(retried.entries.map(\.sshLogin), [nil, login])
+            XCTAssertEqual(try DeviceDirectory(fileURL: file).entries, retried.entries)
+        }
+    }
+
     func testMoveToExistingDeviceKeepsBothProfilesAndTheSSHReview() throws {
         try withDirectory { file in
             var directory = try DeviceDirectory(fileURL: file)

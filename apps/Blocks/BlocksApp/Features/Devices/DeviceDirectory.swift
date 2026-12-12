@@ -38,12 +38,26 @@ struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
     var deviceID: UUID
     var observation: DeviceObservation
     let addedSource: String?
+    var sshLogin: DeviceSSHLoginRecord?
+    fileprivate var sshLoginInvalidated: Bool?
 
-    init(id: UUID, deviceID: UUID, observation: DeviceObservation, addedSource: String? = nil) {
+    init(
+        id: UUID, deviceID: UUID, observation: DeviceObservation, addedSource: String? = nil,
+        sshLogin: DeviceSSHLoginRecord? = nil
+    ) {
         self.id = id
         self.deviceID = deviceID
         self.observation = observation
         self.addedSource = addedSource
+        self.sshLogin = sshLogin
+    }
+
+    var validSSHLogin: DeviceSSHLoginRecord? {
+        sshLoginInvalidated == true ? nil : sshLogin
+    }
+
+    fileprivate mutating func invalidateSSHLogin() {
+        if sshLogin != nil { sshLoginInvalidated = true }
     }
 }
 
@@ -107,6 +121,7 @@ enum DeviceDirectoryError: LocalizedError {
     case entryNotFound
     case staleConfirmation
     case staleOwnership
+    case noConnectionsSelected
     case entryAlreadySaved
     case sshFingerprintRequired
     case conflictingIdentityEvidence
@@ -126,6 +141,7 @@ enum DeviceDirectoryError: LocalizedError {
         case .entryNotFound: L10n.string("devices.directory.entryNotFound")
         case .staleConfirmation: L10n.string("devices.directory.staleConfirmation")
         case .staleOwnership: L10n.string("devices.directory.staleOwnership")
+        case .noConnectionsSelected: L10n.string("devices.directory.noConnectionsSelected")
         case .entryAlreadySaved: L10n.string("devices.directory.entryAlreadySaved")
         case .sshFingerprintRequired: L10n.string("devices.directory.sshFingerprintRequired")
         case .conflictingIdentityEvidence: L10n.string("devices.directory.conflictingIdentityEvidence")
@@ -280,8 +296,12 @@ struct DeviceDirectory {
     }
 
     func match(_ observation: DeviceObservation) -> DeviceDiscoveryMatch {
+        Self.match(observation, in: snapshot)
+    }
+
+    private static func match(_ observation: DeviceObservation, in snapshot: Snapshot) -> DeviceDiscoveryMatch {
         let identity = Self.identities(in: observation)
-        let sameProtocol = entries.filter { $0.observation.kind == observation.kind }
+        let sameProtocol = snapshot.entries.filter { $0.observation.kind == observation.kind }
         let identityMatches = sameProtocol.filter {
             !Self.identities(in: $0.observation).isDisjoint(with: identity)
         }
@@ -364,7 +384,8 @@ struct DeviceDirectory {
                 for observation in observationsForEntry.sorted(by: { $0.observedAt < $1.observedAt }) {
                     let previous = updated.entries[entryIndex].observation
                     guard observation.observedAt >= previous.observedAt else { continue }
-                    updated.entries[entryIndex].observation = Self.refresh(previous, with: observation)
+                    let next = Self.refresh(previous, with: observation)
+                    Self.updateObservation(next, in: &updated.entries[entryIndex])
                 }
             }
         }
@@ -386,7 +407,7 @@ struct DeviceDirectory {
         var updated = snapshot
         if baseline.isEmpty {
             // Older entries can have a saved address but no recorded host key.
-            updated.entries[index].observation = Self.refresh(saved, with: observation)
+            Self.updateObservation(Self.refresh(saved, with: observation), in: &updated.entries[index])
         } else {
             let reviews = updated.sshReviews ?? []
             let applies: (SSHReview) -> Bool = { review in
@@ -415,6 +436,7 @@ struct DeviceDirectory {
             }
             if hasChanged {
                 remaining.append(SSHReview(observation: observation, candidateEntryIDs: [entryID]))
+                updated.entries[index].invalidateSSHLogin()
             }
             updated.sshReviews = remaining.isEmpty ? nil : remaining
         }
@@ -424,38 +446,73 @@ struct DeviceDirectory {
     }
 
     @discardableResult
-    mutating func save(_ observation: DeviceObservation, nickname: String?) throws -> UUID {
-        try saveEntry(observation, nickname: nickname).id
+    mutating func save(
+        _ observation: DeviceObservation, nickname: String?, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
+        try saveEntry(observation, nickname: nickname, sshLogin: sshLogin).id
     }
 
-    mutating func saveEntry(_ observation: DeviceObservation, nickname: String?) throws -> DeviceServiceEntry {
-        try validateNewEntry(observation)
-        let profile = Self.newProfile(for: observation, nickname: nickname)
-        let entry = DeviceServiceEntry(
-            id: UUID(), deviceID: profile.id, observation: observation, addedSource: observation.source
-        )
-        var updated = snapshot
-        updated.profiles.append(profile)
-        updated.entries.append(entry)
-        updated.record(.init(.created, recordedAt: profile.createdAt, targetProfileID: profile.id, entryIDs: [entry.id]))
-        try commit(updated)
-        return entry
+    mutating func saveEntry(
+        _ observation: DeviceObservation, nickname: String?, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> DeviceServiceEntry {
+        try addEntries(
+            [observation], to: nil, nickname: nickname, requiringUnclaimed: false, sshLogin: sshLogin
+        ).entries[0]
     }
 
     @discardableResult
-    mutating func associate(_ observation: DeviceObservation, with deviceID: UUID) throws -> UUID {
-        guard profiles.contains(where: { $0.id == deviceID }) else {
-            throw DeviceDirectoryError.deviceNotFound
+    mutating func associate(
+        _ observation: DeviceObservation, with deviceID: UUID, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
+        try addEntries(
+            [observation], to: deviceID, nickname: nil, requiringUnclaimed: false, sshLogin: sshLogin
+        ).entries[0].id
+    }
+
+    mutating func saveConnections(
+        _ observations: [DeviceObservation], to deviceID: UUID?, nickname: String?, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> (deviceID: UUID, entries: [DeviceServiceEntry]) {
+        try addEntries(observations, to: deviceID, nickname: nickname, requiringUnclaimed: true, sshLogin: sshLogin)
+    }
+
+    private mutating func addEntries(
+        _ observations: [DeviceObservation], to deviceID: UUID?, nickname: String?, requiringUnclaimed: Bool,
+        sshLogin: DeviceSSHLoginRecord?
+    ) throws -> (deviceID: UUID, entries: [DeviceServiceEntry]) {
+        guard let first = observations.first else { throw DeviceDirectoryError.noConnectionsSelected }
+        if let sshLogin {
+            let ssh = observations.filter { $0.kind == .ssh }
+            guard ssh.count == 1 else { throw DeviceDirectoryError.staleConfirmation }
+            try Self.validateSSHLogin(sshLogin, for: ssh[0])
         }
-        try validateNewEntry(observation)
-        let entry = DeviceServiceEntry(
-            id: UUID(), deviceID: deviceID, observation: observation, addedSource: observation.source
-        )
+        let profile: DeviceProfile
+        if let deviceID {
+            guard let existing = profiles.first(where: { $0.id == deviceID }) else {
+                throw DeviceDirectoryError.deviceNotFound
+            }
+            profile = existing
+        } else {
+            profile = Self.newProfile(for: first, nickname: nickname)
+        }
+
         var updated = snapshot
-        updated.entries.append(entry)
-        updated.record(.init(.associated, targetProfileID: deviceID, entryIDs: [entry.id]))
+        if deviceID == nil { updated.profiles.append(profile) }
+        var added: [DeviceServiceEntry] = []
+        for observation in observations {
+            try Self.validateNewEntry(observation, in: updated, requiringUnclaimed: requiringUnclaimed)
+            let entry = DeviceServiceEntry(
+                id: UUID(), deviceID: profile.id, observation: observation, addedSource: observation.source,
+                sshLogin: observation.kind == .ssh ? sshLogin : nil
+            )
+            updated.entries.append(entry)
+            added.append(entry)
+        }
+        updated.record(.init(
+            deviceID == nil ? .created : .associated, recordedAt: deviceID == nil ? profile.createdAt : Date(),
+            targetProfileID: profile.id, entryIDs: added.map(\.id)
+        ))
         try commit(updated)
-        return entry.id
+        return (profile.id, added)
     }
 
     @discardableResult
@@ -543,7 +600,9 @@ struct DeviceDirectory {
     }
 
     @discardableResult
-    mutating func confirm(_ observation: DeviceObservation, replacing entryID: UUID) throws -> UUID {
+    mutating func confirm(
+        _ observation: DeviceObservation, replacing entryID: UUID, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
         guard let index = entries.firstIndex(where: { $0.id == entryID }) else {
             throw DeviceDirectoryError.entryNotFound
         }
@@ -553,19 +612,61 @@ struct DeviceDirectory {
             throw DeviceDirectoryError.staleConfirmation
         }
         var updated = snapshot
+        let confirmed: DeviceObservation
         switch match(observation) {
         case .matched(let matchedID) where matchedID == entryID:
-            updated.entries[index].observation = Self.refresh(previous, with: observation)
+            confirmed = Self.refresh(previous, with: observation)
         case .needsConfirmation(_, let candidates, .insufficientEvidence) where candidates.contains(entryID):
-            updated.entries[index].observation = Self.refresh(previous, with: observation)
+            confirmed = Self.refresh(previous, with: observation)
         case .needsConfirmation(_, let candidates, .conflictingEvidence) where candidates.contains(entryID):
-            updated.entries[index].observation = Self.preservingBonjourDetails(previous, in: observation)
+            confirmed = Self.preservingBonjourDetails(previous, in: observation)
         default:
             throw DeviceDirectoryError.staleConfirmation
+        }
+        Self.updateObservation(confirmed, in: &updated.entries[index])
+        if let sshLogin {
+            try Self.validateSSHLogin(sshLogin, for: observation)
+            guard sshLogin.verifiedAt > (entries[index].sshLogin?.verifiedAt ?? .distantPast) else {
+                throw DeviceDirectoryError.staleConfirmation
+            }
+            updated.entries[index].sshLogin = sshLogin
+            updated.entries[index].sshLoginInvalidated = nil
         }
         Self.clearSSHReviews(in: &updated, for: observation, candidateEntryIDs: [entryID])
         try commit(updated)
         return updated.entries[index].deviceID
+    }
+
+    mutating func recordSSHLogin(_ login: DeviceSSHLoginRecord, for entry: DeviceServiceEntry) throws {
+        try Self.validateSSHLogin(login, for: entry.observation)
+        try updateSSHLogin(for: entry, login: login)
+    }
+
+    mutating func invalidateSSHLogin(for entry: DeviceServiceEntry) throws {
+        try updateSSHLogin(for: entry, login: nil)
+    }
+
+    private mutating func updateSSHLogin(for entry: DeviceServiceEntry, login: DeviceSSHLoginRecord?) throws {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
+            throw DeviceDirectoryError.entryNotFound
+        }
+        let current = entries[index]
+        guard entry.deviceID == current.deviceID, Self.sameSSHLoginTarget(entry.observation, current.observation),
+              entry.sshLogin == current.sshLogin, entry.sshLoginInvalidated == current.sshLoginInvalidated else {
+            throw DeviceDirectoryError.staleConfirmation
+        }
+        var updated = snapshot
+        if let login {
+            guard (snapshot.sshReviews ?? []).allSatisfy({ !$0.candidateEntryIDs.contains(entry.id) }),
+                  login.verifiedAt > (current.sshLogin?.verifiedAt ?? .distantPast) else {
+                throw DeviceDirectoryError.staleConfirmation
+            }
+            updated.entries[index].sshLogin = login
+            updated.entries[index].sshLoginInvalidated = nil
+        } else {
+            updated.entries[index].invalidateSSHLogin()
+        }
+        try commit(updated)
     }
 
     mutating func rename(_ deviceID: UUID, nickname: String?) throws {
@@ -635,12 +736,22 @@ struct DeviceDirectory {
         return DeviceAppearance(icon: icon, colorHex: colorHex, emoji: nonempty(appearance.emoji))
     }
 
-    private func validateNewEntry(_ observation: DeviceObservation) throws {
+    private static func validateNewEntry(
+        _ observation: DeviceObservation, in snapshot: Snapshot, requiringUnclaimed: Bool
+    ) throws {
         try Self.validateIdentity(observation)
-        if case .matched(let entryID) = match(observation),
-           let previous = entries.first(where: { $0.id == entryID })?.observation,
-           Self.sameLocator(previous, observation), Self.locationsAgree(previous, observation) {
-            throw DeviceDirectoryError.entryAlreadySaved
+        switch match(observation, in: snapshot) {
+        case .matched(let entryID):
+            if requiringUnclaimed || snapshot.entries.contains(where: {
+                $0.id == entryID && sameLocator($0.observation, observation) && locationsAgree($0.observation, observation)
+            }) {
+                throw DeviceDirectoryError.entryAlreadySaved
+            }
+        case .needsConfirmation(_, _, let reason) where requiringUnclaimed:
+            throw reason == .conflictingEvidence
+                ? DeviceDirectoryError.conflictingIdentityEvidence : DeviceDirectoryError.staleConfirmation
+        case .nearby, .needsConfirmation:
+            break
         }
     }
 
@@ -652,6 +763,28 @@ struct DeviceDirectory {
         if conflicts(identity, with: identity) {
             throw DeviceDirectoryError.conflictingIdentityEvidence
         }
+    }
+
+    private static func validateSSHLogin(_ login: DeviceSSHLoginRecord, for observation: DeviceObservation) throws {
+        guard observation.kind == .ssh, let address = observation.host,
+              (try? DeviceDiscovery.sshHost(address)) != nil,
+              let port = observation.port, (1...65535).contains(port),
+              login.verifiedAt >= observation.observedAt else {
+            throw DeviceDirectoryError.staleConfirmation
+        }
+        try validateIdentity(observation)
+    }
+
+    private static func sameSSHLoginTarget(_ first: DeviceObservation, _ second: DeviceObservation) -> Bool {
+        first.kind == .ssh && second.kind == .ssh && first.host == second.host && first.port == second.port
+            && identities(in: first) == identities(in: second)
+    }
+
+    private static func updateObservation(_ observation: DeviceObservation, in entry: inout DeviceServiceEntry) {
+        if entry.sshLogin != nil, !sameSSHLoginTarget(entry.observation, observation) {
+            entry.invalidateSSHLogin()
+        }
+        entry.observation = observation
     }
 
     private static func updateSSHReviews(
@@ -673,6 +806,9 @@ struct DeviceDirectory {
                         && $0.observation.observedAt > observation.observedAt
                 }) else { continue }
                 clearSSHReviews(in: &snapshot, for: observation, candidateEntryIDs: candidates)
+                for index in snapshot.entries.indices where candidates.contains(snapshot.entries[index].id) {
+                    snapshot.entries[index].invalidateSSHLogin()
+                }
                 snapshot.sshReviews = (snapshot.sshReviews ?? []) + [
                     SSHReview(observation: observation, candidateEntryIDs: ids.filter(candidates.contains))
                 ]
@@ -759,7 +895,7 @@ struct DeviceDirectory {
         return true
     }
 
-    private static func coalesced(_ observations: [DeviceObservation]) -> [DeviceObservation] {
+    static func coalesced(_ observations: [DeviceObservation]) -> [DeviceObservation] {
         var result: [DeviceObservation] = []
         for observation in observations {
             if let index = result.firstIndex(where: { isRepeat($0, observation) }) {

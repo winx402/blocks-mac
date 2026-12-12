@@ -114,6 +114,7 @@
 		B15L0000000000000000001E /* TranslationFavoritesPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L0000000000000000001E /* TranslationFavoritesPane.swift */; };
 		B15L0000000000000000001F /* TranslationLocalizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F15L0000000000000000001F /* TranslationLocalizable.xcstrings */; };
 		BA40BC6119BB4F46652CDAE8 /* Devices.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */; };
+		B07EA25A319B4DC6AC465AD3 /* BlocksSSHAskPass.sh in Resources */ = {isa = PBXBuildFile; fileRef = F07EA25A319B4DC6AC465AD3 /* BlocksSSHAskPass.sh */; };
 		B15L00000000000000000020 /* AppModel+TranslationPlugins.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000020 /* AppModel+TranslationPlugins.swift */; };
 		B15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift */; };
 		B15L00000000000000000030 /* TranslationCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F15L00000000000000000030 /* TranslationCoreTests.swift */; };
@@ -360,6 +361,8 @@
 		B0030000000000000000008F /* PluginCenterSettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000008F /* PluginCenterSettingsComponents.swift */; };
 		B0030000000000000000004B /* DataAuditSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3010000000000000000004A /* DataAuditSettingsPane.swift */; };
 		B48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */; };
+		27252DF888C2453E95E98D61 /* DeviceSSHLoginForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */; };
+		0BF90DC129BB42309179B7F9 /* DeviceSSHLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */; };
 		B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */; };
 		B8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */; };
 		B641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */; };
@@ -699,6 +702,7 @@
 		F15L0000000000000000001E /* TranslationFavoritesPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Translation/TranslationFavoritesPane.swift; sourceTree = "<group>"; };
 		F15L0000000000000000001F /* TranslationLocalizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Features/Translation/Resources/TranslationLocalizable.xcstrings; sourceTree = "<group>"; };
 		FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Features/Devices/Resources/Devices.xcstrings; sourceTree = "<group>"; };
+		F07EA25A319B4DC6AC465AD3 /* BlocksSSHAskPass.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = Features/Devices/Resources/BlocksSSHAskPass.sh; sourceTree = "<group>"; };
 		F15L00000000000000000020 /* AppModel+TranslationPlugins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App/AppModel+TranslationPlugins.swift"; sourceTree = "<group>"; };
 		F15L00000000000000000021 /* TranslationFavoriteRepositoryWorker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Translation/TranslationFavoriteRepositoryWorker.swift; sourceTree = "<group>"; };
 		F15L00000000000000000030 /* TranslationCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationCoreTests.swift; sourceTree = "<group>"; };
@@ -970,6 +974,8 @@
 		F3010000000000000000008F /* PluginCenterSettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/PluginCenterSettingsComponents.swift; sourceTree = "<group>"; };
 		F3010000000000000000004A /* DataAuditSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Settings/DataAuditSettingsPane.swift; sourceTree = "<group>"; };
 		F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHProbe.swift; sourceTree = "<group>"; };
+		22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHLoginForm.swift; sourceTree = "<group>"; };
+		57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHLogin.swift; sourceTree = "<group>"; };
 		F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceObservation.swift; sourceTree = "<group>"; };
 		F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceNearbyResults.swift; sourceTree = "<group>"; };
 		F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceManagementSheets.swift; sourceTree = "<group>"; };
@@ -1471,6 +1477,7 @@
 				F32S00000000000000000003 /* TranslationSourceManagementService.swift */,
 				F15L0000000000000000001F /* TranslationLocalizable.xcstrings */,
 				FA40BC6119BB4F46652CDAE8 /* Devices.xcstrings */,
+				F07EA25A319B4DC6AC465AD3 /* BlocksSSHAskPass.sh */,
 					F30100000000000000000059 /* ClipboardFeatureCoordinator.swift */,
 					F8D900000000000000000003 /* ClipboardFeatureCoordinator+CapturePersistence.swift */,
 					F35P00000000000000000001 /* ClipboardFeatureCoordinator+PanelPresentation.swift */,
@@ -1515,6 +1522,8 @@
 					F3010000000000000000008F /* PluginCenterSettingsComponents.swift */,
 					F3010000000000000000004A /* DataAuditSettingsPane.swift */,
 					F48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift */,
+					22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */,
+					57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */,
 					F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */,
 					F8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift */,
 					F641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift */,
@@ -1977,6 +1986,7 @@
 				B14E00000000000000000004 /* ScreenshotLocalizable.xcstrings in Resources */,
 				B15L0000000000000000001F /* TranslationLocalizable.xcstrings in Resources */,
 				BA40BC6119BB4F46652CDAE8 /* Devices.xcstrings in Resources */,
+				B07EA25A319B4DC6AC465AD3 /* BlocksSSHAskPass.sh in Resources */,
 				B31P00000000000000000002 /* BuiltInPlugins in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2226,6 +2236,8 @@
 					B0030000000000000000008F /* PluginCenterSettingsComponents.swift in Sources */,
 					B0030000000000000000004B /* DataAuditSettingsPane.swift in Sources */,
 					B48DA3DB658A3EC8D55B1D99 /* DeviceSSHProbe.swift in Sources */,
+					27252DF888C2453E95E98D61 /* DeviceSSHLoginForm.swift in Sources */,
+					0BF90DC129BB42309179B7F9 /* DeviceSSHLogin.swift in Sources */,
 					B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */,
 					B8708B9B6009DA95F21EB171 /* DeviceNearbyResults.swift in Sources */,
 					B641FCF223B5A1C039DF47C2 /* DeviceManagementSheets.swift in Sources */,

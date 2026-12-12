@@ -14,7 +14,28 @@ struct DeviceNearbyResults {
         let name: String
         let profile: DeviceProfile
         let entries: [DeviceServiceEntry]
+        let available: [DeviceCandidate]
         fileprivate(set) var showsAddress = false
+    }
+
+    private struct Endpoint: Hashable {
+        let kind: DeviceServiceKind
+        let host: String
+        let port: Int
+
+        init?(_ observation: DeviceObservation) {
+            guard let host = HostAndName.displayHost(observation.host), let port = observation.port,
+                  (1...65535).contains(port) else { return nil }
+            kind = observation.kind
+            self.host = host
+            self.port = port
+        }
+    }
+
+    fileprivate struct Placement {
+        var unplaced: [DeviceCandidate] = []
+        var visibleEntryIDs: Set<UUID>
+        var available: [UUID: [DeviceCandidate]] = [:]
     }
 
     private struct HostAndName: Hashable {
@@ -35,11 +56,13 @@ struct DeviceNearbyResults {
         }
 
         static func displayHost(_ value: String?) -> String? {
-            guard var host = displayText(value) else { return nil }
-            // Keep the scope of an IPv6 address intact, including its spelling.
-            if host.contains(":") { return host }
+            guard let value, var host = try? DeviceDiscovery.sshHost(value) else { return nil }
+            if host.contains(":") {
+                // A scope names a network interface and must keep its spelling.
+                let parts = host.split(separator: "%", maxSplits: 1)
+                return ([parts[0].lowercased()] + parts.dropFirst().map(String.init)).joined(separator: "%")
+            }
             if host.hasSuffix(".") { host.removeLast() }
-            guard !host.isEmpty, !host.hasSuffix(".") else { return nil }
             return host.lowercased()
         }
     }
@@ -47,6 +70,84 @@ struct DeviceNearbyResults {
     let addable: [CandidateGroup]
     let needsReview: [CandidateGroup]
     let saved: [SavedGroup]
+
+    fileprivate static func placement(
+        of observations: [DeviceCandidate], entries: [DeviceServiceEntry],
+        matchedEntryIDs: Set<UUID>, pendingReviews: [DeviceCandidate]
+    ) -> Placement {
+        let entriesByID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
+        let entriesByEndpoint = Dictionary(grouping: entries) { Endpoint($0.observation) }
+        let unmatchedByEndpoint = Dictionary(grouping: observations.filter { $0.matchedEntryID == nil }) {
+            Endpoint($0.observation)
+        }
+        let directMatches = Dictionary(grouping: observations.filter { $0.matchedEntryID != nil }, by: \.matchedEntryID)
+        // A read-only scan can match one saved identity at multiple addresses.
+        let competingMatches = directMatches.values.filter {
+            Set($0.map { Endpoint($0.observation) }).count > 1
+        }.flatMap { $0 }
+        let reviews = pendingReviews + observations.filter {
+            $0.conflictingEvidence || $0.isHistoricalReview || $0.candidateEntryIDs.count > 1
+        } + competingMatches
+        let reviewedIDs = Set(reviews.flatMap(\.candidateEntryIDs) + competingMatches.compactMap(\.matchedEntryID))
+        let reviewedEndpoints = Set(reviews.compactMap { Endpoint($0.observation) })
+        var placement = Placement(visibleEntryIDs: matchedEntryIDs)
+        var anchors = entries.filter { directMatches[$0.id] == nil }.map { (entry: $0, observation: $0.observation) }
+
+        for candidate in observations {
+            let observation = candidate.observation
+            if let id = candidate.matchedEntryID {
+                guard let entry = entriesByID[id], entry.observation.kind == observation.kind else { continue }
+                placement.visibleEntryIDs.insert(id)
+                anchors.append((entry, observation))
+            } else if let endpoint = Endpoint(observation),
+                      let matches = entriesByEndpoint[endpoint], matches.count == 1,
+                      let entry = matches.first, unmatchedByEndpoint[endpoint]?.count == 1,
+                      !reviewedIDs.contains(entry.id), !reviewedEndpoints.contains(endpoint),
+                      representsSavedAddress(candidate, entry: entry) {
+                // Display the saved address without treating the scan as identity verification.
+                placement.visibleEntryIDs.insert(entry.id)
+                anchors.append((entry, observation))
+            } else {
+                placement.unplaced.append(candidate)
+            }
+        }
+
+        let anchorsByHost = Dictionary(grouping: anchors) { HostAndName.displayHost($0.observation.host) }
+        let unplacedByHost = Dictionary(grouping: placement.unplaced) { HostAndName.displayHost($0.observation.host) }
+        let kindsByDevice = Dictionary(grouping: entries, by: \.deviceID).mapValues {
+            Set($0.map(\.observation.kind))
+        }
+        let reviewedHosts = Set((reviews + placement.unplaced.filter(\.needsConfirmation))
+            .compactMap { HostAndName.displayHost($0.observation.host) })
+
+        placement.unplaced = placement.unplaced.filter { candidate in
+            guard !candidate.needsConfirmation, let endpoint = Endpoint(candidate.observation),
+                  let key = HostAndName(candidate.observation), !reviewedHosts.contains(endpoint.host),
+                  entriesByEndpoint[endpoint] == nil, let anchors = anchorsByHost[endpoint.host],
+                  Set(anchors.map(\.entry.deviceID)).count == 1, let deviceID = anchors.first?.entry.deviceID,
+                  kindsByDevice[deviceID]?.contains(endpoint.kind) == false,
+                  unplacedByHost[endpoint.host]?.count == 1 else { return true }
+            let corroborating = anchors.filter {
+                HostAndName($0.observation) == key && !reviewedIDs.contains($0.entry.id)
+            }
+            guard !corroborating.isEmpty else { return true }
+
+            placement.available[deviceID, default: []].append(candidate)
+            placement.visibleEntryIDs.formUnion(corroborating.map(\.entry.id))
+            return false
+        }
+        return placement
+    }
+
+    private static func representsSavedAddress(_ candidate: DeviceCandidate, entry: DeviceServiceEntry) -> Bool {
+        let observation = candidate.observation
+        guard !candidate.isHistoricalReview, !candidate.conflictingEvidence else { return false }
+        if candidate.needsConfirmation {
+            return observation.kind == .ssh && !observation.hasSSHFingerprint
+                && candidate.candidateEntryIDs == [entry.id]
+        }
+        return Set(observation.evidence).isSubset(of: Set(entry.observation.evidence))
+    }
 
     fileprivate init(candidates: [DeviceCandidate], pendingReviews: [DeviceCandidate], saved: [SavedGroup]) {
         let addableCandidates = candidates.filter { !$0.needsConfirmation }
@@ -142,16 +243,28 @@ struct DeviceNearbyResults {
 
 extension DeviceManagementModel {
     func nearbyResults(matchedEntryIDs: Set<UUID>) -> DeviceNearbyResults {
-        let matchedEntries = entries.filter { matchedEntryIDs.contains($0.id) }
-        let byProfile = Dictionary(grouping: matchedEntries, by: \.deviceID)
+        let pendingReviews = pendingReviews
+        let placement = DeviceNearbyResults.placement(
+            of: candidates, entries: entries, matchedEntryIDs: matchedEntryIDs, pendingReviews: pendingReviews
+        )
+        let byProfile = Dictionary(grouping: entries.filter { placement.visibleEntryIDs.contains($0.id) }, by: \.deviceID)
         let saved = profiles.compactMap { profile -> DeviceNearbyResults.SavedGroup? in
             guard let matches = byProfile[profile.id] else { return nil }
             let sorted = matches.sorted {
                 ($0.observation.kind.rawValue, $0.id.uuidString) < ($1.observation.kind.rawValue, $1.id.uuidString)
             }
-            return DeviceNearbyResults.SavedGroup(name: displayName(for: profile), profile: profile, entries: sorted)
+            return DeviceNearbyResults.SavedGroup(
+                name: displayName(for: profile), profile: profile, entries: sorted,
+                available: placement.available[profile.id] ?? []
+            )
         }
-        return DeviceNearbyResults(candidates: candidates, pendingReviews: pendingReviews, saved: saved)
+        return DeviceNearbyResults(candidates: placement.unplaced, pendingReviews: pendingReviews, saved: saved)
+    }
+
+    func availableConnections(for deviceID: UUID, from observations: [DeviceCandidate]) -> [DeviceCandidate] {
+        DeviceNearbyResults.placement(
+            of: observations, entries: entries, matchedEntryIDs: [], pendingReviews: pendingReviews
+        ).available[deviceID] ?? []
     }
 }
 

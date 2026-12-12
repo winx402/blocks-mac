@@ -214,12 +214,21 @@ final class DeviceManagementModel: ObservableObject {
         let conflicts = conflictedEntryIDs
         let results = entries.map { entry -> DeviceReachabilityResult in
             guard let current = currentEntries[entry.id], current.deviceID == entry.deviceID,
-                  !conflicts.contains(entry.id), let evidence = reachabilityEvidence[entry.id],
-                  evidence.target == ReachabilityTarget(current.observation), let at = evidence.result.at,
-                  now.timeIntervalSince(at) < Self.reachabilityLifetime else {
+                  !conflicts.contains(entry.id), let target = ReachabilityTarget(current.observation) else {
                 return DeviceReachabilityResult(.unknown)
             }
-            return evidence.result
+            let tcp = reachabilityEvidence[entry.id].flatMap { evidence in
+                evidence.target == target && Self.isRecent(evidence.result.at, now: now) ? evidence.result : nil
+            }
+            guard target.kind == .ssh else { return tcp ?? DeviceReachabilityResult(.unknown) }
+            let login = current.validSSHLogin
+            if let tcp, tcp.kind == .unreachable, let at = tcp.at, at >= (login?.verifiedAt ?? .distantPast) {
+                return tcp
+            }
+            if let login, Self.isRecent(login.verifiedAt, now: now) {
+                return DeviceReachabilityResult(.reachable, at: login.verifiedAt)
+            }
+            return DeviceReachabilityResult(.unknown)
         }
         if let at = results.filter({ $0.kind == .reachable }).compactMap(\.at).max() {
             return DeviceReachabilityResult(.reachable, at: at)
@@ -232,9 +241,21 @@ final class DeviceManagementModel: ObservableObject {
     }
 
     func reachabilityExpirationDates(for entries: [DeviceServiceEntry]) -> [Date] {
-        entries.compactMap { entry in
-            reachabilityEvidence[entry.id]?.result.at?.addingTimeInterval(Self.reachabilityLifetime)
+        let currentEntries = Dictionary(uniqueKeysWithValues: self.entries.map { ($0.id, $0) })
+        return entries.flatMap { entry -> [Date] in
+            guard let current = currentEntries[entry.id] else { return [] }
+            let tcp = reachabilityEvidence[entry.id]?.result
+            let tcpDate = current.observation.kind == .ssh && tcp?.kind != .unreachable ? nil : tcp?.at
+            return [tcpDate, current.validSSHLogin?.verifiedAt].compactMap {
+                $0?.addingTimeInterval(Self.reachabilityLifetime)
+            }
         }
+    }
+
+    private static func isRecent(_ date: Date?, now: Date) -> Bool {
+        guard let date else { return false }
+        let age = now.timeIntervalSince(date)
+        return age >= 0 && age < reachabilityLifetime
     }
 
     func hasReachabilityTargets(in scope: DeviceReachabilityScope) -> Bool {
@@ -306,6 +327,7 @@ final class DeviceManagementModel: ObservableObject {
             }
         }
         let probe = probeReachability
+        // The background check uses only TCP and the server's public host keys.
         let probeSSH = probeEntry
         let check: @Sendable (ReachabilityEndpoint) async -> ReachabilityCheck = { endpoint in
             let kind = await probe(endpoint.host, endpoint.port)
@@ -368,6 +390,14 @@ final class DeviceManagementModel: ObservableObject {
             guard let target = targets[entry.id], target == ReachabilityTarget(entry.observation),
                   let result = results[target.endpoint]?.result, let at = result.at,
                   at >= (updated[entry.id]?.result.at ?? .distantPast) else { continue }
+            if target.kind == .ssh, result.kind == .unreachable,
+               let login = entry.validSSHLogin, at >= login.verifiedAt {
+                do {
+                    try mutate { try $0.invalidateSSHLogin(for: entry) }
+                } catch {
+                    storageError = error.localizedDescription
+                }
+            }
             updated[entry.id] = ReachabilityEvidence(target: target, result: result)
         }
         reachabilityEvidence = updated
@@ -391,7 +421,9 @@ final class DeviceManagementModel: ObservableObject {
         }
         let results = entries.map { entry in
             let latest = latestActivities[entry.id] ?? DeviceActivity(.unchecked)
-            let reviewAt = nearby.filter { $0.candidateEntryIDs.contains(entry.id) }
+            let reviewAt = nearby.filter {
+                $0.candidateEntryIDs.contains(entry.id) && !$0.isUnverifiedSSHEntry(entry.id, at: entry.observation)
+            }
                 .map(\.observation.observedAt).max()
             if let reviewAt, reviewAt >= (latest.at ?? .distantPast) {
                 return DeviceActivity(.needsReview, at: reviewAt)
@@ -399,6 +431,19 @@ final class DeviceManagementModel: ObservableObject {
             return latest
         }
         return results.max { $0.hasLowerPriority(than: $1) } ?? DeviceActivity(.unchecked)
+    }
+
+    func discoverConnections() async throws -> [DeviceCandidate] {
+        try Task.checkCancellation()
+        let result = try await scan()
+        try Task.checkCancellation()
+        guard let directory else { throw DeviceDirectoryError.invalidDirectory }
+        return DeviceDirectory.coalesced(result.observations).map { observation in
+            DeviceCandidate(
+                observation, match: directory.match(observation),
+                activity: DeviceActivity(.seen, at: observation.observedAt)
+            )
+        }
     }
 
     func refresh() async {
@@ -499,7 +544,6 @@ final class DeviceManagementModel: ObservableObject {
                     throw CancellationError()
                 }
                 record(DeviceActivity(.sshFailed, at: Date()), for: recheck.entryID)
-                recordReachability(.unknown, for: recheck.entryID, observation: recheck.observation, at: .now)
             }
             throw error
         }
@@ -515,7 +559,6 @@ final class DeviceManagementModel: ObservableObject {
             matchedEntryIDs.insert(matched)
             record(activity, for: matched)
             nearby.removeAll { $0.id == rowID || $0.isUnverifiedSSHEntry(matched, at: observation) }
-            recordReachability(.reachable, for: matched, observation: observation, at: observation.observedAt)
         } else {
             if candidate.needsConfirmation { matchedEntryIDs.subtract(candidate.candidateEntryIDs) }
             if candidate.conflictingEvidence {
@@ -536,30 +579,58 @@ final class DeviceManagementModel: ObservableObject {
     }
 
     @discardableResult
-    func save(_ candidate: DeviceCandidate, nickname: String?) throws -> UUID {
-        let entry = try mutate { try $0.saveEntry(candidate.observation, nickname: nickname) }
+    func save(_ candidate: DeviceCandidate, nickname: String?, sshLogin: DeviceSSHLoginRecord? = nil) throws -> UUID {
+        let entry = try mutate { try $0.saveEntry(candidate.observation, nickname: nickname, sshLogin: sshLogin) }
         accepted(candidate, entryID: entry.id)
         return entry.deviceID
     }
 
     @discardableResult
-    func associate(_ candidate: DeviceCandidate, with deviceID: UUID) throws -> UUID {
-        let id = try mutate { try $0.associate(candidate.observation, with: deviceID) }
+    func associate(
+        _ candidate: DeviceCandidate, with deviceID: UUID, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
+        let id = try mutate { try $0.associate(candidate.observation, with: deviceID, sshLogin: sshLogin) }
         accepted(candidate, entryID: id)
         return deviceID
     }
 
     @discardableResult
-    func confirm(_ candidate: DeviceCandidate, replacing entryID: UUID) throws -> UUID {
+    func saveConnections(
+        _ candidates: [DeviceCandidate], to deviceID: UUID?, nickname: String?, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
+        let saved = try mutate {
+            try $0.saveConnections(candidates.map(\.observation), to: deviceID, nickname: nickname, sshLogin: sshLogin)
+        }
+        for (candidate, entry) in zip(candidates, saved.entries) {
+            accepted(candidate, entryID: entry.id)
+        }
+        return saved.deviceID
+    }
+
+    @discardableResult
+    func confirm(
+        _ candidate: DeviceCandidate, replacing entryID: UUID, sshLogin: DeviceSSHLoginRecord? = nil
+    ) throws -> UUID {
         guard candidate.candidateEntryIDs.contains(entryID) else { throw DeviceDirectoryError.staleConfirmation }
         if candidate.isHistoricalReview, !pendingReviews.contains(where: {
             $0.observation == candidate.observation && $0.candidateEntryIDs.contains(entryID)
         }) {
             throw DeviceDirectoryError.staleConfirmation
         }
-        let deviceID = try mutate { try $0.confirm(candidate.observation, replacing: entryID) }
+        let deviceID = try mutate { try $0.confirm(candidate.observation, replacing: entryID, sshLogin: sshLogin) }
         accepted(candidate, entryID: entryID)
         return deviceID
+    }
+
+    func recordSSHLogin(_ login: DeviceSSHLoginRecord, for entry: DeviceServiceEntry) throws {
+        guard !conflictedEntryIDs.contains(entry.id) else { throw DeviceDirectoryError.staleConfirmation }
+        try mutate { try $0.recordSSHLogin(login, for: entry) }
+        record(DeviceActivity(.sshVerified, at: login.verifiedAt), for: entry.id)
+    }
+
+    func invalidateSSHLogin(for entry: DeviceServiceEntry) throws {
+        try mutate { try $0.invalidateSSHLogin(for: entry) }
+        record(DeviceActivity(.sshFailed, at: .now), for: entry.id)
     }
 
     @discardableResult
@@ -613,21 +684,6 @@ final class DeviceManagementModel: ObservableObject {
         nearby.removeAll { item in
             item.id == candidate.id || item.isUnverifiedSSHEntry(entryID, at: candidate.observation)
         }
-        if candidate.activity?.kind == .sshVerified {
-            recordReachability(.reachable, for: entryID, observation: candidate.observation, at: candidate.observation.observedAt)
-        }
-    }
-
-    private func recordReachability(
-        _ kind: DeviceReachabilityKind, for entryID: UUID, observation: DeviceObservation, at: Date
-    ) {
-        guard !conflictedEntryIDs.contains(entryID),
-              let current = entries.first(where: { $0.id == entryID }),
-              let target = ReachabilityTarget(current.observation),
-              target.endpoint == ReachabilityEndpoint(observation),
-              at >= (reachabilityEvidence[entryID]?.result.at ?? .distantPast) else { return }
-        let result = DeviceReachabilityResult(kind, at: at)
-        reachabilityEvidence[entryID] = ReachabilityEvidence(target: target, result: result)
     }
 
     private func record(_ activity: DeviceActivity, for entryID: UUID) {
