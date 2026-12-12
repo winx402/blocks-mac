@@ -366,6 +366,8 @@
 		27252DF888C2453E95E98D61 /* DeviceSSHLoginForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */; };
 		0BF90DC129BB42309179B7F9 /* DeviceSSHLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */; };
 		0820236231C34267A498659C /* DeviceSSHInteraction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35B340F86C464EA6946B333C /* DeviceSSHInteraction.swift */; };
+		D4BA91A7D6EE4E6D9698C997 /* DeviceSSHConfiguredRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3A1A8289662486E9A7BA40C /* DeviceSSHConfiguredRoute.swift */; };
+		D5FD014AAABD4CC2992ED4F4 /* DeviceSSHHostPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2BC6FBA93BE4633B7C21777 /* DeviceSSHHostPicker.swift */; };
 		229B338FC3144986BA78B116 /* DeviceStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66BDB310CEA843A997D587AB /* DeviceStatus.swift */; };
 		3CE0B1E2406F49228845C92F /* DeviceSSHConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94FF822EE0FB49F3BB48E6FF /* DeviceSSHConfig.swift */; };
 		B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */; };
@@ -984,6 +986,8 @@
 		22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHLoginForm.swift; sourceTree = "<group>"; };
 		57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHLogin.swift; sourceTree = "<group>"; };
 		35B340F86C464EA6946B333C /* DeviceSSHInteraction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHInteraction.swift; sourceTree = "<group>"; };
+		F3A1A8289662486E9A7BA40C /* DeviceSSHConfiguredRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHConfiguredRoute.swift; sourceTree = "<group>"; };
+		A2BC6FBA93BE4633B7C21777 /* DeviceSSHHostPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHHostPicker.swift; sourceTree = "<group>"; };
 		66BDB310CEA843A997D587AB /* DeviceStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceStatus.swift; sourceTree = "<group>"; };
 		94FF822EE0FB49F3BB48E6FF /* DeviceSSHConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceSSHConfig.swift; sourceTree = "<group>"; };
 		F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceObservation.swift; sourceTree = "<group>"; };
@@ -1537,6 +1541,8 @@
 					22D499928D534B9580DB1917 /* DeviceSSHLoginForm.swift */,
 					57E7E3E5740F46A4ADFE96D7 /* DeviceSSHLogin.swift */,
 					35B340F86C464EA6946B333C /* DeviceSSHInteraction.swift */,
+					F3A1A8289662486E9A7BA40C /* DeviceSSHConfiguredRoute.swift */,
+					A2BC6FBA93BE4633B7C21777 /* DeviceSSHHostPicker.swift */,
 					66BDB310CEA843A997D587AB /* DeviceStatus.swift */,
 					94FF822EE0FB49F3BB48E6FF /* DeviceSSHConfig.swift */,
 					F8708B9B6009DA95F21EB170 /* DeviceObservation.swift */,
@@ -2255,6 +2261,8 @@
 					27252DF888C2453E95E98D61 /* DeviceSSHLoginForm.swift in Sources */,
 					0BF90DC129BB42309179B7F9 /* DeviceSSHLogin.swift in Sources */,
 					0820236231C34267A498659C /* DeviceSSHInteraction.swift in Sources */,
+					D4BA91A7D6EE4E6D9698C997 /* DeviceSSHConfiguredRoute.swift in Sources */,
+					D5FD014AAABD4CC2992ED4F4 /* DeviceSSHHostPicker.swift in Sources */,
 					229B338FC3144986BA78B116 /* DeviceStatus.swift in Sources */,
 					3CE0B1E2406F49228845C92F /* DeviceSSHConfig.swift in Sources */,
 					B8708B9B6009DA95F21EB170 /* DeviceObservation.swift in Sources */,

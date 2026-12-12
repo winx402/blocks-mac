@@ -1076,6 +1076,31 @@ final class DeviceManagementModelTests: XCTestCase {
         XCTAssertEqual(model.activity(for: [entry, newEntry]), DeviceActivity(.sshVerified, at: new.observedAt))
     }
 
+    func testProxyOnlyLoginDoesNotTriggerDirectBackgroundChecks() async throws {
+        let model = DeviceManagementModel(
+            fileURL: try isolatedURL(),
+            probeEntry: { _ in
+                XCTFail("Passive monitoring must not start an SSH proxy")
+                throw CancellationError()
+            },
+            probeReachability: { _, _ in
+                XCTFail("Do not probe a proxy destination directly")
+                return .unknown
+            }
+        )
+        let observation = ssh("fixture.invalid", fingerprint: "known")
+        let login = DeviceSSHLoginRecord(
+            username: "operator", method: .automatic, privateKeyPath: nil, verifiedAt: .now,
+            alias: "fixture-via-jump", usesProxy: true
+        )
+        try model.save(DeviceCandidate(observation, match: .nearby(observation)), nickname: nil, sshLogin: login)
+        XCTAssertFalse(model.hasReachabilityTargets(in: .directory))
+        await model.checkReachability()
+        XCTAssertEqual(model.deviceStatus(for: model.entries).kind, .reachable)
+        let expiry = login.verifiedAt.addingTimeInterval(300)
+        XCTAssertEqual(model.deviceStatus(for: model.entries, now: expiry).kind, .unknown)
+    }
+
     func testSSHLoginAndHandshakeExpireIndependently() async throws {
         let url = try isolatedURL()
         let baseline = ssh("server.local", fingerprint: "known")

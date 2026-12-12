@@ -11,12 +11,15 @@ struct DeviceSSHLoginRecord: Codable, Equatable, Sendable {
     let privateKeyPath: String?
     let verifiedAt: Date
     var alias: String? = nil
+    var usesProxy: Bool? = nil
+    var hostID: String? = nil
 }
 
 struct DeviceSSHCredentials: Sendable {
     var username = ""
     var method: DeviceSSHAuthMethod = .automatic
     var preferredAlias: String?
+    var hostID: String?
     var overridesUsername = false
     var configuration: DeviceSSHResolvedConfig?
     var privateKeyPath = ""
@@ -66,6 +69,7 @@ struct DeviceSSHConfigNotice: View {
 struct DeviceSSHLoginForm: View {
     @Binding var credentials: DeviceSSHCredentials
     @ObservedObject var interaction: DeviceSSHInteraction
+    var usesConfiguredRoute = false
 
     var body: some View {
         if interaction.accessError != nil {
@@ -80,13 +84,13 @@ struct DeviceSSHLoginForm: View {
             } label: {
                 HStack {
                     Text(L10n.string("devices.config.options"))
+                        .accessibilityIdentifier("devices.login.options")
                     Spacer()
                     if !interaction.manual {
                         Text(summary).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
             }
-            .accessibilityIdentifier("devices.login.options")
             .textFieldStyle(.roundedBorder)
             if let hint = interaction.accessHint { SettingsSectionNote(text: hint) }
         }
@@ -121,8 +125,10 @@ struct DeviceSSHLoginForm: View {
                 Picker(L10n.string("devices.login.method"), selection: $credentials.method) {
                     Text(L10n.string("devices.config.automatic")).tag(DeviceSSHAuthMethod.automatic)
                     Text(L10n.string("devices.login.password")).tag(DeviceSSHAuthMethod.password)
-                    Text(L10n.string("devices.login.privateKey")).tag(DeviceSSHAuthMethod.privateKey)
-                    Text("SSH Agent").tag(DeviceSSHAuthMethod.agent)
+                    if !usesConfiguredRoute && credentials.configuration?.usesConfiguredRoute != true {
+                        Text(L10n.string("devices.login.privateKey")).tag(DeviceSSHAuthMethod.privateKey)
+                        Text("SSH Agent").tag(DeviceSSHAuthMethod.agent)
+                    }
                 }
                 .labelsHidden()
                 .accessibilityIdentifier("devices.login.method")
@@ -163,6 +169,8 @@ struct DeviceSSHVerifyPage: View {
 
     @StateObject private var interaction = DeviceSSHInteraction()
     @State private var credentials: DeviceSSHCredentials
+    @State private var search = ""
+    @State private var selectedHost: DeviceSSHHost?
     @State private var task: Task<Void, Never>?
     @State private var errorMessage: String?
 
@@ -190,8 +198,19 @@ struct DeviceSSHVerifyPage: View {
             } else if task != nil || !interaction.loaded {
                 ProgressView(L10n.string("devices.ssh.checking"))
             } else {
-                DeviceSSHLoginForm(credentials: $credentials, interaction: interaction)
-                    .disabled(!isCurrent)
+                DeviceSSHHostPicker(
+                    interaction: interaction, query: $search, selection: $selectedHost,
+                    current: entry.observation, preferredID: entry.sshLogin?.hostID ?? entry.sshLogin?.alias
+                ) {
+                    errorMessage = nil
+                    credentials = DeviceSSHCredentials(record: entry.sshLogin)
+                }
+                .disabled(!isCurrent)
+                DeviceSSHLoginForm(
+                    credentials: $credentials, interaction: interaction,
+                    usesConfiguredRoute: selectedHost != nil
+                )
+                .disabled(!isCurrent)
             }
             if !isCurrent {
                 SettingsSectionNote(text: L10n.string("devices.identity.review.stale"))
@@ -204,14 +223,17 @@ struct DeviceSSHVerifyPage: View {
             if task == nil && interaction.request == nil {
                 Button(L10n.string("devices.login.verify"), action: verify)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!credentials.isComplete || !isCurrent || !interaction.loaded || interaction.accessError != nil)
+                    .disabled(!credentials.isComplete || !isCurrent || !interaction.loaded || interaction.accessError != nil
+                              || (!search.isEmpty && selectedHost == nil))
                     .accessibilityIdentifier("devices.login.submit")
             }
         }
         .task { await interaction.load() }
         .onChange(of: interaction.loaded) { _, loaded in
-            if loaded && interaction.canVerifyAutomatically && credentials.method == .automatic
-                && !credentials.overridesUsername { verify() }
+            guard loaded, search.isEmpty else { return }
+            if let previous = entry.sshLogin?.hostID ?? entry.sshLogin?.alias {
+                selectedHost = interaction.hosts.first { $0.id == previous }
+            }
         }
         .onDisappear {
             interaction.cancel()
@@ -227,12 +249,19 @@ struct DeviceSSHVerifyPage: View {
             defer { task = nil }
             let result: DeviceSSHLoginRecord
             do {
-                result = try await interaction.verify(entry.observation, credentials: credentials)
+                var login = credentials
+                login.hostID = selectedHost?.id
+                login.configuration = try interaction.loginTarget(for: entry.observation, selection: selectedHost)
+                result = try await interaction.verify(entry.observation, credentials: login)
             } catch {
                 guard !Task.isCancelled else { return }
                 guard !(error is CancellationError) else { return }
+                if selectedHost != nil, (error as? DeviceSSHLoginError) == .hostKeyChanged {
+                    errorMessage = L10n.string("devices.hosts.wrongDevice")
+                    return
+                }
                 errorMessage = error.localizedDescription
-                if error is DeviceSSHConfigError { return }
+                if error is DeviceSSHConfigError || (error as? DeviceSSHProbeError) == .configuredRouteFailed { return }
                 do {
                     try model.invalidateSSHLogin(
                         for: entry, authenticationRejected: (error as? DeviceSSHLoginError) == .authenticationFailed

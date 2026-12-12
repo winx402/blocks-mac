@@ -215,6 +215,8 @@ extension DeviceDiscoveryTests {
 
             let config = try DeviceSSHConfig(directory: directory)
             XCTAssertEqual(config.aliases, ["from-outside", "included", "conditional"])
+            XCTAssertEqual(config.hosts.map(\.alias), config.aliases)
+            XCTAssertEqual(config.hosts.first?.host, "outside.local")
             let included = try config.resolve("included")
             XCTAssertEqual(included.username, "first")
             XCTAssertEqual(included.identityFiles, [
@@ -261,9 +263,69 @@ extension DeviceDiscoveryTests {
         }
     }
 
+    func testSSHConfigCatalogSearchPrioritizesAliasPrefixesAndSearchesAddresses() throws {
+        try withSSHConfigDirectory { directory in
+            try writeSSHConfig("""
+            Host a-stage
+              HostName workstation.local
+            Host stage-team
+              HostName other.local
+              User operator
+              Port 2222
+            Host b-production
+              HostName stage.local
+            Host *.stage !excluded
+              User unused
+            """, at: directory.appendingPathComponent("config"))
+            let config = try DeviceSSHConfig(directory: directory)
+
+            XCTAssertEqual(config.hosts.map(\.alias), ["a-stage", "stage-team", "b-production"])
+            XCTAssertEqual(DeviceSSHHost.filtered(config.hosts, query: " STAGE ").map(\.alias),
+                           ["stage-team", "b-production", "a-stage"])
+            XCTAssertEqual(DeviceSSHHost.filtered(config.hosts, query: "station").map(\.alias), ["a-stage"])
+            XCTAssertEqual(DeviceSSHHost.filtered(config.hosts, query: "").map(\.alias),
+                           ["a-stage", "b-production", "stage-team"])
+            XCTAssertTrue(DeviceSSHHost.filtered(config.hosts, query: "missing").isEmpty)
+            let team = try XCTUnwrap(config.hosts.first { $0.alias == "stage-team" })
+            XCTAssertEqual(team.username, "operator")
+            XCTAssertEqual(team.port, 2222)
+        }
+    }
+
+    @MainActor
+    func testSSHHostPickerPrioritizesSimilarNamesWithoutSelectingOrChangingTheOriginalHost() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeSSHConfig("""
+        Host bastion
+          HostName gateway.local
+        Host home-example
+          HostName 192.0.2.101
+          ProxyJump bastion
+        Host *
+          ProxyCommand false
+        """, at: root.appendingPathComponent("config"))
+        let interaction = DeviceSSHInteraction(directory: root, usesSandbox: false)
+        await interaction.load()
+        let saved = DeviceObservation(kind: .ssh, name: "home", host: "home.local.", port: 22, model: nil,
+                                      evidence: [], source: "manual", observedAt: .now)
+        let choices = DeviceSSHHost.filtered(interaction.hosts, query: "", currentHost: saved.host)
+        XCTAssertEqual(choices.map(\.alias), ["home-example", "bastion"])
+        let direct = try interaction.loginTarget(for: saved, selection: nil)
+        XCTAssertEqual(direct.host, saved.host)
+        XCTAssertFalse(direct.usesConfiguredRoute)
+        let selected = try interaction.loginTarget(for: saved, selection: choices.first)
+        XCTAssertEqual(selected.host, "192.0.2.101")
+        XCTAssertTrue(selected.usesProxy)
+        XCTAssertTrue(selected.usesConfiguredRoute)
+        XCTAssertEqual(try interaction.manualTarget("user@home-example", selected: nil, port: nil).username, "user")
+    }
+
     func testSSHConfigBlocksProxyRoutesAndNeverExecutesConfigurationCommands() throws {
         try withSSHConfigDirectory { directory in
             let marker = directory.appendingPathComponent("command-ran")
+            let configFile = directory.appendingPathComponent("config")
             try writeSSHConfig("""
             Match exec "touch \(marker.path)" originalhost conditional
               ProxyJump bastion
@@ -281,8 +343,9 @@ extension DeviceDiscoveryTests {
               ProxyCommand none
             Host *
               User fallback
-            """, at: directory.appendingPathComponent("config"))
+            """, at: configFile)
             let config = try DeviceSSHConfig(directory: directory)
+            XCTAssertEqual(config.hosts.filter(\.usesProxy).map(\.alias), ["jump", "proxy"])
             XCTAssertEqual(try config.resolve("local").identityAgent, "none")
             XCTAssertEqual(try config.resolve("direct").username, "fallback")
             for host in ["jump", "proxy", "conditional"] {
@@ -293,7 +356,139 @@ extension DeviceDiscoveryTests {
             XCTAssertThrowsError(try config.matching(host: "remote.local", port: 22)) { error in
                 XCTAssertEqual(error as? DeviceSSHConfigError, .unsupportedRoute)
             }
+            let selected = try config.resolveSelected("jump", port: 2200, username: "ops")
+            XCTAssertEqual(selected.alias, "jump")
+            XCTAssertEqual(selected.host, "remote.local")
+            XCTAssertEqual(selected.port, 2200)
+            XCTAssertEqual(selected.username, "ops")
+            XCTAssertEqual(selected.configFile, configFile.standardizedFileURL)
+            XCTAssertTrue(selected.usesConfiguredRoute)
+            XCTAssertTrue(selected.usesProxy)
+            XCTAssertTrue(try config.resolveSelected("proxy").usesConfiguredRoute)
+            XCTAssertTrue(try config.resolveSelected("direct").usesConfiguredRoute)
+            XCTAssertFalse(try config.resolveSelected("direct").usesProxy)
+            XCTAssertThrowsError(try config.resolveSelected("conditional"))
+            XCTAssertThrowsError(try config.resolveSelected("user@jump"))
             XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        }
+    }
+
+    func testSSHConfigDirectSelectionKeepsEndpointAndBorrowsOnlyUsableCredentials() throws {
+        try withSSHConfigDirectory { directory in
+            try writeSSHConfig("""
+            Host via-jump
+              HostName disk.local
+              Port 2222
+              User proxy-user
+              ProxyJump bastion
+            Host storage
+              HostName disk.local
+              Port 2222
+              User direct-user
+              IdentityFile work/%r-%p
+            Host disk.local
+              HostName another.local
+              User wrong-device
+              IdentityFile other-device
+            Host proxied.local
+              ProxyCommand false
+              User proxy-user
+            """, at: directory.appendingPathComponent("config"))
+            let config = try DeviceSSHConfig(directory: directory)
+
+            let direct = try config.direct(host: "DISK.local.", port: 2222, username: "ops")
+            XCTAssertEqual(direct.host, "DISK.local.")
+            XCTAssertEqual(direct.port, 2222)
+            XCTAssertEqual(direct.username, "ops")
+            XCTAssertEqual(direct.identityFiles, [directory.appendingPathComponent("work/ops-2222").path])
+            XCTAssertFalse(direct.usesConfiguredRoute)
+            XCTAssertFalse(direct.usesProxy)
+            XCTAssertNil(direct.configFile)
+            XCTAssertEqual(try config.direct(host: "disk.local", port: 2222).username, "direct-user")
+
+            let otherPort = try config.direct(host: "disk.local", port: 22)
+            XCTAssertEqual(otherPort.host, "disk.local")
+            XCTAssertNil(otherPort.username)
+            XCTAssertTrue(otherPort.identityFiles.isEmpty)
+            let proxyBypass = try config.direct(host: "proxied.local", port: 22, username: "ops")
+            XCTAssertFalse(proxyBypass.usesConfiguredRoute)
+            XCTAssertNil(proxyBypass.configFile)
+            XCTAssertEqual(proxyBypass.username, "ops")
+            XCTAssertThrowsError(try config.direct(host: "user@disk.local", port: 22))
+            XCTAssertThrowsError(try config.direct(host: "disk.local", port: 0))
+        }
+    }
+
+    func testSSHConfigCatalogAddsOnlyPlainKnownHostsAndDeduplicatesByEndpoint() throws {
+        try withSSHConfigDirectory { directory in
+            try writeSSHConfig("""
+            Host desktop backup
+              HostName server.local
+              Port 2222
+            """, at: directory.appendingPathComponent("config"))
+            try writeSSHConfig("""
+            SERVER.local.,[server.local]:22 ssh-ed25519 key
+            [server.local]:2222,[desktop]:2222 ssh-ed25519 key
+            plain.local,[plain.local]:2200 ssh-ed25519 key
+            [fe80:0:0:0:0:0:0:1%en0]:2222,[fe80::1%en0]:2222,fe80::1%en0 ssh-ed25519 key
+            @cert-authority ca.local,*.ca.local ssh-ed25519 key
+            @revoked revoked.local ssh-ed25519 key
+            |1|abcd|abcd ssh-ed25519 key
+            *.wildcard.local,!ignored.local,[bad.local]:0,[bad.local]:65536,invalid.local:22 ssh-ed25519 key
+            # a comment
+            missing-key.local
+            """, at: directory.appendingPathComponent("known_hosts"))
+            let config = try DeviceSSHConfig(directory: directory)
+
+            XCTAssertEqual(config.hosts.filter { !$0.isKnownHost }.map(\.alias), ["desktop", "backup"])
+            let known = config.hosts.filter(\.isKnownHost)
+            XCTAssertEqual(known.map(\.host), ["SERVER.local.", "plain.local", "plain.local",
+                                               "fe80:0:0:0:0:0:0:1%en0", "fe80::1%en0", "ca.local"])
+            XCTAssertEqual(known.map(\.port), [22, 22, 2200, 2222, 22, 22])
+            XCTAssertEqual(Set(config.hosts.map(\.id)).count, config.hosts.count)
+            XCTAssertTrue(known.allSatisfy { $0.username == nil && !$0.usesProxy })
+        }
+    }
+
+    func testSSHConfigKnownHostRouteRequiresExplicitCatalogSelectionAndKeepsItsAddress() throws {
+        try withSSHConfigDirectory { directory in
+            let configFile = directory.appendingPathComponent("config")
+            try writeSSHConfig("""
+            Host *.work
+              User operator
+              ProxyJump gateway
+            Host *.redirect
+              HostName different.local
+              ProxyCommand false
+            """, at: configFile)
+            try writeSSHConfig("""
+            [host.work]:2222,host.redirect ssh-ed25519 key
+            """, at: directory.appendingPathComponent("known_hosts"))
+            let config = try DeviceSSHConfig(directory: directory)
+            let known = try XCTUnwrap(config.hosts.first)
+            XCTAssertTrue(known.isKnownHost)
+            XCTAssertTrue(known.usesProxy)
+            XCTAssertThrowsError(try config.resolveSelected("host.work"))
+            XCTAssertThrowsError(try config.resolve("host.work"))
+            XCTAssertThrowsError(try config.matching(host: "host.work", port: 2222))
+            XCTAssertFalse(try config.direct(host: "host.work", port: 2222).usesConfiguredRoute)
+
+            let route = try config.resolveSelected(known)
+            XCTAssertTrue(route.usesConfiguredRoute)
+            XCTAssertTrue(route.usesProxy)
+            XCTAssertEqual(route.configFile, configFile.standardizedFileURL)
+            XCTAssertEqual(route.alias, "host.work")
+            XCTAssertEqual(route.host, "host.work")
+            XCTAssertEqual(route.port, 2222)
+            XCTAssertEqual(route.username, "operator")
+            XCTAssertEqual(try config.resolveSelected(known, port: 2244).port, 2244)
+
+            let redirect = try XCTUnwrap(config.hosts.last)
+            XCTAssertFalse(redirect.usesProxy)
+            XCTAssertThrowsError(try config.resolveSelected(redirect))
+            let unknown = DeviceSSHHost(alias: "invented.work", host: "invented.work", port: 22,
+                                        username: nil, usesProxy: true, isKnownHost: true)
+            XCTAssertThrowsError(try config.resolveSelected(unknown))
         }
     }
 
@@ -310,17 +505,41 @@ extension DeviceDiscoveryTests {
 
             let included = directory.appendingPathComponent("included")
             try FileManager.default.createDirectory(at: included, withIntermediateDirectories: false)
-            try writeSSHConfig("Include included\n", at: config)
+            try writeSSHConfig("""
+            Host partial
+              Include included working.conf
+            Host survivor
+              HostName survivor.local
+            """, at: config)
+            try writeSSHConfig("User operator\n", at: directory.appendingPathComponent("working.conf"))
+            let partial = try DeviceSSHConfig(directory: directory)
+            guard case .readFailed(let url)? = partial.includeError else {
+                return XCTFail("Expected the included file to be unreadable")
+            }
+            XCTAssertEqual(url.path, included.path)
+            XCTAssertEqual(partial.hosts.map(\.alias), ["partial", "survivor"])
+            XCTAssertEqual(partial.hosts.first?.username, "operator")
+            XCTAssertThrowsError(try partial.resolve("partial")) { error in
+                XCTAssertEqual(error as? DeviceSSHConfigError, partial.includeError)
+            }
+            XCTAssertThrowsError(try partial.matching(host: "partial", port: 22))
+            XCTAssertThrowsError(try partial.resolveSelected("survivor"))
+            XCTAssertNil(try partial.direct(host: "partial", port: 22).username)
+            XCTAssertEqual(try partial.resolve("survivor").host, "survivor.local")
+
+            try writeSSHConfig("Include config working.conf\nHost survivor\n", at: config)
+            try writeSSHConfig("Host other-alias\n", at: directory.appendingPathComponent("working.conf"))
+            let cyclic = try DeviceSSHConfig(directory: directory)
+            XCTAssertEqual(cyclic.includeError, .invalid)
+            XCTAssertEqual(cyclic.hosts.map(\.alias), ["other-alias", "survivor"])
+
+            try FileManager.default.removeItem(at: config)
+            try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
             XCTAssertThrowsError(try DeviceSSHConfig(directory: directory)) { error in
                 guard case .readFailed(let url)? = error as? DeviceSSHConfigError else {
-                    return XCTFail("Expected the included file to be unreadable")
+                    return XCTFail("Expected the main configuration to be unreadable")
                 }
-                XCTAssertEqual(url.path, included.path)
-            }
-
-            try writeSSHConfig("Include config\n", at: config)
-            XCTAssertThrowsError(try DeviceSSHConfig(directory: directory)) { error in
-                XCTAssertEqual(error as? DeviceSSHConfigError, .invalid)
+                XCTAssertEqual(url.path, config.path)
             }
         }
     }
@@ -338,7 +557,7 @@ extension DeviceDiscoveryTests {
         }
         let main = folder.appendingPathComponent("config")
         let included = root.appendingPathComponent("other.conf")
-        try writeSSHConfig("Include \"\(included.path)\"\n", at: main)
+        try writeSSHConfig("Include \"\(included.path)\"\nHost readable\n", at: main)
         try writeSSHConfig("Host studio\n  HostName studio.local\n  User test\n", at: included)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: main.path)
 
@@ -346,13 +565,12 @@ extension DeviceDiscoveryTests {
         await first.load()
         XCTAssertNil(first.accessError)
         XCTAssertTrue(first.loaded)
-        XCTAssertFalse(first.canVerifyAutomatically)
         XCTAssertTrue(first.needsSSHFolder)
         XCTAssertTrue(first.canGrantAccess)
         let direct = DeviceSSHInteraction(directory: folder, defaults: defaults, usesSandbox: false)
         await direct.load()
         XCTAssertFalse(direct.canGrantAccess)
-        XCTAssertFalse(direct.canVerifyAutomatically)
+        XCTAssertTrue(direct.loaded)
         XCTAssertNil(direct.accessError)
         XCTAssertEqual(try direct.resolve("operator@home.local.", port: 22).username, "operator")
         XCTAssertTrue(first.acceptsSelection(folder))
@@ -368,8 +586,9 @@ extension DeviceDiscoveryTests {
         let second = DeviceSSHInteraction(directory: folder, defaults: defaults)
         await second.load()
         XCTAssertNil(second.accessError)
-        XCTAssertFalse(second.canVerifyAutomatically)
+        XCTAssertEqual(second.requestedURL?.path, included.path)
         XCTAssertFalse(second.needsSSHFolder)
+        XCTAssertEqual(second.config.hosts.map(\.alias), ["readable"])
         XCTAssertTrue(second.acceptsSelection(included))
         XCTAssertFalse(second.acceptsSelection(root))
         XCTAssertNoThrow(try second.resolve("home.local", port: 22))
@@ -377,10 +596,11 @@ extension DeviceDiscoveryTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: included.path)
         let restored = DeviceSSHInteraction(directory: folder, defaults: defaults)
         await restored.load()
-        XCTAssertTrue(restored.canVerifyAutomatically)
+        XCTAssertTrue(restored.loaded)
+        XCTAssertNil(restored.accessError)
         XCTAssertNil(restored.requestedURL)
         XCTAssertEqual(try restored.resolve("studio", port: nil).username, "test")
-        XCTAssertEqual(restored.config.aliases, ["studio"])
+        XCTAssertEqual(restored.config.aliases, ["studio", "readable"])
     }
 
     @MainActor
@@ -393,15 +613,14 @@ extension DeviceDiscoveryTests {
             try? FileManager.default.removeItem(at: root)
             defaults.removePersistentDomain(forName: suite)
         }
-        try writeSSHConfig("Include config\n", at: root.appendingPathComponent("config"))
+        try writeSSHConfig("Host\n", at: root.appendingPathComponent("config"))
         let interaction = DeviceSSHInteraction(directory: root, defaults: defaults)
         await interaction.load()
         XCTAssertEqual(interaction.accessError, .invalid)
         XCTAssertNil(interaction.requestedURL)
-        XCTAssertFalse(interaction.canVerifyAutomatically)
         interaction.skipConfiguration()
         XCTAssertNil(interaction.accessError)
-        XCTAssertFalse(interaction.canVerifyAutomatically)
+        XCTAssertNil(interaction.requestedURL)
         XCTAssertEqual(try interaction.resolve("direct.local", port: 2200).port, 2200)
     }
 

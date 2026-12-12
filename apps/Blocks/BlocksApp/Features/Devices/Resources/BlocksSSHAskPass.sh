@@ -4,6 +4,12 @@ case "$1" in
     *"@blocks-device's password: ")
         request=password
         ;;
+    *"@"*"'s password: ")
+        # The configured route preserves OpenSSH's host label. The reply socket accepts
+        # only helpers launched by the target SSH process, never by the jump client.
+        [ "$BLOCKS_SSH_CONFIGURED_ROUTE" = 1 ] || exit 1
+        request=password
+        ;;
     "Enter passphrase for key "*)
         prefix="Enter passphrase for key '"
         suffix="': "

@@ -16,6 +16,7 @@ final class DeviceSSHInteraction: ObservableObject {
 
     @Published private(set) var request: Request?
     @Published private(set) var config: DeviceSSHConfig = .empty
+    @Published private(set) var hosts: [DeviceSSHHost] = []
     @Published private(set) var loaded = false
     @Published private(set) var accessError: DeviceSSHConfigError?
     @Published private(set) var requestedURL: URL?
@@ -56,8 +57,11 @@ final class DeviceSSHInteraction: ObservableObject {
         requestedURL?.standardizedFileURL.path == directory.standardizedFileURL.path
     }
 
-    var canVerifyAutomatically: Bool {
-        loaded && accessError == nil && requestedURL == nil && !manual
+    func reload() async {
+        guard !loading else { return }
+        loaded = false
+        accessHint = nil
+        await load()
     }
 
     private func restoreAccess() {
@@ -96,18 +100,28 @@ final class DeviceSSHInteraction: ObservableObject {
         let folder = directory
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                try DeviceSSHConfig(directory: folder)
+                let parsed = try DeviceSSHConfig(directory: folder)
+                return (parsed, parsed.hosts)
             }.value
-            config = result
+            config = result.0
+            hosts = result.1
             accessError = nil
             requestedURL = nil
+            if case .permissionRequired(let url) = config.includeError {
+                requestedURL = url
+            } else if let error = config.includeError {
+                accessHint = error.localizedDescription
+            }
         } catch DeviceSSHConfigError.permissionRequired(let url) {
             // Access to ~/.ssh is optional. Keep the direct host and interactive login usable.
             config = .empty
+            hosts = []
             accessError = nil
             requestedURL = url.standardizedFileURL.path == folder.appendingPathComponent("config").standardizedFileURL.path
                 ? folder : url
         } catch {
+            config = .empty
+            hosts = []
             requestedURL = nil
             accessError = (error as? DeviceSSHConfigError) ?? .readFailed(folder)
         }
@@ -165,20 +179,47 @@ final class DeviceSSHInteraction: ObservableObject {
         requestedURL = nil
         accessHint = nil
         config = .empty
+        hosts = []
         accessError = nil
         manual = true
     }
 
     func resolve(_ input: String, port: Int?) throws -> DeviceSSHResolvedConfig {
         if let accessError { throw accessError }
+        if requestedURL != nil { return try DeviceSSHConfig.empty.resolve(input, port: port) }
         return try config.resolve(input, port: port)
+    }
+
+    /// Only a choice or an exact alias entered by the user may opt into a configured route.
+    func manualTarget(_ input: String, selected: DeviceSSHHost?, port: Int?) throws -> DeviceSSHResolvedConfig {
+        if let accessError { throw accessError }
+        let parts = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "@", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), let name = parts.last else { throw DeviceSSHConfigError.invalid }
+        let user = parts.count == 2 ? String(parts[0]) : nil
+        if let selected, selected.alias == name {
+            return try config.resolveSelected(selected, port: port, username: user)
+        }
+        if let exact = hosts.first(where: { !$0.isKnownHost && $0.alias == name }) {
+            return try config.resolveSelected(exact, port: port, username: user)
+        }
+        if let choice = hosts.first(where: { $0.isKnownHost && $0.alias == name && $0.port == (port ?? 22) }) {
+            return try config.resolveSelected(choice, port: port, username: user)
+        }
+        return try resolve(input, port: port)
+    }
+
+    func loginTarget(for observation: DeviceObservation, selection: DeviceSSHHost?) throws -> DeviceSSHResolvedConfig {
+        guard let host = observation.host, let port = observation.port else { throw DeviceSSHProbeError.missingAddress }
+        if let selection { return try config.resolveSelected(selection) }
+        return try config.direct(host: host, port: port)
     }
 
     func verify(_ observation: DeviceObservation, credentials: DeviceSSHCredentials) async throws -> DeviceSSHLoginRecord {
         try Task.checkCancellation()
         guard let host = observation.host, let port = observation.port else { throw DeviceSSHProbeError.missingAddress }
         var login = credentials
-        let address = observation.address ?? host
+        let address = login.configuration?.alias ?? observation.address ?? host
         if login.method == .automatic {
             if let accessError { throw accessError }
             if login.configuration == nil {
@@ -200,10 +241,13 @@ final class DeviceSSHInteraction: ObservableObject {
             if !login.overridesUsername, let configuration = login.configuration {
                 if let user = configuration.username {
                     login.username = user
-                } else if login.username.isEmpty {
+                } else if login.username.isEmpty, configuration.usesConfiguredRoute {
                     login.username = NSUserName()
                 }
             }
+        }
+        if login.method != .automatic, !login.overridesUsername, let user = login.configuration?.username {
+            login.username = user
         }
         if login.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             login.username = try await ask(.username, target: address)
@@ -211,7 +255,19 @@ final class DeviceSSHInteraction: ObservableObject {
         login.username = login.username.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = "\(login.username)@\(address)"
         try Task.checkCancellation()
-        try await DeviceSSHLogin().verify(observation, credentials: login) { [weak self] challenge in
+        let target: DeviceObservation
+        if let route = login.configuration, !route.usesConfiguredRoute,
+           route.host != host || route.port != port {
+            // An explicit known_hosts address can differ from the saved Bonjour name.
+            // Keep the original host keys so it cannot authenticate a different device.
+            target = DeviceObservation(
+                kind: .ssh, name: observation.name, host: route.host, port: route.port, model: observation.model,
+                evidence: observation.evidence, source: observation.source, observedAt: observation.observedAt
+            )
+        } else {
+            target = observation
+        }
+        try await DeviceSSHLogin().verify(target, credentials: login) { [weak self] challenge in
             guard let self else { throw CancellationError() }
             switch challenge {
             case .password: return try await self.ask(.password, target: account)
@@ -223,7 +279,8 @@ final class DeviceSSHInteraction: ObservableObject {
             username: login.username, method: login.method,
             privateKeyPath: login.method == .privateKey || (login.method == .automatic && login.configuration == nil && !login.privateKeyPath.isEmpty)
                 ? login.privateKeyPath : nil,
-            verifiedAt: Date(), alias: login.configuration?.alias
+            verifiedAt: Date(), alias: login.configuration?.alias,
+            usesProxy: login.configuration?.usesProxy == true ? true : nil, hostID: login.hostID
         )
     }
 

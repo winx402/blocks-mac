@@ -19,8 +19,14 @@ struct DeviceSSHLogin {
                   $0.properties.generalCategory != .control && $0.properties.generalCategory != .format
               }) else { throw DeviceSSHLoginError.invalidUsername }
 
-        var environment = ["LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
         let localEnvironment = ProcessInfo.processInfo.environment
+        let route = try credentials.configuration.flatMap { configuration in
+            try configuration.usesConfiguredRoute ? DeviceSSHConfiguredRoute(configuration) : nil
+        }
+        if route != nil, credentials.method == .agent || credentials.method == .privateKey {
+            throw DeviceSSHLoginError.configuredAuthenticationMethod
+        }
+        var environment = route?.environment ?? ["LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
         let identityFiles: [String]
         let reply: DeviceSSHChallengeReply?
         var useKeychain = false
@@ -28,12 +34,18 @@ struct DeviceSSHLogin {
         switch credentials.method {
         case .automatic:
             let configuration = credentials.configuration
+            reply = prompt
+            useKeychain = configuration?.useKeychain == true
+            if route != nil {
+                // OpenSSH applies the identities and authentication policy of the selected alias.
+                identityFiles = []
+                authenticationOptions = []
+                break
+            }
             let agent = Self.agentPath(configuration?.identityAgent, environment: localEnvironment)
             if let agent { environment["BLOCKS_SSH_AGENT"] = agent }
             let savedKey = (credentials.privateKeyPath as NSString).expandingTildeInPath
             identityFiles = configuration?.identityFiles ?? (savedKey.isEmpty ? [] : [savedKey])
-            reply = prompt
-            useKeychain = configuration?.useKeychain == true
             authenticationOptions = [
                 "PreferredAuthentications=publickey,password", "PasswordAuthentication=yes", "PubkeyAuthentication=yes",
                 agent == nil ? "IdentityAgent=none" : "IdentityAgent=${BLOCKS_SSH_AGENT}",
@@ -44,9 +56,10 @@ struct DeviceSSHLogin {
             reply = try Self.challengeReply(secret: credentials.secret, prompt: prompt)
             guard reply != nil else { throw DeviceSSHLoginError.invalidSecret }
             authenticationOptions = [
-                "PreferredAuthentications=password", "PasswordAuthentication=yes", "PubkeyAuthentication=no",
-                "IdentityAgent=none"
+                "PreferredAuthentications=password", "PasswordAuthentication=yes", "PubkeyAuthentication=no"
             ]
+            // OpenSSH may unset SSH_AUTH_SOCK before launching a proxy if its agent is disabled.
+            if route == nil { authenticationOptions.append("IdentityAgent=none") }
         case .agent:
             guard let agent = localEnvironment["SSH_AUTH_SOCK"], !agent.isEmpty else {
                 throw DeviceSSHLoginError.agentUnavailable
@@ -88,13 +101,22 @@ struct DeviceSSHLogin {
             }
         }
 
-        let target = try await DeviceDiscovery().pinnedSSHTarget(for: observation)
+        let target: DeviceSSHVerifiedTarget
+        if let route {
+            target = try await route.pinnedTarget(for: observation, username: credentials.username,
+                                                  timeout: DeviceDiscovery().sshTimeout)
+        } else {
+            target = try await DeviceDiscovery().pinnedSSHTarget(for: observation)
+        }
         try Task.checkCancellation()
         let directory = try Self.makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let knownHosts = directory.appendingPathComponent("known_hosts")
-        let knownHostsContent = target.keys.map { "blocks-device \($0.algorithm) \($0.publicKey)\n" }.joined()
+        // This private file contains only the pinned keys. A wildcard lets native configuration
+        // keep its own HostKeyAlias and preserves %k in its proxy and identity paths.
+        let hostPattern = route == nil ? "blocks-device" : "*"
+        let knownHostsContent = target.keys.map { "\(hostPattern) \($0.algorithm) \($0.publicKey)\n" }.joined()
         try Self.createFile(knownHosts, content: knownHostsContent, permissions: 0o600)
         environment["BLOCKS_SSH_KNOWN_HOSTS"] = knownHosts.path
         if reply != nil {
@@ -104,11 +126,10 @@ struct DeviceSSHLogin {
             }
             environment["SSH_ASKPASS"] = askpass.path
             environment["SSH_ASKPASS_REQUIRE"] = "force"
+            if route != nil { environment["BLOCKS_SSH_CONFIGURED_ROUTE"] = "1" }
         }
 
-        let hostKeyAlgorithms = target.keys.flatMap { key in
-            key.algorithm == "ssh-rsa" ? ["rsa-sha2-512", "rsa-sha2-256"] : [key.algorithm]
-        }
+        let hostKeyAlgorithms = target.keys.flatMap { DeviceSSHHostKey.negotiationAlgorithms(for: $0.algorithm) }
         let options = [
             "IgnoreUnknown=UseKeychain", "AddKeysToAgent=no",
             "StrictHostKeyChecking=yes", "GlobalKnownHostsFile=/dev/null", "UserKnownHostsFile=${BLOCKS_SSH_KNOWN_HOSTS}",
@@ -121,21 +142,29 @@ struct DeviceSSHLogin {
             "NumberOfPasswordPrompts=1", "EnableEscapeCommandline=no", "ConnectTimeout=5", "ConnectionAttempts=1",
             "LogLevel=FATAL"
         ] + authenticationOptions
-        let arguments = ["-F", "/dev/null", "-S", "none", "-n", "-T", "-l", credentials.username, "-p", String(target.port)]
-            + options.map { "-o\($0)" }
+        let arguments: [String]
+        if let route {
+            arguments = try route.arguments(username: credentials.username, options: [
+                "StrictHostKeyChecking=yes", "SessionType=default", "LogLevel=ERROR",
+                "HostKeyAlgorithms=\(Set(hostKeyAlgorithms).sorted().joined(separator: ","))"
+            ] + authenticationOptions)
+        } else {
+            arguments = ["-F", "/dev/null", "-S", "none", "-n", "-T", "-l", credentials.username, "-p", String(target.port)]
+                + options.map { "-o\($0)" }
+        }
 
         func connect(useKeychain: Bool) async throws {
             let socket = directory.appendingPathComponent(useKeychain ? "keychain" : "reply")
             var childEnvironment = environment
             if reply != nil { childEnvironment["BLOCKS_SSH_REPLY"] = socket.path }
             do {
-                try await DeviceSSHLoginProcess().run(
-                    arguments: arguments + ["-oUseKeychain=\(useKeychain ? "yes" : "no")", "--", target.address, "true"],
+                _ = try await DeviceSSHLoginProcess().run(
+                    arguments: arguments + ["-oUseKeychain=\(useKeychain ? "yes" : "no")", "--", route?.alias ?? target.address, "true"],
                     environment: childEnvironment,
                     reply: reply,
                     replySocket: socket,
                     useKeychain: useKeychain,
-                    address: target.address
+                    operation: .login(address: target.address, usesConfiguredRoute: route != nil)
                 )
             } catch {
                 try Task.checkCancellation()
@@ -183,7 +212,7 @@ struct DeviceSSHLogin {
         return path
     }
 
-    private static func makeTemporaryDirectory() throws -> URL {
+    static func makeTemporaryDirectory() throws -> URL {
         var template = FileManager.default.temporaryDirectory.appendingPathComponent("blocks-ssh.XXXXXX").path.utf8CString
         let path = template.withUnsafeMutableBufferPointer { buffer in
             mkdtemp(buffer.baseAddress).map { String(cString: $0) }
@@ -192,7 +221,7 @@ struct DeviceSSHLogin {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    private static func createFile(_ url: URL, content: String, permissions: Int) throws {
+    static func createFile(_ url: URL, content: String, permissions: Int) throws {
         guard FileManager.default.createFile(atPath: url.path, contents: Data(content.utf8), attributes: [
             .posixPermissions: permissions
         ]) else { throw DeviceSSHLoginError.unavailable }
@@ -204,6 +233,7 @@ enum DeviceSSHLoginError: LocalizedError, Equatable {
     case invalidSecret
     case privateKeyUnavailable
     case agentUnavailable
+    case configuredAuthenticationMethod
     case missingHostKey
     case hostKeyChanged
     case unavailable
@@ -248,6 +278,9 @@ enum DeviceSSHLoginError: LocalizedError, Equatable {
         case .agentUnavailable:
             key = "agentUnavailable"
             fallback = "Blocks could not find your SSH agent. Start the agent and make its socket available to Blocks."
+        case .configuredAuthenticationMethod:
+            key = "configuredAuthenticationMethod"
+            fallback = "Choose Automatic to use the keys or agent in this SSH configuration, or select Password."
         case .missingHostKey:
             key = "missingHostKey"
             fallback = "Check the SSH host key before verifying login."
@@ -271,16 +304,28 @@ enum DeviceSSHLoginError: LocalizedError, Equatable {
     }
 }
 
-private typealias DeviceSSHChallengeReply = @Sendable (DeviceSSHChallenge) async throws -> String
+typealias DeviceSSHChallengeReply = @Sendable (DeviceSSHChallenge) async throws -> String
 
 private struct DeviceSSHKeychainNeedsInteraction: Error {}
 
 /// Owns the SSH child, its diagnostics stream, and the askpass socket on a single queue.
-private final class DeviceSSHLoginProcess: @unchecked Sendable {
-    private static let diagnosticLimit = 4096
+final class DeviceSSHLoginProcess: @unchecked Sendable {
+    enum Operation {
+        case login(address: String, usesConfiguredRoute: Bool)
+        case hostKeyProbe(timeout: TimeInterval, allowsUnknownHost: Bool)
+
+        var usesConfiguredRoute: Bool {
+            switch self {
+            case .login(_, let configured): configured
+            case .hostKeyProbe: true
+            }
+        }
+    }
+
     private let queue = DispatchQueue(label: "blocks.devices.ssh-login")
     private let process = Process()
-    private var continuation: CheckedContinuation<Void, Error>?
+    private var operation: Operation = .login(address: "", usesConfiguredRoute: false)
+    private var continuation: CheckedContinuation<String?, Error>?
     private var diagnosticReader: DispatchSourceRead?
     private var diagnostic: Data? = Data()
     private var reader: DispatchSourceRead?
@@ -291,7 +336,7 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
     private var useKeychain = false
     private var promptTask: Task<Void, Never>?
     private var timeout: DispatchWorkItem?
-    private var stoppingResult: Result<Void, Error>?
+    private var stoppingResult: Result<String?, Error>?
     private var cancelled = false
 
     func run(
@@ -300,11 +345,11 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
         reply: DeviceSSHChallengeReply?,
         replySocket: URL,
         useKeychain: Bool,
-        address: String
-    ) async throws {
+        operation: Operation
+    ) async throws -> String? {
         try Task.checkCancellation()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
                 queue.async {
                     guard !self.cancelled else {
                         continuation.resume(throwing: CancellationError())
@@ -313,7 +358,8 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
                     self.continuation = continuation
                     self.reply = reply
                     self.useKeychain = useKeychain
-                    self.start(arguments: arguments, environment: environment, replySocket: replySocket, address: address)
+                    self.operation = operation
+                    self.start(arguments: arguments, environment: environment, replySocket: replySocket)
                 }
             }
         } onCancel: {
@@ -324,7 +370,7 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
         }
     }
 
-    private func start(arguments: [String], environment: [String: String], replySocket: URL, address: String) {
+    private func start(arguments: [String], environment: [String: String], replySocket: URL) {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         process.environment = environment
         process.standardInput = FileHandle.nullDevice
@@ -340,12 +386,15 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
             process.terminationHandler = { [weak self] child in
                 let status = child.terminationReason == .exit ? child.terminationStatus : nil
                 self?.queue.async { [weak self] in
-                    self?.childExited(status: status, diagnosticDescriptor: descriptor, address: address)
+                    self?.childExited(status: status, diagnosticDescriptor: descriptor)
                 }
             }
             try process.run()
         } catch {
-            finish(.failure(DeviceSSHLoginError.unavailable))
+            switch operation {
+            case .login: finish(.failure(DeviceSSHLoginError.unavailable))
+            case .hostKeyProbe: finish(.failure(DeviceSSHProbeError.unavailable))
+            }
             return
         }
         armTimeout()
@@ -357,7 +406,13 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
         let descriptor = open(url.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw DeviceSSHLoginError.unavailable }
         let reader = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
-        reader.setEventHandler { [weak self] in _ = self?.readDiagnostic(from: descriptor) }
+        reader.setEventHandler { [weak self] in
+            guard let self else { return }
+            _ = self.readDiagnostic(from: descriptor)
+            if case .hostKeyProbe = self.operation, self.completedKeyExchange, let fingerprint = self.observedFingerprint {
+                self.finish(.success(fingerprint))
+            }
+        }
         reader.setCancelHandler { close(descriptor) }
         diagnosticReader = reader
         reader.activate()
@@ -366,7 +421,7 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
 
     @discardableResult
     private func readDiagnostic(from descriptor: Int32) -> Bool {
-        var bytes = [UInt8](repeating: 0, count: Self.diagnosticLimit)
+        var bytes = [UInt8](repeating: 0, count: 4096)
         var count: Int
         repeat {
             count = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
@@ -377,7 +432,12 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
             diagnosticReader = nil
         }
         guard count > 0 else { return false }
-        if let size = diagnostic?.count, size + count <= Self.diagnosticLimit {
+        let limit: Int
+        switch operation {
+        case .login: limit = 4096
+        case .hostKeyProbe: limit = 64 * 1024
+        }
+        if let size = diagnostic?.count, size + count <= limit {
             diagnostic?.append(contentsOf: bytes.prefix(count))
         } else {
             // Keep draining after discarding oversized output, so SSH can still exit.
@@ -386,26 +446,81 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
         return true
     }
 
-    private func childExited(status: Int32?, diagnosticDescriptor: Int32, address: String) {
+    private var completedKeyExchange: Bool {
+        // SSH stores the observed key before checking the exchange signature. This message
+        // comes only after the peer proves it holds the corresponding private key.
+        diagnostic.map { String(decoding: $0, as: UTF8.self).split(whereSeparator: \.isNewline)
+            .contains("debug1: SSH2_MSG_NEWKEYS received") } == true
+    }
+
+    private var observedFingerprint: String? {
+        guard let diagnostic else { return nil }
+        let prefix = "debug1: Server host key: "
+        for line in String(decoding: diagnostic, as: UTF8.self).split(whereSeparator: \.isNewline) where line.hasPrefix(prefix) {
+            let fields = line.dropFirst(prefix.count).split(separator: " ")
+            if fields.count == 2, fields[1].hasPrefix("SHA256:") { return String(fields[1]) }
+        }
+        return nil
+    }
+
+    private func childExited(status: Int32?, diagnosticDescriptor: Int32) {
         guard continuation != nil else { return }
         if let stoppingResult {
             complete(stoppingResult)
-        } else if status == 0 {
-            complete(.success(()))
-        } else {
-            if status == 255 {
-                // The termination callback can arrive before the read event for the child's last log line.
-                while diagnostic != nil, readDiagnostic(from: diagnosticDescriptor) {}
+            return
+        }
+        // The termination callback can arrive before the read event for the child's last log line.
+        while diagnostic != nil, readDiagnostic(from: diagnosticDescriptor) {}
+        let output = diagnostic.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        switch operation {
+        case .hostKeyProbe(_, let allowsUnknownHost):
+            let hostKeyRejected = output.contains("Host key verification failed.")
+            let trustReadFailed = output.contains("Permission denied") || output.contains("Operation not permitted")
+            let knownKeyRejected = output.contains("REMOTE HOST IDENTIFICATION HAS CHANGED")
+                || output.contains("REVOKED HOST KEY DETECTED")
+            let isUnknownHost = allowsUnknownHost && hostKeyRejected && !knownKeyRejected && !trustReadFailed
+                && output.split(whereSeparator: \.isNewline).contains { line in
+                    line.hasPrefix("No ") && line.contains(" host key is known for ")
+                        && line.hasSuffix(" and you have requested strict checking.")
+                }
+            if let fingerprint = observedFingerprint, completedKeyExchange || isUnknownHost {
+                complete(.success(fingerprint))
+            } else if output.contains("Host key verification failed.") {
+                complete(.failure(DeviceSSHLoginError.hostKeyChanged))
+            } else if output.contains("no matching host key type found") {
+                complete(.failure(DeviceSSHProbeError.noKeys))
+            } else if output.localizedCaseInsensitiveContains("timed out") {
+                complete(.failure(DeviceSSHProbeError.timeout))
+            } else {
+                complete(.failure(DeviceSSHProbeError.configuredRouteFailed))
             }
-            complete(.failure(DeviceSSHLoginError.processFailure(status: status, diagnostic: diagnostic, address: address)))
+        case .login(let address, let configured):
+            if status == 0 {
+                complete(.success(nil))
+            } else if configured, status == 255,
+                      output.contains("Host key verification failed.") || output.contains("no matching host key type found") {
+                complete(.failure(DeviceSSHLoginError.hostKeyChanged))
+            } else {
+                complete(.failure(DeviceSSHLoginError.processFailure(status: status, diagnostic: diagnostic, address: address)))
+            }
         }
     }
 
     private func armTimeout() {
         timeout?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.finish(.failure(DeviceSSHLoginError.timeout)) }
+        let error: Error
+        let duration: TimeInterval
+        switch operation {
+        case .login:
+            error = DeviceSSHLoginError.timeout
+            duration = 10
+        case .hostKeyProbe(let timeout, _):
+            error = DeviceSSHProbeError.timeout
+            duration = timeout
+        }
+        let work = DispatchWorkItem { [weak self] in self?.finish(.failure(error)) }
         timeout = work
-        queue.asyncAfter(deadline: .now() + 10, execute: work)
+        queue.asyncAfter(deadline: .now() + duration, execute: work)
     }
 
     private func startListening(at url: URL) throws {
@@ -553,7 +668,7 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
             && peer.pbi_ppid == UInt32(process.processIdentifier)
     }
 
-    private func finish(_ result: Result<Void, Error>) {
+    private func finish(_ result: Result<String?, Error>) {
         guard continuation != nil, stoppingResult == nil else { return }
         guard process.isRunning else {
             complete(result)
@@ -563,13 +678,20 @@ private final class DeviceSSHLoginProcess: @unchecked Sendable {
         promptTask?.cancel()
         requestReader?.cancel()
         // Stop SSH before closing the socket so askpass can't turn EOF into an empty password attempt.
-        process.terminate()
+        let pid = process.processIdentifier
+        if operation.usesConfiguredRoute, getpgid(pid) == pid {
+            // Foundation starts its child in a new process group. Stop the configured proxy
+            // and jump clients too, including when SSH is still waiting for a banner.
+            kill(-pid, SIGTERM)
+        } else {
+            process.terminate()
+        }
         queue.asyncAfter(deadline: .now() + 1) { [process] in
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
         }
     }
 
-    private func complete(_ result: Result<Void, Error>) {
+    private func complete(_ result: Result<String?, Error>) {
         guard let continuation else { return }
         self.continuation = nil
         process.terminationHandler = nil

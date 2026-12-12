@@ -288,6 +288,8 @@ final class DeviceManagementModel: ObservableObject {
         }
         let conflicts = conflictedEntryIDs
         return saved.reduce(into: [UUID: ReachabilityTarget]()) { result, entry in
+            // Never probe a proxy-only destination directly or start a jump host from the timer.
+            guard entry.sshLogin?.usesProxy != true else { return }
             if !conflicts.contains(entry.id) || entry.observation.kind == .ssh {
                 result[entry.id] = ReachabilityTarget(entry.observation)
             }
@@ -508,6 +510,16 @@ final class DeviceManagementModel: ObservableObject {
 
     func probeSSH(host: String, port: Int) async throws -> DeviceCandidate {
         try await checked(id: nil) { try await probeAddress(host, port) }
+    }
+
+    func probeConfiguredSSH(_ configuration: DeviceSSHResolvedConfig) async throws -> DeviceCandidate {
+        try Task.checkCancellation()
+        let observation = try await DeviceDiscovery().probeConfiguredSSH(configuration)
+        try Task.checkCancellation()
+        guard let directory else { throw DeviceDirectoryError.invalidDirectory }
+        // Looking at another alias must not change a saved endpoint before the user confirms.
+        return DeviceCandidate(observation, match: directory.match(observation),
+                               activity: DeviceActivity(.sshVerified, at: observation.observedAt))
     }
 
     func prepare(_ candidate: DeviceCandidate) async throws -> DeviceCandidate {

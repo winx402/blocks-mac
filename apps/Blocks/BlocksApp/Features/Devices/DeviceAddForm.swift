@@ -58,7 +58,8 @@ struct DeviceAddForm: View {
     @State private var checkTask: Task<Void, Never>?
     @State private var checkError: String?
     @State private var saveError: String?
-    @FocusState private var hostFocused: Bool
+    @State private var selectedHost: DeviceSSHHost?
+    @State private var hostSearch = ""
 
     init(
         model: DeviceManagementModel,
@@ -246,7 +247,11 @@ struct DeviceAddForm: View {
 
     private var checkedPort: Int? {
         let input = portText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if input.isEmpty { return (try? interaction.resolve(host, port: nil).port) ?? 22 }
+        if input.isEmpty {
+            let alias = host.split(separator: "@").last.map(String.init)
+            let configuredPort = interaction.hosts.first { !$0.isKnownHost && $0.alias == alias }?.port
+            return selectedHost?.port ?? configuredPort ?? (try? interaction.resolve(host, port: nil).port) ?? 22
+        }
         guard input.utf8.allSatisfy({ (48...57).contains($0) }),
               let port = Int(input), (1...65_535).contains(port) else { return nil }
         return port
@@ -271,7 +276,11 @@ struct DeviceAddForm: View {
                     if enabled { selection?.checked.insert(choice.id) }
                     else {
                         selection?.checked.remove(choice.id)
-                        if choice.observation.kind == .ssh { credentials = DeviceSSHCredentials() }
+                        if choice.observation.kind == .ssh {
+                            selectedHost = nil
+                            hostSearch = ""
+                            credentials = DeviceSSHCredentials()
+                        }
                     }
                     clearSelectionErrors()
                 })) {
@@ -300,14 +309,27 @@ struct DeviceAddForm: View {
                 .accessibilityIdentifier("devices.connections.manual")
             }
         }
-        if manualAllowed && options.manualSSH { manualForm }
+        if manualAllowed && options.manualSSH {
+            manualForm
+        } else if let ssh = options.candidates.first(where: { $0.observation.kind == .ssh && options.checked.contains($0.id) }) {
+            DeviceSSHHostPicker(
+                interaction: interaction, query: $hostSearch, selection: $selectedHost,
+                current: ssh.observation
+            ) {
+                credentials = DeviceSSHCredentials()
+                clearSelectionErrors()
+            }
+        }
         if includesSSH(options) { loginForm }
         if isHub { saveOptions }
     }
 
     private var loginForm: some View {
-        DeviceSSHLoginForm(credentials: $credentials, interaction: interaction)
-            .disabled(checkTask != nil)
+        DeviceSSHLoginForm(
+            credentials: $credentials, interaction: interaction,
+            usesConfiguredRoute: selectedHost != nil
+        )
+        .disabled(checkTask != nil)
     }
 
     private func includesSSH(_ options: DeviceConnectionSelection) -> Bool {
@@ -333,6 +355,7 @@ struct DeviceAddForm: View {
     private func canSaveSelection(_ options: DeviceConnectionSelection) -> Bool {
         guard model.storageError == nil, checkTask == nil else { return false }
         if includesSSH(options) && (!credentials.isComplete || !interaction.loaded || interaction.accessError != nil) { return false }
+        if includesSSH(options) && !hostSearch.isEmpty && selectedHost == nil { return false }
         if options.manualSSH && !hasSavedSSH {
             return checkedPort != nil && !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -353,7 +376,21 @@ struct DeviceAddForm: View {
             do {
                 for choice in options.candidates where options.checked.contains(choice.id) {
                     try Task.checkCancellation()
-                    ready.append(try await model.prepare(choice))
+                    if choice.observation.kind == .ssh {
+                        let route = try interaction.loginTarget(for: choice.observation, selection: selectedHost)
+                        credentials.hostID = selectedHost?.id
+                        credentials.configuration = route
+                        // A nearby entry has no trusted SSH key yet. Probe the chosen route itself.
+                        if route.usesConfiguredRoute {
+                            ready.append(try await model.probeConfiguredSSH(route))
+                        } else if selectedHost != nil {
+                            ready.append(try await model.probeSSH(host: route.host, port: route.port))
+                        } else {
+                            ready.append(try await model.prepare(choice))
+                        }
+                    } else {
+                        ready.append(choice)
+                    }
                 }
                 if manualPort != nil {
                     try Task.checkCancellation()
@@ -392,42 +429,27 @@ struct DeviceAddForm: View {
 
     private func probeManualHost() async throws -> DeviceCandidate {
         let port = portText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : checkedPort
-        let target = try interaction.resolve(host, port: port)
-        let result = try await model.probeSSH(host: target.host, port: target.port)
+        let target = try interaction.manualTarget(host, selected: selectedHost, port: port)
+        let result: DeviceCandidate
+        if target.usesConfiguredRoute {
+            result = try await model.probeConfiguredSSH(target)
+        } else {
+            result = try await model.probeSSH(host: target.host, port: target.port)
+        }
         try Task.checkCancellation()
-        // Entering an address can also match a named Host stanza. An explicit
-        // alias or user@host always wins over reverse lookup.
-        credentials.configuration = target.alias != nil || host.contains("@") ? target : nil
+        credentials.hostID = selectedHost?.id
+        credentials.configuration = target
         if !credentials.overridesUsername { credentials.username = target.username ?? "" }
         return result
     }
 
     private var manualForm: some View {
-        SettingsSection(title: L10n.string("devices.address")) {
-            SettingsFormRow(title: L10n.string("devices.config.host")) {
-                HStack {
-                    TextField(L10n.string("devices.config.host"), text: $host, prompt: Text("user@mac.local"))
-                        .labelsHidden()
-                        .focused($hostFocused)
-                        .accessibilityIdentifier("devices.ssh.host")
-                    if !interaction.config.aliases.isEmpty {
-                        Menu {
-                            ForEach(interaction.config.aliases, id: \.self) { alias in
-                                Button(alias) {
-                                    host = alias
-                                    portText = ""
-                                }
-                            }
-                        } label: {
-                            Label(L10n.string("devices.config.choose"), systemImage: "list.bullet").labelStyle(.iconOnly)
-                        }
-                        .fixedSize()
-                        .help(L10n.string("devices.config.choose"))
-                        .accessibilityIdentifier("devices.config.aliases")
-                    }
-                }
+        VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
+            DeviceSSHHostPicker(interaction: interaction, query: $host, selection: $selectedHost) {
+                credentials = DeviceSSHCredentials()
+                if selectedHost != nil { portText = "" }
+                clearSelectionErrors()
             }
-            SettingsRowDivider()
             SettingsFormRow(title: L10n.string("devices.port")) {
                 TextField(L10n.string("devices.port"), text: $portText, prompt: Text(String(checkedPort ?? 22)))
                     .labelsHidden()
@@ -438,16 +460,9 @@ struct DeviceAddForm: View {
             }
         }
         .disabled(checkTask != nil)
-        .onAppear { hostFocused = true }
-        .onChange(of: host) { _, _ in
-            credentials.configuration = nil
-            checkError = nil
-            credentials.secret = ""
-        }
         .onChange(of: portText) { _, _ in
             credentials.configuration = nil
-            checkError = nil
-            credentials.secret = ""
+            clearSelectionErrors()
         }
     }
 
@@ -688,6 +703,8 @@ struct DeviceAddForm: View {
         guard method != self.method else { return }
         stopCheck()
         clearReview()
+        selectedHost = nil
+        hostSearch = ""
         self.method = method
     }
 
@@ -704,6 +721,8 @@ struct DeviceAddForm: View {
             selectedGroupID = nil
             if selection != nil {
                 selection = nil
+                selectedHost = nil
+                hostSearch = ""
                 host = ""
                 portText = ""
             }
@@ -717,6 +736,8 @@ struct DeviceAddForm: View {
     private func selectNearby(_ group: DeviceNearbyResults.CandidateGroup) {
         guard let candidate = group.candidates.first else { return }
         clearReview()
+        selectedHost = nil
+        hostSearch = ""
         selectedGroupID = group.id
         if !candidate.needsConfirmation {
             let options = DeviceConnectionSelection(name: group.name, candidates: group.candidates)

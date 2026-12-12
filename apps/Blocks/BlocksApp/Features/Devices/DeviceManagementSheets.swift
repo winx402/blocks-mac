@@ -606,6 +606,7 @@ private struct DeviceConnectionRow: View {
                     if observation.kind == .ssh {
                         fact("devices.login.verification", value: L10n.string(verificationKey))
                         if let login = entry.sshLogin {
+                            if let alias = login.alias { fact("devices.config.host", value: alias) }
                             fact("devices.login.username", value: login.username)
                             fact("devices.login.method", value: authenticationMethod(login.method))
                             let style = Date.FormatStyle(date: .abbreviated, time: .standard, locale: L10n.languageDisplayLocale)
@@ -705,6 +706,7 @@ private struct DeviceConnectionRow: View {
         guard let source = entry.addedSource, !source.isEmpty else {
             return L10n.string("devices.profile.source.unrecorded")
         }
+        if source == "ssh-config" { return L10n.string("devices.hosts.source") }
         if source == "manual" {
             return L10n.string("devices.source.manual")
         }

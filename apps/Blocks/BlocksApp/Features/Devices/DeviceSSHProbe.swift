@@ -4,6 +4,24 @@ import dnssd
 import Foundation
 
 extension DeviceDiscovery {
+    func probeConfiguredSSH(
+        _ config: DeviceSSHResolvedConfig,
+        matching expected: Set<DeviceIdentityEvidence>? = nil
+    ) async throws -> DeviceObservation {
+        let route = try DeviceSSHConfiguredRoute(config)
+        let target = try await route.target(username: nil, timeout: sshTimeout, matching: expected)
+        return DeviceObservation(
+            kind: .ssh,
+            name: route.alias,
+            host: target.address,
+            port: target.port,
+            model: nil,
+            evidence: target.keys.map(\.evidence),
+            source: "ssh-config",
+            observedAt: Date()
+        )
+    }
+
     func probeSSH(host: String, port: Int = 22) async throws -> DeviceObservation {
         let host = try Self.sshHost(host)
         return try await probeSSH(
@@ -177,10 +195,15 @@ struct DeviceSSHHostKey: Hashable, Sendable {
     let publicKey: String
     let evidence: DeviceIdentityEvidence
 
+    static let supportedAlgorithms = [
+        "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa"
+    ]
+
+    static func negotiationAlgorithms(for algorithm: String) -> [String] {
+        algorithm == "ssh-rsa" ? ["rsa-sha2-512", "rsa-sha2-256"] : [algorithm]
+    }
+
     static func parse(_ output: String) -> [Self] {
-        let supportedAlgorithms: Set<String> = [
-            "ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521"
-        ]
         var keys: Set<Self> = []
         for line in output.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
             let fields = line.split(whereSeparator: \.isWhitespace)
@@ -209,6 +232,7 @@ enum DeviceSSHProbeError: LocalizedError, Equatable {
     case resolveFailed
     case refused
     case noKeys
+    case configuredRouteFailed
 
     var errorDescription: String? {
         let key: String
@@ -238,6 +262,9 @@ enum DeviceSSHProbeError: LocalizedError, Equatable {
         case .noKeys:
             key = "noKeys"
             fallback = "No supported SSH host key was received. Check that SSH is available at this address and port."
+        case .configuredRouteFailed:
+            key = "configuredRouteFailed"
+            fallback = "Blocks could not check the host key through this SSH configuration. Verify that the alias and any jump hosts work in Terminal."
         }
         return DeviceDiscovery.message("devices.ssh.\(key)", fallback)
     }

@@ -11,6 +11,47 @@ struct DeviceSSHResolvedConfig: Equatable, Sendable {
     let identitiesOnly: Bool
     let identityAgent: String?
     let useKeychain: Bool
+    var usesConfiguredRoute: Bool = false
+    var configFile: URL? = nil
+    var usesProxy: Bool = false
+}
+
+struct DeviceSSHHost: Equatable, Identifiable, Sendable {
+    let alias: String
+    let host: String
+    let port: Int
+    let username: String?
+    let usesProxy: Bool
+    var isKnownHost: Bool = false
+
+    var id: String { isKnownHost ? "[\(host)]:\(port)" : alias }
+
+    static func filtered(_ hosts: [Self], query: String, currentHost: String? = nil, preferredID: String? = nil) -> [Self] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let current = currentHost?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let shortName = current?.hasSuffix(".local") == true ? current.map { String($0.dropLast(6)) } : nil
+        return hosts.compactMap { host -> (host: Self, alias: String, rank: Int)? in
+            let alias = host.alias.lowercased()
+            let address = host.host.lowercased()
+            guard query.isEmpty || alias.contains(query) || address.contains(query) else { return nil }
+            let rank: Int
+            if !query.isEmpty {
+                rank = alias.hasPrefix(query) ? 0 : (address.hasPrefix(query) ? 1 : 2)
+            } else if host.id == preferredID {
+                rank = 0
+            } else if let current, address.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == current || alias == current {
+                rank = 1
+            } else if let shortName, alias == shortName || alias.hasPrefix(shortName + "-") {
+                // The shared name is a visual hint only. Authentication still requires a host-key match.
+                rank = 2
+            } else {
+                rank = 3
+            }
+            return (host, alias, rank)
+        }.sorted {
+            ($0.rank, $0.alias, $0.host.alias, $0.host.port) < ($1.rank, $1.alias, $1.host.alias, $1.host.port)
+        }.map(\.host)
+    }
 }
 
 enum DeviceSSHConfigError: LocalizedError, Equatable, Sendable {
@@ -43,27 +84,59 @@ struct DeviceSSHConfig: Sendable {
 
     private let directory: URL
     private let directives: [Directive]
+    private let knownHosts: [DeviceSSHHost]
     private let home: String
+    let includeError: DeviceSSHConfigError?
 
     init(directory: URL) throws {
         guard directory.isFileURL else { throw DeviceSSHConfigError.invalid }
         let directory = directory.standardizedFileURL
         var reader = Reader(directory: directory)
         let directives = try reader.read(directory.appendingPathComponent("config"))
-        self.init(directory: directory, directives: directives)
+        let knownHosts = (try? Reader.contents(of: directory.appendingPathComponent("known_hosts")))
+            .map(Self.parseKnownHosts) ?? []
+        self.init(directory: directory, directives: directives, knownHosts: knownHosts, includeError: reader.includeError)
     }
 
-    private init(directory: URL, directives: [Directive]) {
+    private init(directory: URL, directives: [Directive], knownHosts: [DeviceSSHHost] = [],
+                 includeError: DeviceSSHConfigError? = nil) {
         self.directory = directory
         self.directives = directives
+        self.knownHosts = knownHosts
+        self.includeError = includeError
         home = directory.deletingLastPathComponent().path
     }
 
     var aliases: [String] {
+        aliasCandidates.filter { evaluate($0, username: nil).isAlias }
+    }
+
+    var hosts: [DeviceSSHHost] {
+        let configured = aliasCandidates.compactMap { alias -> DeviceSSHHost? in
+            let settings = evaluate(alias, username: nil)
+            guard settings.isAlias, let host = try? settings.host(original: alias),
+                  let port = try? settings.port() else { return nil }
+            return DeviceSSHHost(alias: alias, host: host, port: port, username: settings.username,
+                                 usesProxy: settings.usesProxy || settings.failure == .unsupportedRoute)
+        }
+        var endpoints: Set<Endpoint> = []
+        for host in configured {
+            endpoints.insert(Endpoint(host.host, port: host.port))
+            endpoints.insert(Endpoint(host.alias, port: host.port))
+        }
+        let suggestions = knownHosts.filter { endpoints.insert(Endpoint($0.host, port: $0.port)).inserted }
+            .map { known in
+                DeviceSSHHost(alias: known.alias, host: known.host, port: known.port, username: nil,
+                              usesProxy: proxySettings(for: known.host, username: nil) != nil, isKnownHost: true)
+            }
+        return configured + suggestions
+    }
+
+    private var aliasCandidates: [String] {
         var candidates: [String] = []
         var seen: Set<String> = []
         Self.collectAliases(directives, into: &candidates, seen: &seen)
-        return candidates.filter { evaluate($0, username: nil).isAlias }
+        return candidates
     }
 
     func resolve(_ input: String, port: Int? = nil, username: String? = nil) throws -> DeviceSSHResolvedConfig {
@@ -77,15 +150,70 @@ struct DeviceSSHConfig: Sendable {
         return try resolved(settings, original: host, host: settings.host(original: host), port: port ?? settings.port())
     }
 
+    func resolveSelected(_ alias: String, port: Int? = nil, username: String? = nil) throws -> DeviceSSHResolvedConfig {
+        let original = try Self.validatedHost(alias)
+        let username = try username.map(Self.validatedUsername)
+        let settings = evaluate(original, username: username)
+        guard settings.isAlias else { throw DeviceSSHConfigError.invalid }
+        // Native SSH will load the configuration again, so require a complete read.
+        if let includeError { throw includeError }
+        return try resolved(settings, original: original, host: settings.host(original: original),
+                            port: port ?? settings.port(), usesConfiguredRoute: true)
+    }
+
+    func resolveSelected(_ choice: DeviceSSHHost, port: Int? = nil, username: String? = nil) throws -> DeviceSSHResolvedConfig {
+        guard hosts.contains(choice) else { throw DeviceSSHConfigError.invalid }
+        guard choice.isKnownHost else {
+            return try resolveSelected(choice.alias, port: port, username: username)
+        }
+        let port = try Self.validatedPort(port ?? choice.port)
+        let username = try username.map(Self.validatedUsername)
+        let settings = evaluate(choice.host, username: username)
+        guard Self.addressKey(try settings.host(original: choice.host)) == Self.addressKey(choice.host) else {
+            throw DeviceSSHConfigError.invalid
+        }
+        if let includeError { throw includeError }
+        return try resolved(settings, original: choice.host, host: choice.host, port: port, usesConfiguredRoute: true)
+    }
+
+    private func proxySettings(for host: String, username: String?) -> Settings? {
+        let settings = evaluate(host, username: username)
+        guard settings.usesProxy, let destination = try? settings.host(original: host),
+              Self.addressKey(destination) == Self.addressKey(host) else { return nil }
+        return settings
+    }
+
+    func direct(host: String, port: Int, username: String? = nil) throws -> DeviceSSHResolvedConfig {
+        let host = try Self.validatedHost(host)
+        let port = try Self.validatedPort(port)
+        let username = try username.map(Self.validatedUsername)
+        let matches = try matching(host: host, port: port, username: username, ignoreFailures: true)
+        if matches.count == 1, let match = matches.first {
+            // A direct connection can reuse unambiguous credentials, never the alias's route.
+            return DeviceSSHResolvedConfig(
+                alias: nil, host: host, port: port, username: match.username, identityFiles: match.identityFiles,
+                identitiesOnly: match.identitiesOnly, identityAgent: match.identityAgent, useKeychain: match.useKeychain
+            )
+        }
+        return DeviceSSHResolvedConfig(alias: nil, host: host, port: port, username: username, identityFiles: [],
+                                       identitiesOnly: false, identityAgent: nil, useKeychain: false)
+    }
+
     func matching(host: String, port: Int) throws -> [DeviceSSHResolvedConfig] {
         let target = try Self.validatedHost(host)
         let port = try Self.validatedPort(port)
+        return try matching(host: target, port: port, username: nil, ignoreFailures: false)
+    }
+
+    private func matching(host target: String, port: Int, username: String?,
+                          ignoreFailures: Bool) throws -> [DeviceSSHResolvedConfig] {
         let targetKey = Self.addressKey(target)
         var results: [DeviceSSHResolvedConfig] = []
         var defaults: DeviceSSHResolvedConfig?
         var failure: DeviceSSHConfigError?
-        for original in [target] + aliases.filter({ $0 != target }) {
-            let settings = evaluate(original, username: nil)
+        for original in [target] + aliasCandidates.filter({ $0 != target }) {
+            let settings = evaluate(original, username: username)
+            guard original == target || settings.isAlias else { continue }
             guard settings.hasOptions || settings.isAlias else { continue }
             let destination = try? settings.host(original: original)
             guard destination.map(Self.addressKey) == targetKey else {
@@ -107,12 +235,13 @@ struct DeviceSSHConfig: Sendable {
             }
         }
         if !results.isEmpty { return results }
-        if let failure { throw failure }
+        if !ignoreFailures, let failure { throw failure }
         return defaults.map { [$0] } ?? []
     }
 
-    private func resolved(_ settings: Settings, original: String, host: String, port: Int) throws -> DeviceSSHResolvedConfig {
-        if settings.usesProxy { throw DeviceSSHConfigError.unsupportedRoute }
+    private func resolved(_ settings: Settings, original: String, host: String, port: Int,
+                          usesConfiguredRoute: Bool = false) throws -> DeviceSSHResolvedConfig {
+        if !usesConfiguredRoute && settings.usesProxy { throw DeviceSSHConfigError.unsupportedRoute }
         if let failure = settings.failure { throw failure }
         let port = try Self.validatedPort(port)
         let username = try settings.username.map(Self.validatedUsername)
@@ -130,14 +259,17 @@ struct DeviceSSHConfig: Sendable {
             return try Self.path(value, directory: directory, tokens: tokens)
         }
         return DeviceSSHResolvedConfig(
-            alias: settings.isAlias ? original : nil,
+            alias: settings.isAlias || usesConfiguredRoute ? original : nil,
             host: host,
             port: port,
             username: username,
             identityFiles: identities,
             identitiesOnly: try settings.flag(.identitiesOnly),
             identityAgent: agent,
-            useKeychain: try settings.flag(.useKeychain)
+            useKeychain: try settings.flag(.useKeychain),
+            usesConfiguredRoute: usesConfiguredRoute,
+            configFile: usesConfiguredRoute ? directory.appendingPathComponent("config") : nil,
+            usesProxy: settings.usesProxy
         )
     }
 
@@ -162,6 +294,48 @@ struct DeviceSSHConfig: Sendable {
                 break
             }
         }
+    }
+
+    private struct Endpoint: Hashable {
+        let address: String
+        let port: Int
+
+        init(_ host: String, port: Int) {
+            address = addressKey(host)
+            self.port = port
+        }
+    }
+
+    private static func parseKnownHosts(_ contents: String) -> [DeviceSSHHost] {
+        var hosts: [DeviceSSHHost] = []
+        for line in contents.split(whereSeparator: \.isNewline) {
+            var fields = line.split(whereSeparator: \.isWhitespace).makeIterator()
+            guard let first = fields.next() else { continue }
+            let names = first == "@cert-authority" ? fields.next() : first
+            guard let names, !names.hasPrefix("#"), !names.hasPrefix("@"),
+                  fields.next() != nil, fields.next() != nil else { continue }
+            for name in names.split(separator: ",") {
+                guard let (host, port) = knownHostAddress(name) else { continue }
+                hosts.append(DeviceSSHHost(alias: host, host: host, port: port, username: nil,
+                                           usesProxy: false, isKnownHost: true))
+            }
+        }
+        return hosts
+    }
+
+    private static func knownHostAddress(_ name: Substring) -> (host: String, port: Int)? {
+        guard !name.hasPrefix("|"), !name.contains(where: { "!?*".contains($0) }) else { return nil }
+        if name.hasPrefix("[") {
+            guard let end = name.firstIndex(of: "]") else { return nil }
+            let suffix = name[name.index(after: end)...]
+            let digits = suffix.dropFirst()
+            guard suffix.first == ":", digits.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let port = Int(digits), (try? validatedPort(port)) != nil,
+                  let host = try? validatedHost(String(name[name.index(after: name.startIndex)..<end])) else { return nil }
+            return (host, port)
+        }
+        guard let host = try? validatedHost(String(name)) else { return nil }
+        return (host, 22)
     }
 
     private static func validatedHost(_ input: String) throws -> String {
@@ -289,6 +463,7 @@ struct DeviceSSHConfig: Sendable {
         case host([String])
         case match([String])
         case include([Self])
+        case includeFailure(DeviceSSHConfigError)
         case option(Option, String)
     }
 
@@ -338,6 +513,8 @@ struct DeviceSSHConfig: Sendable {
                     active = match(criteria, original: original, within: parent)
                 case .include(let included):
                     apply(included, to: original, within: active)
+                case .includeFailure(let error):
+                    if active != .no, failure == nil { failure = error }
                 case .option(let option, let value):
                     apply(option, value: value, when: active)
                 }
@@ -393,6 +570,7 @@ struct DeviceSSHConfig: Sendable {
 
     private struct Reader {
         let directory: URL
+        private(set) var includeError: DeviceSSHConfigError?
         private var active: Set<String> = []
         private var fileCount = 0
         private static let maxBytes = 1_048_576
@@ -406,10 +584,19 @@ struct DeviceSSHConfig: Sendable {
             }
             defer { active.remove(canonical) }
             fileCount += 1
+            let contents = try Self.contents(of: url)
+            var directives: [Directive] = []
+            for line in contents.split(whereSeparator: \.isNewline) {
+                if let directive = try parse(line) { directives.append(directive) }
+            }
+            return directives
+        }
+
+        static func contents(of url: URL) throws -> String {
             let descriptor = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
             guard descriptor >= 0 else {
                 let code = errno
-                if code == ENOENT { return [] }
+                if code == ENOENT { return "" }
                 if code == EACCES || code == EPERM { throw DeviceSSHConfigError.permissionRequired(url) }
                 throw DeviceSSHConfigError.readFailed(url)
             }
@@ -424,11 +611,7 @@ struct DeviceSSHConfig: Sendable {
             catch { throw DeviceSSHConfigError.readFailed(url) }
             guard data.count <= Self.maxBytes, let contents = String(data: data, encoding: .utf8),
                   !contents.utf8.contains(0) else { throw DeviceSSHConfigError.readFailed(url) }
-            var directives: [Directive] = []
-            for line in contents.split(whereSeparator: \.isNewline) {
-                if let directive = try parse(line) { directives.append(directive) }
-            }
-            return directives
+            return contents
         }
 
         private mutating func parse(_ line: Substring) throws -> Directive? {
@@ -448,9 +631,17 @@ struct DeviceSSHConfig: Sendable {
             case "include":
                 var included: [Directive] = []
                 for argument in arguments {
-                    for url in try includeURLs(argument) {
-                        // Each file has its own Host/Match scope and retains the parent's condition.
-                        included.append(.include(try read(url)))
+                    do {
+                        for url in try includeURLs(argument) {
+                            do {
+                                // Each file has its own Host/Match scope and retains the parent's condition.
+                                included.append(.include(try read(url)))
+                            } catch {
+                                included.append(includeFailure(error))
+                            }
+                        }
+                    } catch {
+                        included.append(includeFailure(error))
                     }
                 }
                 return .include(included)
@@ -458,6 +649,17 @@ struct DeviceSSHConfig: Sendable {
                 guard let option, arguments.count == 1 || option == .proxyCommand else { throw DeviceSSHConfigError.invalid }
                 return .option(option, arguments.joined(separator: " "))
             }
+        }
+
+        private mutating func includeFailure(_ error: Error) -> Directive {
+            let error = (error as? DeviceSSHConfigError) ?? .invalid
+            if case .permissionRequired = error {
+                if case .permissionRequired = includeError { return .includeFailure(error) }
+                includeError = error
+            } else if includeError == nil {
+                includeError = error
+            }
+            return .includeFailure(error)
         }
 
         private static func arguments(_ value: Substring) throws -> [String] {
