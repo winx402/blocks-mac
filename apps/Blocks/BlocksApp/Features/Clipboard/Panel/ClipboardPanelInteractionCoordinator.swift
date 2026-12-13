@@ -90,7 +90,6 @@ final class ClipboardPanelInteractionCoordinator: ObservableObject {
     )
     @Published private(set) var pendingRemovalRecordID: String?
 
-    private var ignoredSearchQuery: String?
     private(set) var latestInteractionToken = 0
     private(set) var panelInteractionEvents: [ClipboardPanelInteractionEvent] = []
 
@@ -136,33 +135,7 @@ final class ClipboardPanelInteractionCoordinator: ObservableObject {
         }
     }
 
-    func routeSearchChange(
-        oldValue: String,
-        newValue: String,
-        isDetailDirty: Bool,
-        restoreQuery: @escaping @MainActor (String) -> Void,
-        requestDirtyAction: @escaping @MainActor (@escaping () -> Void) -> Void,
-        apply: @escaping @MainActor (String) -> Void
-    ) {
-        if ignoredSearchQuery == newValue {
-            ignoredSearchQuery = nil
-            return
-        }
-        guard isDetailDirty else {
-            apply(newValue)
-            return
-        }
-        ignoredSearchQuery = oldValue
-        restoreQuery(oldValue)
-        requestDirtyAction { [weak self] in
-            self?.ignoredSearchQuery = newValue
-            restoreQuery(newValue)
-            apply(newValue)
-        }
-    }
-
     func resetTransientState() {
-        ignoredSearchQuery = nil
         pendingRemovalRecordID = nil
     }
 

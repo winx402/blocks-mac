@@ -207,6 +207,8 @@ struct TranslationPluginConfigurationEditorSheet: View {
                 )
             }
         }
+        .allowsQuitWhenIdle(busy: isSaving || configuration != savedConfiguration ||
+            secretDrafts.values.contains { !$0.isEmpty })
         .interactiveDismissDisabled(isSaving)
         .task { await load() }
         .confirmationDialog(

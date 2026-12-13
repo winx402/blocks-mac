@@ -254,11 +254,11 @@ final class AppUpdateCoordinator: NSObject, ObservableObject {
         guard !AppTerminationCoordinator.shared.isQuitting else { return }
         guard pendingInstallHandler != nil, installationPreparationTask == nil, recoveryTask == nil else { return }
         guard let sessionID = installationSessionID else { return }
+        if preparationFailure?.shouldDeferSilently == false { preparationPresenter?.dismiss() }
         canRetryInstallationPreparation = false
         isPreparingInstallation = true
         preparationFailure = nil
         statusKey = "updates.status.waiting"
-        presentPreparation(.preparing, sessionID: sessionID)
         Self.logger.info("update-preparation event=started")
         installationPreparationTask = Task { [weak self] in
             guard let self else { return }

@@ -278,6 +278,15 @@ final class AppUpdateCoordinatorTests: XCTestCase {
     }
 
     func testHelperFailureSilentlyDefersAndCanContinueExactlyOnce() async {
+        await assertSilentRetry(SelectionHelperUpdatePreparationFailure.helperNotPaired, participant: "helper")
+    }
+
+    func testBusyBrokerAndOrdinaryWorkRetainVerifiedUpdateWithoutWindow() async {
+        await assertSilentRetry(ActionBrokerUpdateError.busy, participant: "actionBroker")
+        await assertSilentRetry(ApplicationOperationAdmissionGate.AdmissionError.busy("clipboard"), participant: "clipboard")
+    }
+
+    private func assertSilentRetry(_ failure: Error, participant: String) async {
         let suite = "AppUpdateCoordinatorTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -292,7 +301,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
             events.append("prepare")
             if attempts == 1 {
                 throw ApplicationLifecycleCoordinator.ParticipantDrainError(
-                    participantID: "helper", underlying: SelectionHelperUpdatePreparationFailure.helperNotPaired)
+                    participantID: participant, underlying: failure)
             }
         }, resumeAfterCancelledUpdate: { events.append("resume") })
         let deferred = expectation(description: "Recovery finishes before enabling Continue")
@@ -306,7 +315,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         await fulfillment(of: [deferred], timeout: 2)
         observation.cancel()
         XCTAssertEqual(events, ["prepare", "resume"])
-        XCTAssertEqual(presenter.states, [.preparing])
+        XCTAssertTrue(presenter.states.isEmpty)
         XCTAssertEqual(presenter.dismissCount, 1)
         XCTAssertEqual(coordinator.statusKey, "updates.status.deferred")
         XCTAssertEqual(coordinator.checkButtonTitle, L10n.string("updates.continueInstallation"))
@@ -316,7 +325,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         await fulfillment(of: [installed], timeout: 2)
         XCTAssertEqual(events, ["prepare", "resume", "prepare"])
         XCTAssertEqual(installCount, 1)
-        XCTAssertEqual(presenter.states, [.preparing, .preparing])
+        XCTAssertTrue(presenter.states.isEmpty)
         XCTAssertNil(coordinator.preparationFailure)
         XCTAssertFalse(coordinator.canRetryInstallationPreparation)
         XCTAssertEqual(presenter.dismissCount, 2)
@@ -336,7 +345,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         var installCount = 0
         coordinator.configureInstallationSafety(prepareForUpdate: {
             attempts += 1
-            throw ActionBrokerUpdateError.busy
+            throw ActionBrokerUpdateError.requiresApproval
         }, resumeAfterCancelledUpdate: {})
         presenter.onShow = { state in
             if case .failed = state {
@@ -376,7 +385,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         let recovering = expectation(description: "Recovery suspended")
         let finished = expectation(description: "Failure ready")
         var continuation: CheckedContinuation<Void, Never>?
-        coordinator.configureInstallationSafety(prepareForUpdate: { throw ActionBrokerUpdateError.busy },
+        coordinator.configureInstallationSafety(prepareForUpdate: { throw ActionBrokerUpdateError.requiresApproval },
             resumeAfterCancelledUpdate: {
                 await withCheckedContinuation { continuation = $0; recovering.fulfill() }
             })
@@ -385,7 +394,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         await fulfillment(of: [recovering], timeout: 2)
         XCTAssertTrue(coordinator.isPreparingInstallation)
         XCTAssertFalse(coordinator.canRetryInstallationPreparation)
-        XCTAssertEqual(presenter.states, [.preparing])
+        XCTAssertTrue(presenter.states.isEmpty)
         coordinator.retryInstallationPreparation()
         continuation?.resume()
         await fulfillment(of: [finished], timeout: 2)
@@ -529,7 +538,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(1)
         while coordinator.isPreparingInstallation, ContinuousClock.now < deadline { await Task.yield() }
         XCTAssertFalse(coordinator.isPreparingInstallation)
-        XCTAssertEqual(presenter.states, [.preparing])
+        XCTAssertTrue(presenter.states.isEmpty)
         XCTAssertNil(coordinator.preparationFailure)
         XCTAssertEqual(installCount, 1)
         XCTAssertEqual(resumeCount, 1)
@@ -555,7 +564,7 @@ final class AppUpdateCoordinatorTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(1)
         while coordinator.isPreparingInstallation, ContinuousClock.now < deadline { await Task.yield() }
         XCTAssertFalse(coordinator.isPreparingInstallation)
-        XCTAssertEqual(presenter.states, [.preparing])
+        XCTAssertTrue(presenter.states.isEmpty)
         XCTAssertFalse(coordinator.canRetryInstallationPreparation)
         XCTAssertNil(coordinator.preparationFailure)
     }

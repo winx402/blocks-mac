@@ -25,6 +25,11 @@ struct DeviceManagementPane: View {
                 }
             }
             CurrentAirPlayDisplay(monitor: model.airPlay)
+            if model.hasUnidentifiedControl {
+                Label(LinkCopy.text("control.active"), systemImage: "keyboard")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("devices.control.unassigned")
+            }
             if let error = model.storageError {
                 SettingsInlineFeedback(kind: .error, title: L10n.string("devices.directory.error"), detail: error)
             } else {
@@ -45,11 +50,6 @@ struct DeviceManagementPane: View {
                             .font(.caption.monospacedDigit().weight(.medium))
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(.secondary.opacity(0.12), in: Capsule())
-                    }
-                    if model.singleUnassignedPeer != nil {
-                        Label(LinkCopy.text("control.notice"), systemImage: "keyboard")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("devices.control.unassigned")
                     }
                     DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: model.entries)) { now in
                         let conflicts = Set(model.pendingReviews.filter(\.hasSSHIdentityConflict).flatMap(\.candidateEntryIDs))
@@ -106,6 +106,7 @@ struct DeviceManagementPane: View {
             model.monitorReachability(in: scope)
             if scope != nil { model.requestSystemRefresh() }
         }
+        .task { await model.watchTerminalSessions() }
         .task(id: isPresented && windowVisibility.isVisible) {
             model.airPlay.showLiveDisplays(isPresented && windowVisibility.isVisible)
             await model.watchInteractions(visible: isPresented && windowVisibility.isVisible)

@@ -222,7 +222,7 @@ struct BlocksNotificationDescriptor: Identifiable {
                             : level.defaultDismissPolicy
                     )
             )
-            : .manual
+            : (dismissPolicy ?? .manual)
         self.deduplicationKey = deduplicationKey
         self.action = action
         self.presentationStyle = presentationStyle

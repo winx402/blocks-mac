@@ -213,6 +213,7 @@ struct ScreenshotWatermarkSettingsLibrary: View {
 }
 
 private struct ScreenshotWatermarkPresetEditor: View {
+    private let original: ScreenshotWatermarkPreset
     @State private var preset: ScreenshotWatermarkPreset
     let onSave: (ScreenshotWatermarkPreset) -> Void
     let onCancel: () -> Void
@@ -230,6 +231,7 @@ private struct ScreenshotWatermarkPresetEditor: View {
         onSave: @escaping (ScreenshotWatermarkPreset) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        original = preset
         _preset = State(initialValue: preset)
         self.onSave = onSave
         self.onCancel = onCancel
@@ -305,6 +307,7 @@ private struct ScreenshotWatermarkPresetEditor: View {
                 }
             }
         }
+        .allowsQuitWhenIdle(busy: preset != original)
     }
 
     private func requiredTextRow(title: String, message: String?, text: Binding<String>) -> some View {

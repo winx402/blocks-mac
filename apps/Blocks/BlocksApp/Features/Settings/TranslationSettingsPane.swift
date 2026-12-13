@@ -88,18 +88,26 @@ private struct TranslationOpenAIServiceEditorSheet: View {
 
     let onSaved: () -> Void
 
-    @State private var accountAlias =
-        UserDefaults.standard.string(
-            forKey: "provider.api.keychainAccountAlias"
-        ) ?? ""
-    @State private var baseURL =
-        UserDefaults.standard.string(
-            forKey: "provider.api.baseURL"
-        ) ?? ""
-    @State private var modelName =
-        UserDefaults.standard.string(
-            forKey: "provider.api.modelName"
-        ) ?? ""
+    private struct ConnectionDraft: Equatable {
+        var accountAlias = UserDefaults.standard.string(forKey: "provider.api.keychainAccountAlias") ?? ""
+        var baseURL = UserDefaults.standard.string(forKey: "provider.api.baseURL") ?? ""
+        var modelName = UserDefaults.standard.string(forKey: "provider.api.modelName") ?? ""
+    }
+
+    @State private var initial: ConnectionDraft
+    @State private var accountAlias: String
+    @State private var baseURL: String
+    @State private var modelName: String
+
+    init(onSaved: @escaping () -> Void) {
+        self.onSaved = onSaved
+        let draft = ConnectionDraft()
+        _initial = State(initialValue: draft)
+        _accountAlias = State(initialValue: draft.accountAlias)
+        _baseURL = State(initialValue: draft.baseURL)
+        _modelName = State(initialValue: draft.modelName)
+    }
+
     @State private var secret = ""
     @State private var confirmsSecretStorage = false
     @State private var confirmsExternalTransfer = false
@@ -234,6 +242,8 @@ private struct TranslationOpenAIServiceEditorSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(interactionPolicy.saveDisabled)
         }
+        .allowsQuitWhenIdle(busy: isSaving || !secret.isEmpty || initial.accountAlias != accountAlias ||
+            initial.baseURL != baseURL || initial.modelName != modelName)
         .interactiveDismissDisabled(
             interactionPolicy.interactiveDismissDisabled
         )
@@ -549,7 +559,6 @@ struct TranslationSettingsPane: View {
         TranslationServiceProfileEditorRequest?
     @State private var serviceProfilePendingDeletion:
         TranslationServiceProfile?
-    @State private var serviceProfilePendingTest: TranslationServiceProfile?
     @State private var serviceProfileTestingIDs: Set<String> = []
     @State private var openAIServiceEditorPresented = false
     @State private var selectionHelperSetupPresented = false
@@ -745,36 +754,8 @@ struct TranslationSettingsPane: View {
             }
     }
 
-    private var contentWithProfileTestConfirmation: some View {
-        contentWithServiceProfileDialog
-            .confirmationDialog(
-                L10n.format(
-                    "translation.services.profile.testConfirmation",
-                    serviceProfilePendingTest?.displayName ?? ""
-                ),
-                isPresented: Binding(
-                    get: { serviceProfilePendingTest != nil },
-                    set: { if !$0 { serviceProfilePendingTest = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: serviceProfilePendingTest
-            ) { profile in
-                Button(L10n.string("translation.services.profile.test")) {
-                    testServiceProfile(profile)
-                }
-                Button(L10n.string("common.cancel"), role: .cancel) {}
-            } message: { profile in
-                Text(L10n.format(
-                    "translation.services.profile.testDisclosure",
-                    TranslationServiceTemplateCatalog.descriptor(
-                        for: profile.templateID
-                    )?.transmitsDataTo ?? profile.displayName
-                ))
-            }
-    }
-
     private var contentWithCommunityConfirmation: some View {
-        contentWithProfileTestConfirmation
+        contentWithServiceProfileDialog
             .alert(
                 L10n.string(
                     "translation.community.confirmation.title"
@@ -1199,15 +1180,12 @@ struct TranslationSettingsPane: View {
             }
 
             if let profile {
-                BlocksCompactIconButton(
-                    systemImage: "checkmark.shield",
-                    label: L10n.string(
-                        "translation.services.profile.test"
-                    )
-                ) {
-                    serviceProfilePendingTest = profile
+                Button(L10n.string("translation.services.profile.test")) {
+                    testServiceProfile(profile)
                 }
+                .controlSize(.small)
                 .disabled(serviceProfileTestingIDs.contains(profile.id))
+                .accessibilityHint(profileTestDisclosure(profile))
 
                 BlocksCompactIconButton(
                     systemImage: "gearshape",
@@ -2238,9 +2216,12 @@ struct TranslationSettingsPane: View {
                 ? "translation.services.profile.validated"
                 : "translation.services.profile.notValidated"
         )
-        let recipient = L10n.format("translation.services.profile.dataRecipient", template.transmitsDataTo)
-        return [base, costs, validation, recipient]
-            .joined(separator: " · ")
+        return [base, costs, validation].joined(separator: " · ") + "\n" + profileTestDisclosure(profile)
+    }
+
+    private func profileTestDisclosure(_ profile: TranslationServiceProfile) -> String {
+        let target = TranslationServiceTemplateCatalog.descriptor(for: profile.templateID)?.transmitsDataTo
+        return L10n.format("translation.services.profile.testDisclosure", target ?? profile.displayName)
     }
 
     private func accessibleActionLabel(

@@ -149,7 +149,9 @@ extension DeviceManagementModel {
     func snapshot(_ profile: DeviceProfile, entries: [DeviceServiceEntry], now: Date) -> DeviceConnectionSnapshot {
         let active = activities(for: profile)
         let services = entries.map { connectionStatus(for: $0, now: now) }
-        let lines: [ConnectionLine] = profile.methods(entries: entries).map { method in
+        var methods = profile.methods(entries: entries)
+        if active.contains(.control), !methods.contains(.control) { methods.append(.control) }
+        let lines: [ConnectionLine] = methods.map { method in
             if case .provided(let definition) = method {
                 return extensionLine(profile, definition: definition, now: now)
             }
@@ -172,7 +174,7 @@ extension DeviceManagementModel {
             if method == .control {
                 let bound = profile.controlPeer != nil
                 let known = bound && controlSnapshot != nil
-                let key = known ? "control.off" : bound ? "control.unknownShort" : singleUnassignedPeer != nil ? "control.pending" : "control.unbound"
+                let key = known ? "control.off" : bound ? "control.unknownShort" : "control.unbound"
                 return .init(method: method, phase: known ? .disconnected : .unconfirmed, status: LinkCopy.text(key))
             }
             if method == .sidecar, let bound = profile.instances(.sidecar).first?.options.displayID,

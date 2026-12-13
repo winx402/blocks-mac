@@ -23,6 +23,7 @@
 		B05700000000000000000001 /* SourceUpgradeProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05700000000000000000001; };
 		B05700000000000000000002 /* SourceUpgradeTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05700000000000000000002; };
 		B05700000000000000000003 /* SourceUpgradeCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05700000000000000000003; };
+		791AD483C96B6089596A3EE8 /* DeviceCLI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF0962F14AC8543458C71F7; };
 		B05700000000000000000004 /* SourceUpgradeCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05700000000000000000004; };
 		B05700000000000000000005 /* SourceUpgradeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F05700000000000000000005; };
 		BEAEFEA2BC49B9CF6DC2EA55 /* SettingsSheetTerminationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A09F1721EDA7BB1610ED7401; };
@@ -87,6 +88,7 @@
 		AA3C500D1FBC48CF8B8BE300 /* DeviceGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48F695AB670348A0BD74A240 /* DeviceGraphTests.swift */; };
 		FF51023EEDE5CAC56BB5099D /* ConnectionDomainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BD93A6F1DFB938F56B1ADDA /* ConnectionDomainTests.swift */; };
 		D6971F0DC44D4F6590ADBCD4 /* DeviceInteractionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 91B3476902E04F7B9EF8395A /* DeviceInteractionTests.swift */; };
+		60A6F7A9D0321E3DDD38B409 /* DeviceSSHAccessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8956FC2A2EFAFD81000AB66A /* DeviceSSHAccessTests.swift */; };
 		6BCD7951FC084BE5A45840BE /* AirPlaySessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C70E0A8413941B6BE3AC7DE /* AirPlaySessionTests.swift */; };
 		B6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */; };
 		B90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */; };
@@ -145,6 +147,8 @@
 		B00100000000000000000006 /* SQLiteConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000006 /* SQLiteConnection.swift */; };
 		B00100000000000000000007 /* AppDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000007 /* AppDatabase.swift */; };
 		2121D9757D3F40298BDAD8D3 /* DeviceDirectoryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */; };
+		EDFD3F4F401AFD989BA61817 /* DeviceSSHSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2317D791B18C9097CEC8E680 /* DeviceSSHSession.swift */; };
+		71C9493671E1AFEF1B296966 /* DeviceSSHAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 177E30FF9053D644765440EC /* DeviceSSHAccess.swift */; };
 		B00100000000000000000008 /* BlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000008 /* BlobStore.swift */; };
 		B00100000000000000000009 /* ClipboardCapturePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10100000000000000000009 /* ClipboardCapturePolicy.swift */; };
 		B0010000000000000000000A /* ClipboardRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1010000000000000000000A /* ClipboardRepository.swift */; };
@@ -395,6 +399,7 @@
 		5403AB8107CD4B6B9B3C9396 /* DeviceActivityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45EABF9A334B471B89B76137 /* DeviceActivityViews.swift */; };
 		A1039EC74D9C41ECB53CFFFA /* DeviceActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 287F7E04EA25408DB448AA65 /* DeviceActivities.swift */; };
 		20BA7B936F0648599CEED917 /* DeviceContinuity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A36BAE0783F4038971A65AD /* DeviceContinuity.swift */; };
+		16CD0231399BD50713D9C229 /* DeviceTerminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12D1D54D2C9F5A1248468461 /* DeviceTerminal.swift */; };
 		025FB237D21C41F79963D646 /* AirPlayRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F6D00D5D454494FA08AACF2 /* AirPlayRecovery.swift */; };
 		F53321E863A74446BF7F4F49 /* AirPlayActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A417E4A6AB1B40B0A6970EF9 /* AirPlayActions.swift */; };
 		539F2997221BA4921E546F69 /* AirPlayModeControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6ADC2A65DFA63B20F082F16 /* AirPlayModeControl.swift */; };
@@ -658,6 +663,7 @@
 		F05700000000000000000001 /* SourceUpgradeProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceUpgradeProtocol.swift; sourceTree = "<group>"; };
 		F05700000000000000000002 /* SourceUpgradeTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceUpgradeTransport.swift; sourceTree = "<group>"; };
 		F05700000000000000000003 /* SourceUpgradeCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceUpgradeCLI.swift; sourceTree = "<group>"; };
+		6BF0962F14AC8543458C71F7 /* DeviceCLI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCLI.swift; sourceTree = "<group>"; };
 		F05700000000000000000004 /* SourceUpgradeCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services/SourceUpgradeCoordinator.swift; sourceTree = "<group>"; };
 		F05700000000000000000005 /* SourceUpgradeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceUpgradeTests.swift; sourceTree = "<group>"; };
 		A09F1721EDA7BB1610ED7401 /* SettingsSheetTerminationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetTerminationTests.swift; sourceTree = "<group>"; };
@@ -716,6 +722,7 @@
 		48F695AB670348A0BD74A240 /* DeviceGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceGraphTests.swift; sourceTree = "<group>"; };
 		0BD93A6F1DFB938F56B1ADDA /* ConnectionDomainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionDomainTests.swift; sourceTree = "<group>"; };
 		91B3476902E04F7B9EF8395A /* DeviceInteractionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInteractionTests.swift; sourceTree = "<group>"; };
+		8956FC2A2EFAFD81000AB66A /* DeviceSSHAccessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSSHAccessTests.swift; sourceTree = "<group>"; };
 		5C70E0A8413941B6BE3AC7DE /* AirPlaySessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirPlaySessionTests.swift; sourceTree = "<group>"; };
 		F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectoryTests.swift; sourceTree = "<group>"; };
 		F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigationRowSurfaceTests.swift; sourceTree = "<group>"; };
@@ -838,6 +845,8 @@
 		F10100000000000000000006 /* SQLiteConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteConnection.swift; sourceTree = "<group>"; };
 		F10100000000000000000007 /* AppDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDatabase.swift; sourceTree = "<group>"; };
 		EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceDirectoryRepository.swift; sourceTree = "<group>"; };
+		2317D791B18C9097CEC8E680 /* DeviceSSHSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSSHSession.swift; sourceTree = "<group>"; };
+		177E30FF9053D644765440EC /* DeviceSSHAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSSHAccess.swift; sourceTree = "<group>"; };
 		F10100000000000000000008 /* BlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlobStore.swift; sourceTree = "<group>"; };
 		F10100000000000000000009 /* ClipboardCapturePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardCapturePolicy.swift; sourceTree = "<group>"; };
 		F1010000000000000000000A /* ClipboardRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardRepository.swift; sourceTree = "<group>"; };
@@ -1050,6 +1059,7 @@
 		45EABF9A334B471B89B76137 /* DeviceActivityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceActivityViews.swift; sourceTree = "<group>"; };
 		287F7E04EA25408DB448AA65 /* DeviceActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceActivities.swift; sourceTree = "<group>"; };
 		2A36BAE0783F4038971A65AD /* DeviceContinuity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceContinuity.swift; sourceTree = "<group>"; };
+		12D1D54D2C9F5A1248468461 /* DeviceTerminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/DeviceTerminal.swift; sourceTree = "<group>"; };
 		5F6D00D5D454494FA08AACF2 /* AirPlayRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/AirPlayRecovery.swift; sourceTree = "<group>"; };
 		A417E4A6AB1B40B0A6970EF9 /* AirPlayActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/AirPlayActions.swift; sourceTree = "<group>"; };
 		F6ADC2A65DFA63B20F082F16 /* AirPlayModeControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Features/Devices/AirPlayModeControl.swift; sourceTree = "<group>"; };
@@ -1316,6 +1326,7 @@
 				48F695AB670348A0BD74A240 /* DeviceGraphTests.swift */,
 				0BD93A6F1DFB938F56B1ADDA /* ConnectionDomainTests.swift */,
 				91B3476902E04F7B9EF8395A /* DeviceInteractionTests.swift */,
+				8956FC2A2EFAFD81000AB66A /* DeviceSSHAccessTests.swift */,
 				5C70E0A8413941B6BE3AC7DE /* AirPlaySessionTests.swift */,
 				F6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift */,
 				F90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift */,
@@ -1382,6 +1393,8 @@
 				F10100000000000000000006 /* SQLiteConnection.swift */,
 				F10100000000000000000007 /* AppDatabase.swift */,
 				EDBD5393A7D4402CA09E90D2 /* DeviceDirectoryRepository.swift */,
+				2317D791B18C9097CEC8E680 /* DeviceSSHSession.swift */,
+				177E30FF9053D644765440EC /* DeviceSSHAccess.swift */,
 				F10100000000000000000008 /* BlobStore.swift */,
 				F10100000000000000000009 /* ClipboardCapturePolicy.swift */,
 				F1010000000000000000000A /* ClipboardRepository.swift */,
@@ -1431,6 +1444,7 @@
 				F909F0000000000000000026 /* CLILocalization.swift */,
 				F909F0000000000000000006 /* FeedbackCLI.swift */,
 				F05700000000000000000003 /* SourceUpgradeCLI.swift */,
+				6BF0962F14AC8543458C71F7 /* DeviceCLI.swift */,
 				F32S00000000000000000002 /* TranslationSourceCLI.swift */,
 			);
 			path = BlocksCLI;
@@ -1640,6 +1654,7 @@
 					45EABF9A334B471B89B76137 /* DeviceActivityViews.swift */,
 					287F7E04EA25408DB448AA65 /* DeviceActivities.swift */,
 					2A36BAE0783F4038971A65AD /* DeviceContinuity.swift */,
+					12D1D54D2C9F5A1248468461 /* DeviceTerminal.swift */,
 					5F6D00D5D454494FA08AACF2 /* AirPlayRecovery.swift */,
 					A417E4A6AB1B40B0A6970EF9 /* AirPlayActions.swift */,
 					F6ADC2A65DFA63B20F082F16 /* AirPlayModeControl.swift */,
@@ -2218,6 +2233,8 @@
 				B00100000000000000000006 /* SQLiteConnection.swift in Sources */,
 				B00100000000000000000007 /* AppDatabase.swift in Sources */,
 				2121D9757D3F40298BDAD8D3 /* DeviceDirectoryRepository.swift in Sources */,
+				EDFD3F4F401AFD989BA61817 /* DeviceSSHSession.swift in Sources */,
+				71C9493671E1AFEF1B296966 /* DeviceSSHAccess.swift in Sources */,
 				B00100000000000000000008 /* BlobStore.swift in Sources */,
 				B00100000000000000000009 /* ClipboardCapturePolicy.swift in Sources */,
 				B0010000000000000000000A /* ClipboardRepository.swift in Sources */,
@@ -2389,6 +2406,7 @@
 					5403AB8107CD4B6B9B3C9396 /* DeviceActivityViews.swift in Sources */,
 					A1039EC74D9C41ECB53CFFFA /* DeviceActivities.swift in Sources */,
 					20BA7B936F0648599CEED917 /* DeviceContinuity.swift in Sources */,
+					16CD0231399BD50713D9C229 /* DeviceTerminal.swift in Sources */,
 					025FB237D21C41F79963D646 /* AirPlayRecovery.swift in Sources */,
 					F53321E863A74446BF7F4F49 /* AirPlayActions.swift in Sources */,
 					539F2997221BA4921E546F69 /* AirPlayModeControl.swift in Sources */,
@@ -2535,6 +2553,7 @@
 				B909F0000000000000000026 /* CLILocalization.swift in Sources */,
 				B909F0000000000000000006 /* FeedbackCLI.swift in Sources */,
 				B05700000000000000000003 /* SourceUpgradeCLI.swift in Sources */,
+				791AD483C96B6089596A3EE8 /* DeviceCLI.swift in Sources */,
 				B32S00000000000000000002 /* TranslationSourceCLI.swift in Sources */,
 				B34C00000000000000000001 /* BlocksNativePluginRunnerCore.swift in Sources */,
 			);
@@ -2619,6 +2638,7 @@
 				AA3C500D1FBC48CF8B8BE300 /* DeviceGraphTests.swift in Sources */,
 				FF51023EEDE5CAC56BB5099D /* ConnectionDomainTests.swift in Sources */,
 				D6971F0DC44D4F6590ADBCD4 /* DeviceInteractionTests.swift in Sources */,
+				60A6F7A9D0321E3DDD38B409 /* DeviceSSHAccessTests.swift in Sources */,
 				6BCD7951FC084BE5A45840BE /* AirPlaySessionTests.swift in Sources */,
 				B6783A6E6DAAEA368DBD5B28 /* DeviceDirectoryTests.swift in Sources */,
 				B90700000000000000000002 /* SettingsNavigationRowSurfaceTests.swift in Sources */,

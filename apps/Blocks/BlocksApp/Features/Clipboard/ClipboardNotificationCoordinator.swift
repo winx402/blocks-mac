@@ -98,6 +98,23 @@ final class ClipboardNotificationCoordinator {
         )
     }
 
+    func manualPasteAvailable(openSettings: @escaping @MainActor () -> Void) {
+        fallbackPanelPresenter.present(
+            BlocksNotificationDescriptor(
+                level: .success,
+                title: L10n.string("status.clipboard.copiedManualPaste"),
+                dismissPolicy: .automatic(after: 6),
+                deduplicationKey: "clipboard.paste.permission",
+                action: BlocksNotificationAction(
+                    title: L10n.string("status.clipboard.enableAutoPaste"),
+                    handler: openSettings
+                )
+            ),
+            on: Self.screenUnderPointer(),
+            avoiding: []
+        )
+    }
+
     func dismissCopiedFallback() {
         fallbackPanelPresenter.dismiss()
     }

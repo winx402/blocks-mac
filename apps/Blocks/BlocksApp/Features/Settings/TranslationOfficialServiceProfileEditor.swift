@@ -101,6 +101,20 @@ struct TranslationServiceProfileEditorSheet: View {
         )
     }
 
+    private var hasChanges: Bool {
+        let initialID = existingProfile?.templateID ?? fixedTemplateID
+            ?? TranslationServiceTemplateCatalog.externalTemplates[0].id
+        if selectedTemplateID != initialID || displayName != (existingProfile?.displayName ?? template.displayName)
+            || !credentialFieldIDsToDelete.isEmpty || credentialDrafts.values.contains(where: { !$0.isEmpty }) {
+            return true
+        }
+        return template.fields.contains { field in
+            guard let value = configurationDrafts[field.id] else { return false }
+            if case let .string(original)? = existingProfile?.configuration[field.id] { return value != original }
+            return value != (field.defaultValue ?? "")
+        }
+    }
+
     private var template: TranslationServiceTemplateDescriptor {
         TranslationServiceTemplateCatalog.descriptor(
             for: selectedTemplateID
@@ -266,6 +280,7 @@ struct TranslationServiceProfileEditorSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(!canSave || isSaving)
         }
+        .allowsQuitWhenIdle(busy: isSaving || hasChanges)
         .interactiveDismissDisabled(isSaving)
         .task(id: existingProfile?.id) {
             guard let existingProfile else { return }

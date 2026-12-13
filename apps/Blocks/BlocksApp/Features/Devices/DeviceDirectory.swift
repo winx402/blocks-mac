@@ -37,6 +37,7 @@ struct DeviceProfile: Codable, Equatable, Identifiable {
     var ignoredSuggestions: [String]? = nil
     var configuredLinks: [ConfiguredLink]? = nil
     var controlPeer: String? = nil
+    var controlAutoLinkDisabled: Bool? = nil
     var controlHistory: [ControlHistoryItem]? = nil
     var handoffSupported: Bool? = nil
 }
@@ -800,7 +801,7 @@ struct DeviceDirectory {
         try commit(updated)
     }
 
-    mutating func setContinuity(_ id: UUID, peer: String?, handoff: Bool?) throws {
+    mutating func setContinuity(_ id: UUID, peer: String?, handoff: Bool?, explicitLinkChange: Bool = false) throws {
         guard let index = profiles.firstIndex(where: { $0.id == id }) else { throw DeviceDirectoryError.deviceNotFound }
         if let peer {
             guard !profiles.contains(where: { $0.id != id && $0.controlPeer == peer })
@@ -810,6 +811,7 @@ struct DeviceDirectory {
         if let peer, profiles[index].controlPeer != peer {
             updated.profiles[index].noteControl(true, at: .now)
         }
+        if explicitLinkChange { updated.profiles[index].controlAutoLinkDisabled = peer == nil ? true : nil }
         updated.profiles[index].controlPeer = peer
         updated.profiles[index].handoffSupported = handoff
         try commit(updated)

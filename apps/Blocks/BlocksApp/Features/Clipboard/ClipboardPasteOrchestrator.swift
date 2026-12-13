@@ -432,7 +432,7 @@ extension ClipboardFeatureCoordinator {
             let result = try await autoPasteCoordinator.dispatchPaste(
                 targetContext: request.targetContext,
                 pasteboardLease: pasteboardLease,
-                promptForAccessibility: request.promptForAccessibility,
+                promptForAccessibility: false,
                 operationAllowed: { [weak self] in
                     guard let self else { return false }
                     return self.isClipboardFeatureEnabled
@@ -617,20 +617,14 @@ extension ClipboardFeatureCoordinator {
                 historySyncPending: historySyncPending
             )
             clipboardStore.pasteAttempt?.failureReason = .notAuthorized
-            presentAccessibilityAssist { [weak self, requestToken = request.token] in
-                self?.pastePermissionStateDidRefresh(requestToken: requestToken)
+            recordStatus(.ready, title: "status.clipboard.copiedManualPaste", detail: "")
+            notificationCoordinator.manualPasteAvailable { [weak self, token = request.token] in
+                guard let self, pendingPasteRequest?.token == token else { return }
+                notificationCoordinator.dismissCopiedFallback()
+                presentAccessibilityAssist { [weak self] in
+                    self?.pastePermissionStateDidRefresh(requestToken: token)
+                }
             }
-            recordStatus(
-                .failed,
-                title: "status.clipboardPastePermission.title",
-                detail: L10n.string("status.clipboardPastePermission.copiedDetail")
-            )
-            notificationCoordinator.present(
-                level: .warning,
-                titleKey: "status.clipboardPastePermission.title",
-                detail: L10n.string("status.clipboardPastePermission.copiedDetail"),
-                deduplicationKey: "clipboard.paste.permission"
-            )
         case .targetApplicationNotFrontmost:
             recordCopiedFallback(.targetApplicationNotFrontmost)
         case .targetApplicationUnavailable:
@@ -687,12 +681,6 @@ extension ClipboardFeatureCoordinator {
                 .failed,
                 title: "status.clipboardPastePermission.title",
                 detail: L10n.string("status.clipboardPastePermission.detail")
-            )
-            notificationCoordinator.present(
-                level: .warning,
-                titleKey: "status.clipboardPastePermission.title",
-                detail: L10n.string("status.clipboardPastePermission.detail"),
-                deduplicationKey: "clipboard.paste.permission"
             )
         case .recordNotRestorable:
             recordPasteFailure(

@@ -10,6 +10,7 @@ final class AirPlayMonitor: ObservableObject {
     private var wakeDeadline: ContinuousClock.Instant?
     var action: Task<Void, Never>?
     var disconnecting: UUID?
+    var mirrorConsent: AirPlayMirrorConsent?
     var savedLayout: (sessionID: UUID, route: AirPlayModeRoute)?
     @Published var modePending: AirPlayModeRequest?
     @Published var pending: UUID?
@@ -58,6 +59,7 @@ final class AirPlayMonitor: ObservableObject {
 
     func willSleep() {
         guard !sleeping else { return }
+        mirrorConsent = nil
         unobserved.removeAll()
         let receiving = model?.incomingDisplay != nil
         model?.invalidateEnvironment(sleep: true)
@@ -93,6 +95,7 @@ final class AirPlayMonitor: ObservableObject {
 
     func networkChanged(_ new: String?) {
         guard network != new else { return }
+        mirrorConsent = nil
         if let ticket { record(.recoveryStopped, id: ticket.entryID) }
         ticket = nil
         cancelAction()
@@ -112,6 +115,7 @@ final class AirPlayMonitor: ObservableObject {
     }
 
     func targetsChanged() {
+        invalidateChangedMirrorConsent()
         ticket = nil
         cancelAction(log: false)
         suppressed.formIntersection(entries.map(\.id))
@@ -253,6 +257,7 @@ final class AirPlayMonitor: ObservableObject {
         let oldID = standaloneSession?.id
         standaloneSession = AirPlaySession.resolve(previous: standaloneSession, display: standalone,
                                                    binding: standalone?.id, now: now)
+        invalidateChangedMirrorConsent()
         if let oldID, standaloneSession?.id != oldID { feedback[oldID] = nil }
         if let savedLayout, standaloneSession?.id != savedLayout.sessionID,
            !next.values.contains(where: { $0.id == savedLayout.sessionID }) {

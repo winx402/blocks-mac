@@ -1,6 +1,8 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "status.clipboard.enableAutoPaste": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Set Up Automatic Paste"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "设置自动粘贴"}}, "ja": {"stringUnit": {"state": "translated", "value": "自動貼り付けを設定"}}}},
+    "status.clipboard.copiedManualPaste": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Copied. Press ⌘V to paste."}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "已复制，按 ⌘V 粘贴"}}, "ja": {"stringUnit": {"state": "translated", "value": "コピーしました。⌘V で貼り付けます。"}}}},
     "startup.previousData.unavailable" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"无法访问原有数据或偏好设置"}},"en":{"stringUnit":{"state":"translated","value":"Previous data or settings are unavailable"}},"ja":{"stringUnit":{"state":"translated","value":"以前のデータまたは設定にアクセスできません"}}}},
     "startup.previousData.retry" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请检查旧版积木工具的容器访问权限和偏好设置文件，然后重新打开应用。"}},"en":{"stringUnit":{"state":"translated","value":"Check access to the previous Blocks container and its preferences file, then reopen Blocks."}},"ja":{"stringUnit":{"state":"translated","value":"以前の Blocks のコンテナへのアクセス権と設定ファイルを確認してから、アプリを開き直してください。"}}}},
     "clipboard.detail.technicalDetails": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"技术详情"}},"en":{"stringUnit":{"state":"translated","value":"Technical Details"}},"ja":{"stringUnit":{"state":"translated","value":"技術情報"}}}},
@@ -13472,28 +13474,7 @@
         }
       }
     },
-    "settings.openAITestConnectionRun": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test connection"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接続をテスト"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "测试连接"
-          }
-        }
-      }
-    },
+    "settings.openAITestConnectionRun": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Send Test"}}, "ja": {"stringUnit": {"state": "translated", "value": "テスト送信"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "发送测试"}}}},
     "settings.openAITestConnectionUnavailable": {
       "localizations": {
         "en": {

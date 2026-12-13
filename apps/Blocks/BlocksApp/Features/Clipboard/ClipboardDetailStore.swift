@@ -130,6 +130,7 @@ final class ClipboardDetailStore: ObservableObject {
     }
 
     func requestOpen(recordID: String) {
+        if isDirty, readModel?.recordID == recordID { return }
         requestNavigation(.open(recordID: recordID))
     }
 

@@ -215,7 +215,6 @@ final class ScreenshotStore: ObservableObject {
     private let finalOutputCoordinator: ScreenshotFinalOutputCoordinator
     private let outputSerializationGate: ScreenshotOutputSerialGate
     private let notificationPresenter: (any BlocksNotificationPanelPresenting)?
-    private let editingContextFailureDecision: @MainActor () async -> Bool
     private let applicationContextSuspender: @MainActor () -> ScreenshotApplicationContextRestorer
     /// Test seam immediately before the output-file sink's admission point.
     /// It must not influence production behavior, where this is `nil`.
@@ -238,6 +237,7 @@ final class ScreenshotStore: ObservableObject {
     private var activeEditorCompletionGeneration: UUID?
     private var activeEditorScrollingSessionID: String?
     private var activeOutputFileWriteAdmission: ScreenshotOutputFileWriteAdmission?
+    private var retakeOffer: UUID?
     private var runtimeGeneration = UUID()
     /// This is deliberately distinct from `runtimeGeneration`: Action Broker
     /// cancellation must invalidate only the matching request, without
@@ -259,7 +259,6 @@ final class ScreenshotStore: ObservableObject {
         ocrService: LocalVisionOCRService? = nil,
         notificationPresenter: (any BlocksNotificationPanelPresenting)? = nil,
         featureEnabled: @escaping () -> Bool = { true },
-        editingContextFailureDecision: (@MainActor () async -> Bool)? = nil,
         applicationContextSuspender: (@MainActor () -> ScreenshotApplicationContextRestorer)? = nil,
         screenshotHistoryCommitAdmissionFactory: @escaping @Sendable () -> ScreenshotHistoryCommitAdmission = {
             ScreenshotHistoryCommitAdmission()
@@ -293,8 +292,6 @@ final class ScreenshotStore: ObservableObject {
             screenshotHistoryCommitAdmissionFactory: screenshotHistoryCommitAdmissionFactory
         )
         self.notificationPresenter = notificationPresenter
-        self.editingContextFailureDecision = editingContextFailureDecision
-            ?? Self.presentEditingContextFailureAlert
         self.applicationContextSuspender = applicationContextSuspender
             ?? Self.suspendApplicationContextForCapture
         self.beforeOutputFileWriteAdmissionForTesting = beforeOutputFileWriteAdmissionForTesting
@@ -466,6 +463,7 @@ final class ScreenshotStore: ObservableObject {
         }
         let sessionID = UUID()
         guard sessionGate.begin(owner: sessionID) else { return .busy }
+        retakeOffer = nil
         defer { sessionGate.end(owner: sessionID) }
         guard await prepareForNewCapture() else {
             guard isRuntimeCurrent(runtimeGeneration) else { return .cancelled }
@@ -759,17 +757,21 @@ final class ScreenshotStore: ObservableObject {
             return .failed
         } catch ScreenshotCaptureError.editingContextUnavailable {
             guard isRuntimeCurrent(runtimeGeneration) else { return .cancelled }
+            applicationContext.restoreOnce()
+            retakeOffer = sessionID
+            let action = BlocksNotificationAction(title: L10n.string("screenshot.result.retake")) { [weak self] in
+                guard let self, retakeOffer == sessionID, isRuntimeCurrent(runtimeGeneration) else { return }
+                retakeOffer = nil
+                notificationPresenter?.dismiss()
+                retakeHandler(false)
+            }
             recordScreenshotFailure(
                 title: L10n.string("status.editingContextUnavailable.title"),
                 detail: L10n.string("status.editingContextUnavailable.detail"),
                 deduplicationKey: "screenshot.capture.editing-context",
+                action: action,
                 isCurrent: { self.isRuntimeCurrent(runtimeGeneration) }
             )
-            applicationContext.restoreOnce()
-            if await editingContextFailureDecision() {
-                guard isRuntimeCurrent(runtimeGeneration) else { return .cancelled }
-                retakeHandler(false)
-            }
             return .failed
         } catch ScreenshotCaptureError.screenRecordingPermissionMissing {
             guard isRuntimeCurrent(runtimeGeneration) else { return .cancelled }
@@ -931,23 +933,6 @@ final class ScreenshotStore: ObservableObject {
             sessionID: input.sessionID,
             cancelled: result.accepted
         )
-    }
-
-    private static func presentEditingContextFailureAlert() async -> Bool {
-        let alert = NSAlert()
-        alert.messageText = L10n.string("status.editingContextUnavailable.title")
-        alert.informativeText = L10n.string("status.editingContextUnavailable.detail")
-        alert.addButton(withTitle: L10n.string("screenshot.result.retake"))
-        alert.addButton(withTitle: L10n.string("common.cancel"))
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.level == .normal }) else {
-            return false
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        return await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for: window) { response in
-                continuation.resume(returning: response == .alertFirstButtonReturn)
-            }
-        }
     }
 
     func executeAction(
@@ -1390,6 +1375,7 @@ final class ScreenshotStore: ObservableObject {
         detail: String,
         deduplicationKey: String,
         sourceRect: CGRect? = nil,
+        action: BlocksNotificationAction? = nil,
         isCurrent: @escaping @MainActor () -> Bool = { true }
     ) {
         guard isCurrent() else { return }
@@ -1405,7 +1391,9 @@ final class ScreenshotStore: ObservableObject {
                 level: .error,
                 title: title,
                 detail: detail,
-                deduplicationKey: deduplicationKey
+                dismissPolicy: action == nil ? nil : .automatic(after: 10),
+                deduplicationKey: deduplicationKey,
+                action: action
             ),
             on: notificationScreen(for: sourceRect),
             avoiding: []

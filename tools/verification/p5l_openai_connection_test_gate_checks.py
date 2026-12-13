@@ -273,7 +273,7 @@ def main() -> int:
     required_keys = [
         "settings.openAITestConnectionGate",
         "settings.openAITestConnectionGateNote",
-        "settings.openAITestConnectionConfirmExternalTransfer",
+        "settings.providerOneTimeTest.detail",
         "settings.openAITestConnectionRun",
         "settings.openAITestConnectionUnavailable",
         "settings.openAITestConnectionLastResult",

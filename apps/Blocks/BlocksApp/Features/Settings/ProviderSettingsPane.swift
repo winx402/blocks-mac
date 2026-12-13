@@ -25,7 +25,6 @@ struct ProviderSettingsPane: View {
     @FocusState private var focusedDetailsField: ProviderDetailsFocusField?
     @State private var secretCandidate = ""
     @State private var providerUserSecretStoreConfirmed = false
-    @State private var confirmedConnectionTestAuthorization: ProviderOneTimeConnectionTestAuthorization?
     @State private var externalTransferGranted = false
     @State private var credentialSaveFailureAlias: String?
     @State private var externalTransferFeedback: SettingsFeedbackDescriptor?
@@ -139,15 +138,13 @@ struct ProviderSettingsPane: View {
 
     private var canRunOpenAITestConnection: Bool {
         openAITestConnectionReady
-            && confirmedConnectionTestAuthorization != nil
             && !isRunningConnectionTest
             && !isRunningUserSecretGate
     }
 
     private var testAvailabilityHint: String? {
         guard openAITestConnectionReady else { return L10n.string("settings.openAITestConnectionUnavailable") }
-        guard connectionFeedback == nil else { return nil }
-        return L10n.string("settings.providerAwaitingTest")
+        return L10n.format("settings.providerOneTimeTest.detail", connectionDestination)
     }
 
     private var connectionConfigurationFingerprint: ProviderConnectionConfigurationFingerprint {
@@ -362,38 +359,14 @@ struct ProviderSettingsPane: View {
         }
 
         SettingsSection(title: L10n.string("settings.providerConnection")) {
-            SettingsFormRow(
-                title: L10n.string("settings.openAITestConnectionConfirmExternalTransfer"),
-                detail: openAITestConnectionReady
-                    ? L10n.format("settings.providerOneTimeTest.detail", connectionDestination)
-                    : nil
-            ) {
-                SettingsCheckbox(
-                    L10n.string("settings.openAITestConnectionConfirmExternalTransfer"),
-                    isOn: Binding(
-                        get: { confirmedConnectionTestAuthorization != nil },
-                        set: { confirmed in
-                            confirmedConnectionTestAuthorization = confirmed
-                                ? ProviderOneTimeConnectionTestAuthorization()
-                                : nil
-                        }
-                    )
-                )
-                .labelsHidden()
-            }
-            .disabled(!openAITestConnectionReady || isRunningConnectionTest || isRunningUserSecretGate)
-
-            SettingsRowDivider()
-
             SettingsActionRow(
                 title: L10n.string("settings.providerTestRequest"),
                 detail: testAvailabilityHint
             ) {
                 Button {
                     guard canRunOpenAITestConnection,
-                          let authorization = confirmedConnectionTestAuthorization else { return }
-                    confirmedConnectionTestAuthorization = nil
-                    guard authorization.isCurrent() else { return }
+                          let authorization = ProviderOneTimeConnectionTestAuthorization(),
+                          authorization.isCurrent() else { return }
                     let fingerprint = connectionConfigurationFingerprint
                     let testID = UUID()
                     connectionTestTask?.cancel()
@@ -619,7 +592,6 @@ struct ProviderSettingsPane: View {
         connectionTestTask = nil
         activeConnectionTestID = nil
         isRunningConnectionTest = false
-        confirmedConnectionTestAuthorization = nil
         providerStore.deactivateOpenAIConnectionConfiguration()
     }
 

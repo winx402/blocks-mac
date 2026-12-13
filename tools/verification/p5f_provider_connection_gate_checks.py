@@ -908,7 +908,7 @@ def main() -> int:
 
     required_keys = [
         "settings.providerConnection",
-        "settings.openAITestConnectionConfirmExternalTransfer",
+        "settings.providerOneTimeTest.detail",
         "settings.openAITestConnectionRun",
         "settings.providerConnectionTesting.title",
         "settings.providerConnectionSucceeded.title",

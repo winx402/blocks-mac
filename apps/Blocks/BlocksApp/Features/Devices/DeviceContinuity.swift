@@ -7,6 +7,7 @@ import OSLog
 struct ControlSnapshot: Equatable, Sendable {
     let peers: Set<String>
     let observedAt: Date
+    var confirmedLocalHost: String? = nil
 
     static func parse(_ message: String, at date: Date) -> Self? {
         let prefix = "Connected Devices IDS: ["
@@ -34,9 +35,16 @@ private extension UInt8 {
 actor ControlObserver {
     private var last: (pid: pid_t, read: Date, value: ControlSnapshot?)?
     private var boundary = Date.distantPast
+    private var resolution: (peer: String, endpoint: ControlEndpoint, time: Date, host: String?)?
+
+    private func resolved(_ name: String?, peer: String, endpoint: ControlEndpoint, at time: Date) {
+        guard resolution?.time == time, resolution?.peer == peer, resolution?.endpoint == endpoint else { return }
+        resolution?.host = name
+    }
 
     func reset(at date: Date) {
         boundary = date
+        resolution = nil
         last = nil
     }
 
@@ -47,11 +55,11 @@ actor ControlObserver {
         return Date(timeIntervalSince1970: Double(info.pbi_start_tvsec))
     }
 
-    func sample() -> (ControlSnapshot?, Set<SocketObservation>) {
-        (read(), SocketObservation.incoming() ?? [])
+    func sample(known: Set<String> = []) -> (ControlSnapshot?, Set<SocketObservation>) {
+        (read(known: known), SocketObservation.incoming() ?? [])
     }
 
-    func read() -> ControlSnapshot? {
+    func read(known: Set<String> = []) -> ControlSnapshot? {
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.universalcontrol")
             .first(where: { $0.executableURL?.path == "/System/Library/CoreServices/UniversalControl.app/Contents/MacOS/UniversalControl" }),
               let launched = app.launchDate ?? Self.started(app.processIdentifier), !app.isTerminated else {
@@ -62,6 +70,7 @@ actor ControlObserver {
         let pid = app.processIdentifier
         guard let sockets = SocketObservation.established(pid: pid) else { last = nil; return nil }
         guard !sockets.isEmpty else {
+            resolution = nil
             last = nil
             return .init(peers: [], observedAt: now)
         }
@@ -85,7 +94,22 @@ actor ControlObserver {
             last = (pid, now, value)
             guard let value, !value.peers.isEmpty else { return value }
             guard let live = SocketObservation.established(pid: pid), !live.isEmpty else { return nil }
-            return value
+            guard value.peers.count == 1, let peer = value.peers.first, !known.contains(peer),
+                  let endpoint = live.first?.controlEndpoint, live.allSatisfy({ $0.controlEndpoint == endpoint })
+            else { resolution = nil; return value }
+            if resolution?.peer != peer || resolution?.endpoint != endpoint ||
+                now.timeIntervalSince(resolution?.time ?? .distantPast) >= 30 {
+                // Reverse lookups can take seconds. Publish the live session now,
+                // then consume the result only on a matching future sample.
+                resolution = (peer, endpoint, now, nil)
+                Task.detached(priority: .utility) { [weak self] in
+                    let name = endpoint.localHost()
+                    await self?.resolved(name, peer: peer, endpoint: endpoint, at: now)
+                }
+            }
+            var resolved = value
+            resolved.confirmedLocalHost = resolution?.host
+            return resolved
         } catch {
             last = nil
             return nil
@@ -112,7 +136,31 @@ extension DeviceProfile {
 }
 
 extension DeviceManagementModel {
+    /// mDNS can identify an active link, but cannot authorize a device or
+    /// replace a saved binding. Never persist a guess from a name or address.
+    var inferredControlOwner: UUID? {
+        guard singleUnassignedPeer != nil, let host = controlSnapshot?.confirmedLocalHost else { return nil }
+        let matching = entries.filter {
+            guard let address = $0.observation.host else { return false }
+            return address.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) == host
+        }
+        let owners = Set(matching.map(\.deviceID))
+        guard owners.count == 1, let id = owners.first,
+              let profile = profiles.first(where: { $0.id == id }),
+              profile.controlPeer == nil, profile.controlAutoLinkDisabled != true,
+              matching.contains(where: { $0.observation.source.hasPrefix("bonjour:") }),
+              !pendingReviews.contains(where: { !Set($0.candidateEntryIDs).isDisjoint(with: matching.map(\.id)) })
+        else { return nil }
+        return id
+    }
+
+    var hasUnidentifiedControl: Bool {
+        guard let snapshot = controlSnapshot, inferredControlOwner == nil else { return false }
+        return !snapshot.peers.subtracting(profiles.compactMap(\.controlPeer)).isEmpty
+    }
+
     func linkedControl(_ profile: DeviceProfile) -> Bool {
+        if inferredControlOwner == profile.id { return true }
         guard let peer = profile.controlPeer, controlSnapshot?.peers.contains(peer) == true else { return false }
         return profiles.filter { $0.controlPeer == peer }.map(\.id) == [profile.id]
     }
@@ -122,5 +170,58 @@ extension DeviceManagementModel {
         guard let peers = controlSnapshot?.peers, peers.count == 1, let peer = peers.first,
               !profiles.contains(where: { $0.controlPeer == peer }) else { return nil }
         return peer
+    }
+}
+
+/// Resolve only the single, already established link-local peer. No network
+/// sweep. Require a matching forward record on the same interface.
+struct ControlEndpoint: Hashable, Sendable {
+    let bytes: Data
+    let scope: UInt32
+
+    init?(_ info: in_sockinfo) {
+        guard info.insi_vflag & 2 != 0 else { return nil }
+        var raw = info.insi_faddr.ina_6
+        var data = withUnsafeBytes(of: &raw) { Data($0) }
+        guard data[0] == 0xfe, data[1] & 0xc0 == 0x80 else { return nil }
+        let embedded = UInt32(data[2]) << 8 | UInt32(data[3])
+        data[2] = 0
+        data[3] = 0
+        bytes = data
+        scope = embedded != 0 ? embedded : UInt32(info.insi_v6.in6_ifindex)
+        guard scope != 0 else { return nil }
+    }
+
+    func localHost() -> String? {
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_scope_id = scope
+        _ = withUnsafeMutableBytes(of: &address.sin6_addr) { bytes.copyBytes(to: $0) }
+        var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getnameinfo($0, socklen_t(MemoryLayout<sockaddr_in6>.size), &host, socklen_t(NI_MAXHOST), nil, 0, NI_NAMEREQD)
+            }
+        }
+        guard result == 0 else { return nil }
+        let name = String(cString: host).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard name.hasSuffix(".local"), name.count > 6 else { return nil }
+        var hints = addrinfo()
+        hints.ai_family = AF_INET6
+        hints.ai_socktype = SOCK_STREAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(name + ".", nil, &hints, &list) == 0 else { return nil }
+        defer { freeaddrinfo(list) }
+        var item = list
+        while let current = item?.pointee {
+            defer { item = current.ai_next }
+            guard current.ai_addrlen == MemoryLayout<sockaddr_in6>.size, let raw = current.ai_addr else { continue }
+            var remote = raw.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+            if remote.sin6_scope_id == scope && withUnsafeBytes(of: &remote.sin6_addr, { Data($0) }) == bytes {
+                return name
+            }
+        }
+        return nil
     }
 }

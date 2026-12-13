@@ -1,4 +1,5 @@
 import Combine
+import BlocksCore
 import Foundation
 import Network
 import AppKit
@@ -121,6 +122,16 @@ final class DeviceManagementModel: ObservableObject {
     }
 
     private var visibilityID = UUID()
+    private let sessionStorage: StorageEnvironment?
+    @Published private(set) var terminalSessions: [DeviceSSHSession] = []
+
+    func watchTerminalSessions() async {
+        guard let sessionStorage else { return }
+        for await found in DeviceSSHSession.changes(in: sessionStorage) {
+            guard !Task.isCancelled else { return }
+            if terminalSessions != found { terminalSessions = found }
+        }
+    }
 
     func setLink(_ value: LinkOptions?, method: LinkMethod, profileID: UUID) throws {
         try mutate { try $0.setLinkOptions(value, method: method, profileID: profileID) }
@@ -165,7 +176,7 @@ final class DeviceManagementModel: ObservableObject {
         let mounts = await LinkDestination.mountedSources()
         guard !Task.isCancelled, id == sampleID else { return }
         applyMounts(mounts?.sources, complete: mounts?.complete == true)
-        let (snapshot, sockets) = await controlReader.sample()
+        let (snapshot, sockets) = await controlReader.sample(known: Set(profiles.compactMap(\.controlPeer)))
         guard !Task.isCancelled, id == sampleID else { return }
         applyInteractions(snapshot, sockets: sockets)
     }
@@ -190,7 +201,9 @@ final class DeviceManagementModel: ObservableObject {
             do { try mutate { try $0.recordControl(snapshot) } }
             catch { storageError = error.localizedDescription }
         }
-        if snapshot?.peers != controlSnapshot?.peers { controlSnapshot = snapshot }
+        if snapshot?.peers != controlSnapshot?.peers || snapshot?.confirmedLocalHost != controlSnapshot?.confirmedLocalHost {
+            controlSnapshot = snapshot
+        }
         if sockets != incomingSockets { incomingSockets = sockets }
         if let current = incomingDisplay, !sockets.contains(current.token) {
             incomingDisplay = nil
@@ -243,7 +256,7 @@ final class DeviceManagementModel: ObservableObject {
         guard let profile = profiles.first(where: { $0.id == id }),
               peer == nil || (peer == singleUnassignedPeer && profile.controlPeer == nil)
         else { throw DeviceDirectoryError.staleConfirmation }
-        try mutate { try $0.setContinuity(id, peer: peer, handoff: profile.handoffSupported) }
+        try mutate { try $0.setContinuity(id, peer: peer, handoff: profile.handoffSupported, explicitLinkChange: true) }
     }
 
     func setHandoff(_ enabled: Bool, for id: UUID) throws {
@@ -364,6 +377,8 @@ final class DeviceManagementModel: ObservableObject {
          waitForReachabilityInterval: @escaping (ContinuousClock.Instant) async throws -> Void = {
              try await ContinuousClock().sleep(until: $0, tolerance: .seconds(2))
          }) {
+        sessionStorage = fileURL.map { StorageEnvironment(rootDirectory: $0.deletingLastPathComponent()) }
+            ?? (try? StorageEnvironment.appSupport())
         self.scan = scan
         self.probeAddress = probeAddress
         self.probeEntry = probeEntry
@@ -392,6 +407,12 @@ final class DeviceManagementModel: ObservableObject {
         let evidence = reachabilityEvidence[entry.id]
         let related = sessions.values.filter { $0.entryID == entry.id }
         var session = related.max { ($0.connectedAt ?? .distantPast) < ($1.connectedAt ?? .distantPast) }
+        if !sleeping, current.observation.kind == .ssh,
+           let live = terminalSessions.last(where: { $0.entry == current.id && $0.device == current.deviceID }) {
+            var observed = DeviceConnectionSession(id: live.id, entryID: current.id)
+            observed.connected(at: live.connectedAt)
+            session = observed
+        }
         if current.observation.kind == .airplay, let live = airPlay.sessions[current.id] {
             var observed = DeviceConnectionSession(id: live.id, entryID: current.id)
             observed.connected(at: live.observedAt)

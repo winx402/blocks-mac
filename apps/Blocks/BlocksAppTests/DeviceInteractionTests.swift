@@ -154,3 +154,26 @@ extension DeviceInteractionTests {
         XCTAssertNotEqual(model.deviceStatus(for: [entry]).kind, .connected)
     }
 }
+
+extension DeviceInteractionTests {
+    func testLiveControlHostMatchIsTemporaryAndNeverOverridesUnlink() async throws {
+        let (model, entry, _) = try fixture()
+        let live = ControlSnapshot(peers: ["peer"], observedAt: .now, confirmedLocalHost: "studio.local")
+        model.applyInteractions(live, sockets: [])
+        XCTAssertEqual(model.inferredControlOwner, entry.deviceID)
+        XCTAssertNil(model.profiles[0].controlPeer)
+        XCTAssertEqual(model.activities(for: model.profiles[0]), [.control])
+        XCTAssertFalse(model.hasUnidentifiedControl)
+        model.applyInteractions(.init(peers: ["peer", "other"], observedAt: .now, confirmedLocalHost: "studio.local"), sockets: [])
+        XCTAssertNil(model.inferredControlOwner)
+        XCTAssertTrue(model.hasUnidentifiedControl)
+        model.applyInteractions(live, sockets: [])
+        try model.setControlPeer(nil, for: entry.deviceID)
+        XCTAssertNil(model.inferredControlOwner)
+        XCTAssertFalse(model.linkedControl(model.profiles[0]))
+        try model.setControlPeer("peer", for: entry.deviceID)
+        XCTAssertTrue(model.linkedControl(model.profiles[0]))
+        model.applyInteractions(nil, sockets: [])
+        XCTAssertFalse(model.linkedControl(model.profiles[0]))
+    }
+}

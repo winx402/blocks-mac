@@ -170,7 +170,7 @@ struct DeviceDetailsSheet: View {
                     if let featureError { Text(featureError).foregroundStyle(.red) }
                 }.padding(16).blocksSurface(.section)
                 FeatureRow(icon: "keyboard", tint: .purple, title: LinkCopy.text("control"),
-                           value: LinkCopy.text(profile.controlPeer == nil ? "control.unbound" : "control.bound")) {
+                           value: LinkCopy.text(model.linkedControl(profile) ? "control.sharing" : profile.controlPeer == nil ? "control.unbound" : "control.bound")) {
                     showPage(.control, from: .menu)
                 }.blocksSurface(.section)
             }
@@ -691,7 +691,11 @@ private struct DeviceConnectionRow: View {
                 if observation.kind == .airplay {
                     AirPlayDetails(model: model, monitor: model.airPlay, entry: entry)
                 } else {
+                        if entry.validSSHLogin != nil && identityReviews.isEmpty {
+                            DeviceTerminalButton(entry: entry)
+                        }
                         fact("devices.status.session", value: L10n.string(sessionKey))
+                        Text(L10n.string("devices.ssh.sessionScope")).font(.caption).foregroundStyle(.secondary)
                         fact("devices.login.verification", value: L10n.string(verificationKey))
                         if let login = entry.sshLogin {
                             if let alias = login.alias { fact("devices.config.host", value: alias) }
@@ -767,7 +771,7 @@ private struct DeviceConnectionRow: View {
         switch status.session {
         case .connected: "devices.status.connected"
         case .connecting: "devices.status.connecting"
-        case .disconnected: observation.kind == .ssh ? "devices.status.unknown" : "devices.status.disconnected"
+        case .disconnected: "devices.status.disconnected"
         }
     }
 

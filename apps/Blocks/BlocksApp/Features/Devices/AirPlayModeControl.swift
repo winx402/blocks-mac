@@ -89,6 +89,25 @@ struct AirPlayModeRequest: Equatable, Sendable {
     }
 }
 
+/// In-memory only. Geometry and mode change during a round trip, identity must not.
+struct AirPlayMirrorConsent: Equatable {
+    let session: UUID
+    let owner: UUID?
+    let entry: UUID
+    let main: UUID
+    let target: UUID
+    let name: String
+
+    init(_ request: AirPlayModeRequest) {
+        session = request.sessionID
+        owner = request.owner
+        entry = request.entryID
+        main = request.route.main.uuid
+        target = request.route.target.uuid
+        name = request.name
+    }
+}
+
 enum AirPlayModeError: Error {
     case changed, rejected, unconfirmed
 
@@ -158,6 +177,32 @@ extension AirPlayMonitor {
               let display = eligibleDisplay(entry: entry, route: route) else { return nil }
         return AirPlayModeRequest(sessionID: session.id, entryID: entry?.id ?? session.id, owner: entry?.deviceID,
                                   name: display.name, route: route, destination: destination)
+    }
+
+    func needsMirrorConfirmation(_ request: AirPlayModeRequest) -> Bool {
+        request.destination == .mirror && mirrorConsent != AirPlayMirrorConsent(request)
+    }
+
+    func approveMirror(_ request: AirPlayModeRequest, entry: DeviceServiceEntry?, remember: Bool) {
+        guard request.destination == .mirror, modeRequest(for: entry, destination: .mirror) == request else {
+            mirrorConsent = nil
+            return
+        }
+        mirrorConsent = remember ? AirPlayMirrorConsent(request) : nil
+        perform(.changeMode(request), for: entry)
+    }
+
+    func invalidateChangedMirrorConsent() {
+        guard let consent = mirrorConsent else { return }
+        let entry = entries.first { $0.id == consent.entry }
+        guard let live = modeSession(entry), live.id == consent.session, live.mode != .unknown,
+              entry?.deviceID == consent.owner, live.displayID == consent.target,
+              let display = modeDisplay(entry, in: displays), display.name == consent.name, display.markedAirPlay,
+              let route = driver.modeRoute(consent.target), route.main.uuid == consent.main,
+              route.target.uuid == consent.target, route.mode == live.mode else {
+            mirrorConsent = nil
+            return
+        }
     }
 
     private func eligibleDisplay(entry: DeviceServiceEntry?, route: AirPlayModeRoute) -> AirPlayDisplay? {

@@ -28,7 +28,7 @@ struct AppUpdatePreparationFailure: Equatable {
     let reason: Reason
     var shouldDeferSilently: Bool {
         switch reason {
-        case .helperNotPaired, .helperKeyUnavailable, .helperUnavailable, .helperBusy: true
+        case .helperNotPaired, .helperKeyUnavailable, .helperUnavailable, .helperBusy, .busy, .brokerBusy: true
         default: false
         }
     }
@@ -92,7 +92,6 @@ struct AppUpdatePreparationFailure: Equatable {
 }
 
 enum AppUpdatePreparationPresentation: Equatable {
-    case preparing
     case failed(AppUpdatePreparationFailure)
 }
 
@@ -103,43 +102,23 @@ protocol AppUpdatePreparationPresenting: AnyObject {
     func dismiss()
 }
 
-/// Sparkle has already consumed its Install button by this stage. This small
-/// app-owned window replaces that inert window, not Sparkle's update engine.
-/// No modal run loop: preparation/recovery and normal app interaction continue.
+/// Only failures requiring user action have their own window. Progress stays in Settings.
 @MainActor
 final class AppUpdatePreparationWindow: NSObject, AppUpdatePreparationPresenting, NSWindowDelegate {
     private var window: NSWindow?
     private var heading: NSTextField?
     private var detail: NSTextField?
-    private var progress: NSProgressIndicator?
-    private var retryButton: NSButton?
-    private var laterButton: NSButton?
     private var retryAction: (() -> Void)?
     private var laterAction: (() -> Void)?
-    private var canDefer = false
 
     func show(_ state: AppUpdatePreparationPresentation,
               retry: @escaping () -> Void, later: @escaping () -> Void) {
         if window == nil { makeWindow() }
         retryAction = retry
         laterAction = later
-        switch state {
-        case .preparing:
-            canDefer = false
-            heading?.stringValue = L10n.string("updates.preparation.title")
-            detail?.stringValue = L10n.string("updates.status.waiting")
-            progress?.isHidden = false
-            progress?.startAnimation(nil)
-        case let .failed(failure):
-            canDefer = true
-            heading?.stringValue = L10n.string("updates.preparation.paused")
-            detail?.stringValue = failure.message
-            progress?.stopAnimation(nil)
-            progress?.isHidden = true
-        }
-        retryButton?.isEnabled = canDefer
-        laterButton?.isEnabled = canDefer
-        window?.standardWindowButton(.closeButton)?.isEnabled = canDefer
+        guard case let .failed(failure) = state else { return }
+        heading?.stringValue = L10n.string("updates.preparation.paused")
+        detail?.stringValue = failure.message
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -151,7 +130,6 @@ final class AppUpdatePreparationWindow: NSObject, AppUpdatePreparationPresenting
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard canDefer else { return false }
         laterAction?()
         return false
     }
@@ -172,16 +150,13 @@ final class AppUpdatePreparationWindow: NSObject, AppUpdatePreparationPresenting
         let detail = NSTextField(wrappingLabelWithString: "")
         detail.font = .systemFont(ofSize: 13)
         detail.setAccessibilityIdentifier("updates.preparation.detail")
-        let progress = NSProgressIndicator()
-        progress.style = .spinning
-        progress.controlSize = .small
         let later = NSButton(title: L10n.string("updates.preparation.later"), target: self, action: #selector(later))
         later.setAccessibilityIdentifier("updates.preparation.later")
         let retry = NSButton(title: L10n.string("updates.preparation.retry"), target: self, action: #selector(retry))
         retry.keyEquivalent = "\r"
         retry.setAccessibilityIdentifier("updates.preparation.retry")
         let spacer = NSView()
-        let actions = NSStackView(views: [progress, spacer, later, retry])
+        let actions = NSStackView(views: [spacer, later, retry])
         actions.orientation = .horizontal
         actions.spacing = 10
         let content = NSStackView(views: [heading, detail, actions])
@@ -205,8 +180,5 @@ final class AppUpdatePreparationWindow: NSObject, AppUpdatePreparationPresenting
         self.window = window
         self.heading = heading
         self.detail = detail
-        self.progress = progress
-        retryButton = retry
-        laterButton = later
     }
 }

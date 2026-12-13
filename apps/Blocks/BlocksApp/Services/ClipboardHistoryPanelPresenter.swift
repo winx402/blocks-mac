@@ -721,7 +721,11 @@ final class ClipboardHistoryPanelPresenter: NSObject, NSWindowDelegate {
 
     private func openSettingsFromPanel(_ openSettings: @escaping () -> Void) {
         if pinState.isPinned {
-            requestDirtyAction(after: openSettings)
+            openSettings()
+        } else if detailStore?.isDirty == true {
+            // The store belongs to ClipboardStore and survives the panel. Close
+            // only its presentation, leaving the draft available on return.
+            closePanel(animated: true, afterClose: openSettings)
         } else {
             requestClosePanel(afterClose: openSettings)
         }

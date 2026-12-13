@@ -381,6 +381,23 @@ extension AirPlaySessionTests {
         XCTAssertEqual(occupied.extensionOrigin(previous: previous), CGPoint(x: 1920, y: 0))
     }
 
+    func testMirrorConsentIsOptInAndInvalidatedBySourceOrSessionChanges() throws {
+        let (model, _) = try modeFixture()
+        let monitor = model.airPlay
+        let entry = model.entries[0]
+        let request = try XCTUnwrap(monitor.modeRequest(for: entry, destination: .mirror))
+        XCTAssertTrue(monitor.needsMirrorConfirmation(request))
+        monitor.mirrorConsent = AirPlayMirrorConsent(request)
+        XCTAssertFalse(monitor.needsMirrorConfirmation(request))
+        let changed = try modeRoute(.extended, source: UUID())
+        monitor.driver.modeRoute = { _ in changed }
+        monitor.accept([extendedDisplay], now: .now)
+        XCTAssertTrue(monitor.needsMirrorConfirmation(request))
+        monitor.mirrorConsent = AirPlayMirrorConsent(request)
+        monitor.accept([], now: .now)
+        XCTAssertNil(monitor.mirrorConsent)
+    }
+
     func testModeRoundTripRequiresNoAXAndKeepsSessionAndHistory() async throws {
         let (model, url) = try modeFixture()
         let monitor = model.airPlay
@@ -403,7 +420,11 @@ extension AirPlaySessionTests {
         }
         for mode in [AirPlayMode.mirror, .extended] {
             let request = try XCTUnwrap(monitor.modeRequest(for: model.entries[0], destination: mode))
-            monitor.perform(.changeMode(request), for: model.entries[0])
+            if mode == .mirror {
+                monitor.approveMirror(request, entry: model.entries[0], remember: true)
+            } else {
+                monitor.perform(.changeMode(request), for: model.entries[0])
+            }
             monitor.perform(.changeMode(request), for: model.entries[0])
             XCTAssertNil(monitor.modeRequest(for: model.entries[0], destination: mode))
             await monitor.action?.value
@@ -415,6 +436,8 @@ extension AirPlaySessionTests {
             XCTAssertNil(monitor.modePending)
         }
         XCTAssertEqual(applied, [.mirror, .extended])
+        let next = try XCTUnwrap(monitor.modeRequest(for: model.entries[0], destination: .mirror))
+        XCTAssertFalse(monitor.needsMirrorConfirmation(next))
         let history = try XCTUnwrap(DeviceDirectory(fileURL: url).entries.first?.airPlay?.events)
         XCTAssertEqual(history.suffix(4).map(\.kind), [.modeRequested, .modeChanged, .modeRequested, .modeChanged])
         XCTAssertEqual(history.suffix(4).map(\.mode), [.mirror, .mirror, .extended, .extended])

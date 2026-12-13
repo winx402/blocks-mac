@@ -133,6 +133,7 @@ private struct PrivacySettingsPaneContent: View {
             set: { _ in }
         )) { command in
             PrivacyDuplicatePolicyConfirmation(store: store, command: command)
+                .allowsQuitWhenIdle()
                 .interactiveDismissDisabled()
                 .onDisappear { store.cancelPendingMutation(id: command.id) }
         }

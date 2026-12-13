@@ -56,7 +56,7 @@ struct FeatureRow: View {
 struct ControlDetail: View {
     @ObservedObject var model: DeviceManagementModel
     let profile: DeviceProfile
-    @State private var pendingPeer: String?
+    @AppStorage("devices.localIdentity.v1") private var localData = Data()
     @State private var error: String?
     @State private var checking = false
 
@@ -66,16 +66,18 @@ struct ControlDetail: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(LinkCopy.text(connected ? "control.active" : "control"), systemImage: "keyboard")
                 .font(.headline)
-            if profile.controlPeer != nil {
-                Text(LinkCopy.text(connected ? "control.subtitle" : model.controlSnapshot == nil ? "control.unknown" : "control.off"))
+            if profile.controlPeer != nil || connected {
+                Text(LinkCopy.text(connected ? (profile.controlPeer == nil ? "control.inferred" : "control.subtitle") : model.controlSnapshot == nil ? "control.unknown" : "control.off"))
                     .foregroundStyle(.secondary)
                 Button(LinkCopy.text("control.unlink")) {
                     do { try model.setControlPeer(nil, for: profile.id); error = nil }
                     catch { self.error = error.localizedDescription }
                 }.accessibilityIdentifier("devices.control.unlink")
             } else if let candidate {
-                Text(LinkCopy.text("control.question")).foregroundStyle(.secondary)
-                Button(LinkCopy.text("control.bind")) { pendingPeer = candidate }
+                Text(L10n.format("devices.links.control.pairTarget", LocalDeviceIdentity.displayed(localData).name,
+                                 model.displayName(for: profile)))
+                    .foregroundStyle(.secondary)
+                Button(LinkCopy.text("control.bind")) { check(peer: candidate) }
                     .disabled(checking)
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("devices.control.bind")
@@ -95,11 +97,6 @@ struct ControlDetail: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16).blocksSurface(.section)
-        .confirmationDialog(L10n.format("devices.links.control.confirm", model.displayName(for: profile)),
-                            isPresented: Binding(get: { pendingPeer != nil }, set: { if !$0 { pendingPeer = nil } }),
-                            presenting: pendingPeer) { peer in
-            Button(LinkCopy.text("control.bind")) { check(peer: peer) }
-        } message: { _ in Text(LinkCopy.text("control.confirmHint")) }
         Text(LinkCopy.text("control.policy")).font(.caption).foregroundStyle(.secondary)
     }
 

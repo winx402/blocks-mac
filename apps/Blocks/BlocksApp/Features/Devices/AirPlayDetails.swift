@@ -70,7 +70,16 @@ struct AirPlayDetails: View {
             if let last = state?.lastSeen { LabeledContent(text("last"), value: date(last)) }
         }
         if let candidate, candidate.id != state?.displayID {
-            Button(text("pair")) { confirmDisplay = candidate }
+            let profileName = model.profiles.first { $0.id == entry.deviceID }.map { model.displayName(for: $0) }
+            Text(L10n.format("devices.airplay.pairTarget", candidate.name, profileName ?? entry.observation.name))
+                .font(.callout).foregroundStyle(.secondary)
+            Button(text("pair")) {
+                if state?.displayID == nil && candidate.markedAirPlay {
+                    bind(candidate)
+                } else {
+                    confirmDisplay = candidate
+                }
+            }
                 .confirmationDialog(text("confirm"), isPresented: Binding(
                     get: { confirmDisplay != nil }, set: { if !$0 { confirmDisplay = nil } }
                 ), presenting: confirmDisplay) { display in
@@ -158,7 +167,7 @@ private struct AirPlayModePicker: View {
                 get: { live.mode },
                 set: { value in
                     guard let request, request.destination == value else { return }
-                    if value == .mirror {
+                    if monitor.needsMirrorConfirmation(request) {
                         confirmation = request
                     } else {
                         monitor.perform(.changeMode(request), for: entry)
@@ -179,7 +188,8 @@ private struct AirPlayModePicker: View {
                 isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
                 titleVisibility: .visible, presenting: confirmation
             ) { approved in
-                Button(text("startMirror")) { monitor.perform(.changeMode(approved), for: entry) }
+                Button(text("startMirror")) { monitor.approveMirror(approved, entry: entry, remember: false) }
+                Button(text("mirrorForSession")) { monitor.approveMirror(approved, entry: entry, remember: true) }
                 Button(L10n.string("common.cancel"), role: .cancel) {}
             } message: { _ in
                 Text(text("mirrorWarning"))

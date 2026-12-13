@@ -68,7 +68,7 @@ final class ScreenshotFeatureCoordinator {
             startsInScrollingMode: startsInScrollingMode
         )
         if result == .screenRecordingPermissionMissing {
-            await showScreenRecordingAlert()
+            requestScreenRecordingPermissionAssist()
         } else if result == .inputMonitoringPermissionMissing {
             requestInputMonitoringPermissionAssist()
         } else if result == .featureDisabled {
@@ -83,24 +83,4 @@ final class ScreenshotFeatureCoordinator {
         return result
     }
 
-    private func showScreenRecordingAlert() async {
-        let alert = NSAlert()
-        alert.messageText = L10n.string("status.screenRecordingRequired.title")
-        alert.informativeText = L10n.string("alert.screenRecording.message")
-        alert.addButton(withTitle: L10n.string("alert.openSettings"))
-        alert.addButton(withTitle: L10n.string("alert.cancel"))
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.level == .normal }) else {
-            requestScreenRecordingPermissionAssist()
-            return
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        let shouldOpenSettings = await withCheckedContinuation { continuation in
-            alert.beginSheetModal(for: window) { response in
-                continuation.resume(returning: response == .alertFirstButtonReturn)
-            }
-        }
-        if shouldOpenSettings {
-            requestScreenRecordingPermissionAssist()
-        }
-    }
 }

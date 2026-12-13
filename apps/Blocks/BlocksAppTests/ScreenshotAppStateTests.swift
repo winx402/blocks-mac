@@ -4794,7 +4794,7 @@ final class ScreenshotAppStateTests: XCTestCase {
                 changeSuppressor: ClipboardPasteboardChangeSuppressor(),
                 frontmostApplication: { application },
                 focusSnapshot: { _ in focus },
-                eventPostingAccess: { _ in accessibilityGranted },
+                eventPostingAccess: { prompt in XCTAssertFalse(prompt); return accessibilityGranted },
                 pasteShortcutFactory: makePasteShortcutForTesting,
                 pasteShortcutPoster: { _ in pasteShortcutCount += 1 }
             )
@@ -4825,7 +4825,7 @@ final class ScreenshotAppStateTests: XCTestCase {
             try repository.loadRecord(recordID: recordID)?.lastCopiedAt,
             originalCopiedAt
         )
-        XCTAssertNotNil(retryAction)
+        XCTAssertNil(retryAction, "Permission setup must be requested by the user")
 
         accessibilityGranted = true
         coordinator.retryPendingPasteIfPossible() // Explicit retry, not a permission refresh.
@@ -4936,7 +4936,7 @@ final class ScreenshotAppStateTests: XCTestCase {
 
         XCTAssertFalse(presenter.isVisible)
         XCTAssertNil(presenter.invocationID)
-        XCTAssertNotNil(retryAction)
+        XCTAssertNil(retryAction, "Permission setup must be requested by the user")
         XCTAssertEqual(pasteboard.writeCallCount, 1)
         XCTAssertEqual(pasteShortcutCount, 0)
         XCTAssertNotEqual(
@@ -6476,6 +6476,9 @@ final class ScreenshotAppStateTests: XCTestCase {
         store.beginEditing()
         try await waitForClipboardDetail(store) { $0.status == .editClean }
         store.updateDraft("unsaved replacement")
+        store.requestOpen(recordID: "dirty-navigation-0")
+        XCTAssertFalse(store.dirtyNavigation)
+        XCTAssertEqual(store.draftText, "unsaved replacement")
 
         store.requestOpen(recordID: "dirty-navigation-1")
 
@@ -18752,17 +18755,39 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(result, .cancelled)
     }
 
+    func testMissingScreenRecordingOpensOnlyPermissionGuidance() async {
+        let notifications = ClipboardNotificationPanelPresenterSpy()
+        let store = ScreenshotStore(
+            captureService: CaptureServiceStub(capture: makeCaptureWithoutEditingContext()),
+            editorPresenter: EditorPresenterStub(allowsNewCapture: true),
+            preferencesStore: ScreenshotPreferencesStore(userDefaults: defaults),
+            notificationPresenter: notifications,
+            permissionRefresher: {},
+            permissionSnapshotProvider: { self.grantedPermissionSnapshot(screenRecording: false) }
+        )
+        let coordinator = ScreenshotFeatureCoordinator(store: store)
+        var guidance = 0
+        coordinator.configure(statusRecorder: { _ in },
+                              requestScreenRecordingPermissionAssist: { guidance += 1 },
+                              requestInputMonitoringPermissionAssist: { XCTFail("Wrong permission") })
+        let result = await coordinator.startSmartScreenshot()
+        XCTAssertEqual(result, .screenRecordingPermissionMissing)
+        XCTAssertEqual(guidance, 1)
+        XCTAssertTrue(notifications.presentedDescriptors.isEmpty)
+    }
+
     func testEditingContextFailureDoesNotWriteOrPresentAndCanRequestRetake() async {
         let captureService = CaptureFailureServiceStub(error: ScreenshotCaptureError.editingContextUnavailable)
         let editor = EditorPresenterStub(allowsNewCapture: true)
         let pasteboard = ScreenshotPasteboardWriterSpy()
         var retakeCount = 0
+        let notifications = ClipboardNotificationPanelPresenterSpy()
         let store = ScreenshotStore(
             captureService: captureService,
             editorPresenter: editor,
             preferencesStore: ScreenshotPreferencesStore(userDefaults: defaults),
             pasteboardWriter: pasteboard,
-            editingContextFailureDecision: { true },
+            notificationPresenter: notifications,
             permissionRefresher: {},
             permissionSnapshotProvider: { self.grantedPermissionSnapshot() }
         )
@@ -18776,6 +18801,12 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(result, .failed)
         XCTAssertEqual(pasteboard.writeCount, 0)
         XCTAssertEqual(editor.presentCount, 0)
+        XCTAssertEqual(retakeCount, 0)
+        XCTAssertEqual(notifications.presentedDescriptors.count, 1)
+        let retry = notifications.presentedDescriptors.first?.action
+        XCTAssertEqual(retry?.title, L10n.string("screenshot.result.retake"))
+        retry?.handler()
+        retry?.handler()
         XCTAssertEqual(retakeCount, 1)
     }
 
@@ -18783,16 +18814,13 @@ final class ScreenshotAppStateTests: XCTestCase {
         let captureService = CaptureServiceStub(capture: makeCaptureWithoutEditingContext())
         let editor = EditorPresenterStub(allowsNewCapture: true)
         let pasteboard = ScreenshotPasteboardWriterSpy()
-        var decisionCount = 0
+        let notifications = ClipboardNotificationPanelPresenterSpy()
         let store = ScreenshotStore(
             captureService: captureService,
             editorPresenter: editor,
             preferencesStore: ScreenshotPreferencesStore(userDefaults: defaults),
             pasteboardWriter: pasteboard,
-            editingContextFailureDecision: {
-                decisionCount += 1
-                return false
-            },
+            notificationPresenter: notifications,
             permissionRefresher: {},
             permissionSnapshotProvider: { self.grantedPermissionSnapshot() }
         )
@@ -18802,7 +18830,8 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertEqual(result, .failed)
         XCTAssertEqual(pasteboard.writeCount, 0)
         XCTAssertEqual(editor.presentCount, 0)
-        XCTAssertEqual(decisionCount, 1)
+        XCTAssertEqual(notifications.presentedDescriptors.count, 1)
+        XCTAssertNotNil(notifications.presentedDescriptors.first?.action)
         XCTAssertEqual(captureService.editingContextRequirements, [true])
     }
 
@@ -22690,6 +22719,19 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertFalse(pluginEvents.contains(.clipboardRecordUpdated))
         XCTAssertFalse(pluginEvents.contains(.clipboardDidDispatchPaste))
         XCTAssertFalse(pluginEvents.contains(.clipboardPasteFailed))
+    }
+
+    func testManualPasteShowsOneOptionalPermissionAction() {
+        let presenter = ClipboardNotificationPanelPresenterSpy()
+        let coordinator = ClipboardNotificationCoordinator(fallbackPanelPresenter: presenter)
+        var setup = 0
+        coordinator.manualPasteAvailable { setup += 1 }
+        XCTAssertEqual(setup, 0)
+        XCTAssertEqual(presenter.presentedDescriptors.count, 1)
+        XCTAssertEqual(presenter.presentedDescriptors.first?.title, L10n.string("status.clipboard.copiedManualPaste"))
+        XCTAssertEqual(presenter.presentedDescriptors.first?.dismissPolicy, .automatic(after: 6))
+        presenter.presentedDescriptors.first?.action?.handler()
+        XCTAssertEqual(setup, 1)
     }
 
     func testClipboardCopiedFallbackUsesIndependentAutoDismissingHUD() {
@@ -27267,10 +27309,10 @@ final class ScreenshotAppStateTests: XCTestCase {
         return count
     }
 
-    private func grantedPermissionSnapshot() -> PermissionStateSnapshot {
+    private func grantedPermissionSnapshot(screenRecording: Bool = true) -> PermissionStateSnapshot {
         let diagnostic = PermissionDiagnosticSnapshot(
             kind: .screenRecording,
-            granted: true,
+            granted: screenRecording,
             bundleID: "app.blocks.test",
             appPath: "/Applications/Blocks.app",
             signatureKind: "developer-id",

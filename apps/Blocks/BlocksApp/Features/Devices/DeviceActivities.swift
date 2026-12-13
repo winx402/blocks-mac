@@ -70,6 +70,7 @@ struct SocketObservation: Hashable, Sendable {
     let descriptor: Int32
     let remotePort: UInt16
     let generation: UInt64
+    var controlEndpoint: ControlEndpoint? = nil
 
     static func established(pid: pid_t, localPort: UInt16? = nil) -> Set<Self>? {
         let count = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
@@ -91,7 +92,8 @@ struct SocketObservation: Hashable, Sendable {
             guard tcp.tcpsi_state == TCPS_ESTABLISHED, localPort == nil || port == localPort else { continue }
             found.insert(.init(pid: pid, descriptor: fd.proc_fd,
                                remotePort: UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_fport)),
-                               generation: tcp.tcpsi_ini.insi_gencnt))
+                               generation: tcp.tcpsi_ini.insi_gencnt,
+                               controlEndpoint: localPort == nil ? ControlEndpoint(tcp.tcpsi_ini) : nil))
         }
         return found
     }

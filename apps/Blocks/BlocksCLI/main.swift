@@ -1779,7 +1779,7 @@ private let clipboardUsage = """
 
 private let usage = """
 \(cliText("Commands", "命令", "コマンド"))
-blocks list | blocks run ACTION [options] | blocks clipboard COMMAND ... | blocks privacy subjects|policy|action ... | blocks plugin COMMAND ... | blocks translation-source COMMAND ... | blocks feedback COMMAND ...
+blocks list | blocks run ACTION [options] | blocks clipboard COMMAND ... | blocks privacy subjects|policy|action ... | blocks plugin COMMAND ... | blocks translation-source COMMAND ... | blocks feedback COMMAND ... | blocks device --help
 \(cliText("capture", "截屏", "撮影")): blocks run blocks.screenshot.capture [--dry-run] (--interactive [--kind smart] | --no-editor --kind region|window|display) [--display-scope current|all|DISPLAY_ID] [--copy] [--output PATH] [--format png|jpeg] [--watermark default|none|PRESET_UUID]
 \(cliText("history", "截图历史", "履歴")): blocks run blocks.screenshot.history.query [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
 \(cliText("search", "搜索历史", "履歴の検索")): blocks run blocks.screenshot.history.search --query QUERY [--cursor CURSOR] [--limit 1...100] [--include-ocr] [--dry-run]
@@ -1808,6 +1808,9 @@ if args.isEmpty || args == ["--help"] || args == ["help"] {
 }
 
 switch args.first {
+case "device":
+    DeviceCLI.run(Array(args.dropFirst()))
+
 case "source-upgrade":
     let sourceUpgradeOutput = SourceUpgradeCLI.run(args: Array(args.dropFirst()))
     emit(sourceUpgradeOutput)

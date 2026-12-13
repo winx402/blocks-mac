@@ -29,6 +29,7 @@ enum AirPlayAction: Equatable {
 extension AirPlayMonitor {
     func cancelAction(log: Bool = true) {
         guard let id = pending else { return }
+        if modePending != nil { mirrorConsent = nil }
         action?.cancel()
         action = nil
         modePending = nil
@@ -72,7 +73,7 @@ extension AirPlayMonitor {
             modePending = nil
             pending = nil
             action = nil
-            if needsRefresh { refresh() }
+            if needsRefresh { mirrorConsent = nil; refresh() }
         }
     }
 

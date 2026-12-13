@@ -435,11 +435,10 @@ struct ClipboardSettingsPane: View {
                     actionTitle: L10n.string("clipboard.policy.clearUnfavorited.action"),
                     action: { clearUnfavoritedConfirmationPresented = true }
                 )
-                .disabled(clipboardStore.cleanupMutationState != .idle)
+                .disabled(clipboardStore.cleanupMutationState != .idle || !appModel.featureAvailabilityStore.clipboardEnabled)
                 clearFeedback
             }
         }
-        .disabled(!appModel.featureAvailabilityStore.clipboardEnabled)
 
         SettingsSection(title: "") {
             SettingsNavigationRow(

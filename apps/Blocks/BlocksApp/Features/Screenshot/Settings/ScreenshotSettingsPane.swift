@@ -189,8 +189,6 @@ private struct ScreenshotSettingsWorkbench: View {
                     }
                 }
             }
-
-                .disabled(!appModel.featureAvailabilityStore.screenshotEnabled)
             }
         }
         .overlay(alignment: .topTrailing) {
