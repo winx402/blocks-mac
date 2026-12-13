@@ -4,6 +4,7 @@ import Darwin
 /// A single user-initiated verification owns the questions, answers and scoped file access.
 @MainActor
 final class DeviceSSHInteraction: ObservableObject {
+    private(set) var attemptedRoute: SSHRoute?
     struct Request: Identifiable {
         enum Field {
             case username, password, passphrase, configuration([String])
@@ -217,6 +218,7 @@ final class DeviceSSHInteraction: ObservableObject {
 
     func verify(_ observation: DeviceObservation, credentials: DeviceSSHCredentials) async throws -> DeviceSSHLoginRecord {
         try Task.checkCancellation()
+        attemptedRoute = nil
         guard let host = observation.host, let port = observation.port else { throw DeviceSSHProbeError.missingAddress }
         var login = credentials
         let address = login.configuration?.alias ?? observation.address ?? host
@@ -267,6 +269,7 @@ final class DeviceSSHInteraction: ObservableObject {
         } else {
             target = observation
         }
+        attemptedRoute = SSHRoute(user: login.username, hostID: login.hostID, alias: login.configuration?.alias)
         try await DeviceSSHLogin().verify(target, credentials: login) { [weak self] challenge in
             guard let self else { throw CancellationError() }
             switch challenge {

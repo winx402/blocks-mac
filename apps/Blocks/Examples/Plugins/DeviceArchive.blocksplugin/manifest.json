@@ -1,0 +1,67 @@
+{
+  "schema_version": 6,
+  "minimum_host_api_version": 2,
+  "id": "com.example.archive",
+  "display_name": "Archive volume",
+  "version": "1.0.0",
+  "entry_point": "main.js",
+  "capabilities": [
+    "actions"
+  ],
+  "permissions": {},
+  "configuration_fields": [],
+  "platform": {
+    "actions": [
+      {
+        "id": "device.archive",
+        "display_name": "归档共享",
+        "entry_function": "performAction",
+        "output_schema": {
+          "device_link_v1": {
+            "contractVersion": 1,
+            "source": "smb",
+            "states": [
+              {
+                "id": "com.example.archive.device.archive.mounted",
+                "base": "active",
+                "requires": "targetSessionPresent",
+                "label": "归档盘已挂载"
+              },
+              {
+                "id": "com.example.archive.device.archive.detached",
+                "base": "inactive",
+                "requires": "targetAbsentFromCompleteSet",
+                "label": "归档盘未挂载"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "presentation": {
+    "summary": "Shows whether an archive share is mounted.",
+    "purpose": "Check a configured archive volume in Devices.",
+    "trigger": "When Devices refreshes or you request a check.",
+    "data_usage": "Blocks checks local mounts. The extension receives no address or credentials.",
+    "examples": [],
+    "localizations": {
+      "zh-Hans": {
+        "name": "归档共享",
+        "summary": "显示归档共享的挂载状态。",
+        "purpose": "在设备档案中确认共享是否已挂载。",
+        "trigger": "打开设备管理或手动刷新时。",
+        "data_usage": "由宿主核对挂载表，插件不接收地址或凭据。",
+        "examples": []
+      },
+      "ja": {
+        "name": "アーカイブ共有",
+        "summary": "共有のマウント状態を表示します。",
+        "purpose": "デバイスの共有を確認します。",
+        "trigger": "画面の更新時または手動実行時。",
+        "data_usage": "ホストが状態を確認し、宛先や認証情報は渡しません。",
+        "examples": []
+      }
+    }
+  }
+}

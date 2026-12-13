@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import Network
+import AppKit
 
 enum DeviceScanState: Equatable { case idle, scanning, complete, partial }
 
@@ -79,6 +80,185 @@ struct DeviceCandidate: Identifiable {
 
 @MainActor
 final class DeviceManagementModel: ObservableObject {
+    static let shared = DeviceManagementModel()
+    @Published private(set) var controlSnapshot: ControlSnapshot?
+    @Published private(set) var incomingSockets = Set<SocketObservation>()
+    @Published private(set) var incomingDisplay: IncomingDisplay?
+    private(set) var mountsComplete = false
+    @Published private(set) var mountedLinks: [URL]?
+    private let controlReader = ControlObserver()
+    @Published var opening = Set<UUID>()
+    @Published var providers: [LinkContribution] = []
+    private(set) var networkEpoch: UInt64 = 0
+    private(set) var sampleGeneration: UInt64 = 0
+    @Published private(set) var sampledAt: Date?
+    private var sampleID = UUID()
+    private var sampleExpiry: Task<Void, Never>?
+    private var eventRefresh: Task<Void, Never>?
+    private var reachabilityBoundary = Date.distantPast
+    private var interruptions: [ReachabilityEndpoint: Int] = [:]
+    private(set) var sleeping = false
+
+    func invalidateEnvironment(sleep: Bool = false, preserveControlBoundary: Bool = false) {
+        networkEpoch &+= 1
+        reachabilityBoundary = Date()
+        sleeping = sleep
+        reachabilityEvidence.removeAll()
+        interruptions.removeAll()
+        sessions.removeAll()
+        clearInteractions(resetControl: !preserveControlBoundary)
+        restartReachabilityMonitor()
+        if !sleep && reachabilityScope != nil { requestSystemRefresh() }
+    }
+
+    func requestSystemRefresh() {
+        eventRefresh?.cancel()
+        eventRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let self, !self.sleeping else { return }
+            await self.refreshInteractions()
+        }
+    }
+
+    private var visibilityID = UUID()
+
+    func setLink(_ value: LinkOptions?, method: LinkMethod, profileID: UUID) throws {
+        try mutate { try $0.setLinkOptions(value, method: method, profileID: profileID) }
+    }
+
+    func addCustomDevice(name: String, methods: Set<String>) throws -> UUID {
+        try mutate { try $0.addCustomDevice(name: name, methods: methods) }
+    }
+
+    func toggleSuggestion(_ method: LinkMethod, for owner: UUID) throws {
+        try mutate { try $0.toggleSuggestion(method, for: owner) }
+    }
+
+    func bindSidecar(_ display: AirPlayDisplay, to owner: UUID) throws {
+        guard display.active, display.markedSidecar, airPlay.displays?.filter({ $0.id == display.id }) == [display],
+              let profile = profiles.first(where: { $0.id == owner }),
+              !profiles.contains(where: { $0.instances(.sidecar).contains { $0.options.displayID == display.id } })
+        else { throw DeviceDirectoryError.staleConfirmation }
+        let original = profile.instances(.sidecar).first
+        var value = original?.options ?? LinkOptions()
+        guard value.displayID == nil else { throw DeviceDirectoryError.staleConfirmation }
+        value.displayID = display.id
+        try changeInstance(value, method: .sidecar, owner: owner, replacing: original)
+    }
+
+    func bindVolume(_ url: URL, to owner: UUID) throws {
+        guard ConnectionSuggestions.unclaimed(mountedLinks ?? [], profiles: profiles).contains(url),
+              let method = LinkMethod.allCases.first(where: { $0.mountable && $0.scheme == url.scheme }),
+              let raw = url.absoluteString.removingPercentEncoding else { throw DeviceDirectoryError.staleConfirmation }
+        try changeInstance(.init(address: raw), method: method, owner: owner, replacing: nil)
+    }
+
+    func changeInstance(_ value: LinkOptions?, method: LinkMethod, owner: UUID, replacing original: ConfiguredLink?) throws {
+        let provider = providers.first { $0.definition.methodID == method.id }
+        try mutate { try $0.changeInstance(value, method: method, owner: owner, replacing: original, provider: provider) }
+    }
+
+    func refreshInteractions() async {
+        guard !sleeping else { return }
+        let id = UUID()
+        sampleID = id
+        let mounts = await LinkDestination.mountedSources()
+        guard !Task.isCancelled, id == sampleID else { return }
+        applyMounts(mounts?.sources, complete: mounts?.complete == true)
+        let (snapshot, sockets) = await controlReader.sample()
+        guard !Task.isCancelled, id == sampleID else { return }
+        applyInteractions(snapshot, sockets: sockets)
+    }
+
+    func applyMounts(_ mounts: [URL]?, complete: Bool = true) {
+        mountsComplete = complete
+        sampleGeneration &+= 1
+        sampledAt = Date()
+        sampleExpiry?.cancel()
+        let generation = sampleGeneration
+        sampleExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard let self, self.sampleGeneration == generation else { return }
+            self.mountedLinks = nil
+            self.applyInteractions(nil, sockets: [])
+        }
+        if mounts != mountedLinks { mountedLinks = mounts }
+    }
+
+    func applyInteractions(_ snapshot: ControlSnapshot?, sockets: Set<SocketObservation>) {
+        if let snapshot, snapshot.peers != controlSnapshot?.peers, profiles.contains(where: { $0.controlPeer != nil }) {
+            do { try mutate { try $0.recordControl(snapshot) } }
+            catch { storageError = error.localizedDescription }
+        }
+        if snapshot?.peers != controlSnapshot?.peers { controlSnapshot = snapshot }
+        if sockets != incomingSockets { incomingSockets = sockets }
+        if let current = incomingDisplay, !sockets.contains(current.token) {
+            incomingDisplay = nil
+        }
+    }
+
+    func confirmIncoming(_ token: SocketObservation, for entry: DeviceServiceEntry, content: IncomingDisplay.Content) throws {
+        guard incomingCandidate == token, entries.contains(entry), entry.observation.kind == .airplay,
+              airPlay.sessions[entry.id] == nil else { throw DeviceDirectoryError.staleConfirmation }
+        incomingDisplay = .init(token: token, entryID: entry.id, owner: entry.deviceID, content: content, confirmedAt: .now)
+        airPlay.record(content == .screen ? .receivingScreen : .receivingWindow, id: entry.id)
+    }
+
+    func forgetIncoming() {
+        incomingDisplay = nil
+    }
+
+    func watchInteractions(visible: Bool) async {
+        let token = UUID()
+        visibilityID = token
+        defer {
+            if token == visibilityID {
+                sampleID = UUID()
+                eventRefresh?.cancel()
+                sampleExpiry?.cancel()
+                mountedLinks = nil
+                applyInteractions(nil, sockets: [])
+            }
+        }
+        guard visible else { return }
+        while !Task.isCancelled, visibilityID == token {
+            if !profiles.isEmpty { await refreshInteractions() }
+            let interval: Duration = if case .profile = reachabilityScope { .seconds(5) } else { .seconds(10) }
+            do { try await Task.sleep(for: interval) } catch { return }
+        }
+    }
+
+    func clearInteractions(resetControl: Bool = true) {
+        mountedLinks = nil
+        sampleExpiry?.cancel()
+        eventRefresh?.cancel()
+        sampleID = UUID()
+        applyInteractions(nil, sockets: [])
+        guard resetControl else { return }
+        let now = Date()
+        Task { await controlReader.reset(at: now) }
+    }
+
+    func setControlPeer(_ peer: String?, for id: UUID) throws {
+        guard let profile = profiles.first(where: { $0.id == id }),
+              peer == nil || (peer == singleUnassignedPeer && profile.controlPeer == nil)
+        else { throw DeviceDirectoryError.staleConfirmation }
+        try mutate { try $0.setContinuity(id, peer: peer, handoff: profile.handoffSupported) }
+    }
+
+    func setHandoff(_ enabled: Bool, for id: UUID) throws {
+        guard let profile = profiles.first(where: { $0.id == id }) else { throw DeviceDirectoryError.deviceNotFound }
+        try mutate { try $0.setContinuity(id, peer: profile.controlPeer, handoff: enabled) }
+    }
+
+    lazy var airPlay = AirPlayMonitor(model: self)
+
+    func updateAirPlay(_ entry: DeviceServiceEntry, record: AirPlayRecord) throws {
+        guard var value = directory else { throw DeviceDirectoryError.invalidDirectory }
+        try value.updateAirPlay(entry, record)
+        directory = value
+    }
+
     private struct SSHRecheck {
         let entryID: UUID
         let observation: DeviceObservation
@@ -164,7 +344,7 @@ final class DeviceManagementModel: ObservableObject {
     private let probeEntry: @MainActor @Sendable (DeviceObservation) async throws -> DeviceObservation
     private let probeReachability: @Sendable (String, Int) async -> DeviceReachabilityKind
     private let waitForReachabilityInterval: (ContinuousClock.Instant) async throws -> Void
-    private static let reachabilityInterval: Duration = .seconds(60)
+
     private static let reachabilityConcurrency = 4
     private var reachabilityScope: DeviceReachabilityScope?
     private var reachabilityMonitor: Task<Void, Never>?
@@ -197,8 +377,12 @@ final class DeviceManagementModel: ObservableObject {
         reachabilityMonitor?.cancel()
     }
 
-    func deviceStatus(for entries: [DeviceServiceEntry], now: Date = .now) -> DeviceStatusResult {
-        DeviceStatusResolver.resolve(entries.map { connectionStatus(for: $0, now: now) })
+    func deviceStatus(for entries: [DeviceServiceEntry], profileID: UUID? = nil, now: Date = .now) -> DeviceStatusResult {
+        if let owner = profileID ?? entries.first?.deviceID, entries.allSatisfy({ $0.deviceID == owner }),
+           let profile = profiles.first(where: { $0.id == owner }) {
+            return snapshot(profile, entries: entries, now: now).summary
+        }
+        return DeviceStatusResolver.resolve(entries.map { connectionStatus(for: $0, now: now) })
     }
 
     func connectionStatus(for entry: DeviceServiceEntry, now: Date = .now) -> DeviceConnectionStatus {
@@ -207,9 +391,19 @@ final class DeviceManagementModel: ObservableObject {
               let target = ReachabilityTarget(current.observation) else { return .unknown }
         let evidence = reachabilityEvidence[entry.id]
         let related = sessions.values.filter { $0.entryID == entry.id }
-        let session = related.max { ($0.connectedAt ?? .distantPast) < ($1.connectedAt ?? .distantPast) }
+        var session = related.max { ($0.connectedAt ?? .distantPast) < ($1.connectedAt ?? .distantPast) }
+        if current.observation.kind == .airplay, let live = airPlay.sessions[current.id] {
+            var observed = DeviceConnectionSession(id: live.id, entryID: current.id)
+            observed.connected(at: live.observedAt)
+            session = observed
+        }
+        if let incomingDisplay, incomingDisplay.matches(current), session == nil {
+            var observed = DeviceConnectionSession(entryID: current.id)
+            observed.connected(at: incomingDisplay.confirmedAt)
+            session = observed
+        }
         return DeviceProtocolStatusMapper.map(
-            entry: current, service: evidence?.target == target ? evidence?.result : nil, session: session, now: now
+            entry: current, service: evidence?.target == target ? evidence?.result : nil, session: session, now: now, since: reachabilityBoundary
         )
     }
 
@@ -260,19 +454,22 @@ final class DeviceManagementModel: ObservableObject {
     private func restartReachabilityMonitor() {
         let previous = reachabilityMonitor
         previous?.cancel()
-        guard let scope = reachabilityScope else { return }
+        guard let scope = reachabilityScope, !sleeping else { return }
         let wait = waitForReachabilityInterval
         reachabilityMonitor = Task { [weak self] in
             // Let the previous batch release its connections before starting this scope.
             await previous?.value
             let clock = ContinuousClock()
+            let cadence = ProbeCadence(scope: scope)
+            var round = 0
             while !Task.isCancelled, self != nil {
-                let deadline = clock.now + Self.reachabilityInterval
-                await self?.checkReachability(in: scope)
+                let deadline = clock.now + cadence.interval
+                await self?.checkReachability(in: scope, round: round)
+                round &+= 1
                 guard !Task.isCancelled else { return }
                 let now = clock.now
                 do {
-                    try await wait(now < deadline ? deadline : now + Self.reachabilityInterval)
+                    try await wait(now < deadline ? deadline : now + cadence.interval)
                 } catch {
                     return
                 }
@@ -296,9 +493,14 @@ final class DeviceManagementModel: ObservableObject {
         }
     }
 
-    func checkReachability(in scope: DeviceReachabilityScope = .directory) async {
+    func checkReachability(in scope: DeviceReachabilityScope = .directory, round: Int = 0) async {
+        let epoch = networkEpoch
+        guard !sleeping else { return }
         guard !Task.isCancelled, !isCheckingReachability else { return }
-        var targets = reachabilityTargets(in: scope)
+        var targets = reachabilityTargets(in: scope).filter {
+            ProbeCadence(scope: scope).due(round: round, failures: interruptions[$0.value.endpoint] ?? 0)
+        }
+        let owners = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.deviceID) })
         guard !targets.isEmpty else { return }
         isCheckingReachability = true
         defer { isCheckingReachability = false }
@@ -352,7 +554,10 @@ final class DeviceManagementModel: ObservableObject {
             }
             return results
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, epoch == networkEpoch else { return }
+        for (endpoint, check) in results {
+            interruptions[endpoint] = check.result.kind == .unreachable ? min(6, (interruptions[endpoint] ?? 0) + 1) : 0
+        }
 
         for saved in savedSSHEntries {
             guard let target = targets[saved.id], let observation = results[target.endpoint]?.sshObservations[saved.id],
@@ -373,7 +578,7 @@ final class DeviceManagementModel: ObservableObject {
         var updated = reachabilityEvidence
         for id in currentConflicts { updated.removeValue(forKey: id) }
         for entry in entries where !currentConflicts.contains(entry.id) {
-            guard let target = targets[entry.id], target == ReachabilityTarget(entry.observation),
+            guard owners[entry.id] == entry.deviceID, let target = targets[entry.id], target == ReachabilityTarget(entry.observation),
                   let check = results[target.endpoint] else { continue }
             let result = DeviceProtocolStatusMapper.serviceCheck(
                 for: entry, tcp: check.result, ssh: check.sshObservations[entry.id]
@@ -633,6 +838,10 @@ final class DeviceManagementModel: ObservableObject {
         return deviceID
     }
 
+    func rejectAccount(_ route: SSHRoute, for entry: DeviceServiceEntry) throws {
+        try mutate { try $0.rejectAccount(route, for: entry) }
+    }
+
     func recordSSHLogin(_ login: DeviceSSHLoginRecord, for entry: DeviceServiceEntry) throws {
         guard !conflictedEntryIDs.contains(entry.id) else { throw DeviceDirectoryError.staleConfirmation }
         try mutate { try $0.recordSSHLogin(login, for: entry) }
@@ -726,6 +935,14 @@ final class DeviceManagementModel: ObservableObject {
     private func mutate<T>(_ operation: (inout DeviceDirectory) throws -> T) throws -> T {
         guard var value = directory else { throw DeviceDirectoryError.invalidDirectory }
         let result = try operation(&value)
+        let previousOwners = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.deviceID) })
+        let changedOwners = Set(value.entries.compactMap { next -> UUID? in
+            guard let old = previousOwners[next.id], old != next.deviceID else { return nil }
+            return next.id
+        })
+        if !changedOwners.isEmpty {
+            reachabilityEvidence = reachabilityEvidence.filter { !changedOwners.contains($0.key) }
+        }
         if !reachabilityEvidence.isEmpty {
             let targets = Dictionary(uniqueKeysWithValues: value.entries.compactMap { entry in
                 ReachabilityTarget(entry.observation).map { (entry.id, $0) }
@@ -743,14 +960,24 @@ final class DeviceManagementModel: ObservableObject {
             })
             sessions = sessions.filter { valid.contains($0.value.entryID) }
         }
+        let needsWatch = value.profiles.isEmpty != profiles.isEmpty
+        let displayBindingsChanged = value.profiles.flatMap { $0.instances(.sidecar) + $0.instances(.phone) } !=
+            profiles.flatMap { $0.instances(.sidecar) + $0.instances(.phone) }
+        let airPlayChanged = entries.filter { $0.observation.kind == .airplay } !=
+            value.entries.filter { $0.observation.kind == .airplay }
         directory = value
+        if airPlayChanged || needsWatch {
+            if let incomingDisplay, !value.entries.contains(where: incomingDisplay.matches) { forgetIncoming() }
+            airPlay.targetsChanged()
+        }
+        if displayBindingsChanged && !airPlayChanged { airPlay.refresh() }
         discardConflictedSessions()
         return result
     }
 }
 
 /// A single TCP connect with no protocol data. The queue owns the connection and continuation.
-private final class DeviceTCPCheck: @unchecked Sendable {
+final class DeviceTCPCheck: @unchecked Sendable {
     private static let queue = DispatchQueue(label: "blocks.devices.reachability")
     private var connection: NWConnection?
     private var continuation: CheckedContinuation<DeviceReachabilityKind, Never>?

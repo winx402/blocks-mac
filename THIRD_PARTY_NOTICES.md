@@ -38,3 +38,12 @@ https://github.com/ajevans99/swift-json-schema.
 Dependency and asset provenance must be rechecked before every release.
 An incomplete artifact audit is a release blocker, not evidence that all
 dependencies can be redistributed under MIT.
+
+## Hardware catalog
+
+HardwareProducts.json includes a reduced, reformatted subset of the MacAdmins
+[SOFA Mac model catalog](https://github.com/macadmins/sofa/blob/main/data/models/sources/macos_devices.json)
+dated 2026-11-13. Blocks retains physical model identifiers, family and marketing
+names, adds presentation categories, and omits virtual machines. The original
+[Apache License 2.0](apps/Blocks/BlocksApp/Features/HardwareCatalog/Resources/SOFA-LICENSE.txt)
+is bundled with the app. System product icons are resolved locally through macOS.

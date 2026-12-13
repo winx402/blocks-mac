@@ -19,6 +19,7 @@ struct DeviceAddHub: View {
 enum DeviceAddMethod: Hashable {
     case nearby
     case manual
+    case custom
 }
 
 struct DeviceAddMethodPicker: View {
@@ -28,6 +29,7 @@ struct DeviceAddMethodPicker: View {
         Picker(L10n.string("devices.add.method"), selection: $selection) {
             Text(L10n.string("devices.add.nearby")).tag(DeviceAddMethod.nearby)
             Text(L10n.string("devices.add.manual")).tag(DeviceAddMethod.manual)
+            Text(GraphText.get("customDevice")).tag(DeviceAddMethod.custom)
         }
         .pickerStyle(.segmented)
         .controlSize(.large)
@@ -157,11 +159,8 @@ struct DeviceNearbyIntake: View {
         let detail = available.isEmpty ? summary : L10n.format("devices.connections.alsoAvailable", summary, available)
         return BlocksInteractiveRowButton(action: { onOpenProfile(group.id) }) {
             DeviceNearbyRowLabel(title: group.name, detail: detail, chevron: "chevron.right") {
-                if let appearance = group.profile.appearance {
-                    DeviceCardEmblem(appearance: appearance, size: 24)
-                } else {
-                    nearbyIcon(observations)
-                }
+                DeviceCardEmblem(appearance: DeviceCardStyle.appearance(
+                    for: group.profile, entries: model.savedEntries(for: group.id)), size: 24)
             }
         }
         .help(connectionDetails(observations))
@@ -196,7 +195,13 @@ struct DeviceNearbyIntake: View {
         } else {
             icon = "network"
         }
-        return Image(systemName: icon).foregroundStyle(.secondary)
+        return Group {
+            if let hardware = HardwareCatalog.shared.match(observations.compactMap(\.model)) {
+                HardwareThumbnail(product: hardware, size: 26)
+            } else {
+                Image(systemName: icon).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func protocolSummary(_ observations: [DeviceObservation]) -> String {

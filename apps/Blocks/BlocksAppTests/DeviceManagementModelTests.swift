@@ -655,8 +655,9 @@ final class DeviceManagementModelTests: XCTestCase {
             probeReachability: { _, _ in (try? await probes.run()) ?? .unknown },
             waitForReachabilityInterval: { deadline in
                 let delay = ContinuousClock().now.duration(to: deadline)
-                XCTAssertGreaterThan(delay, .seconds(55))
-                XCTAssertLessThanOrEqual(delay, .seconds(60))
+                let seconds = intervals.starts < 2 ? 60 : 30
+                XCTAssertGreaterThan(delay, .seconds(seconds - 5))
+                XCTAssertLessThanOrEqual(delay, .seconds(seconds))
                 try await intervals.run()
             }
         )

@@ -151,6 +151,11 @@ final class AppTerminationCoordinator {
         finalizer?()
     }
 
+    static func hasBlockingModal(windows: [NSWindow], modal: NSWindow?) -> Bool {
+        if modal?.preventsApplicationTerminationWhenModal == true { return true }
+        return windows.contains { $0.sheetParent != nil && $0.preventsApplicationTerminationWhenModal }
+    }
+
     func requestTermination() -> NSApplication.TerminateReply {
         guard !terminationHasCompleted else { return .terminateNow }
         guard !preparedRestartRecoveryIsPending else { return .terminateCancel }

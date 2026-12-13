@@ -45,6 +45,7 @@ final class SourceUpgradeCoordinator {
     private(set) var owner: Owner?
     var hasTransaction: Bool { owner != nil }
     private let canPrepare: () -> Bool
+    private let canTerminate: () -> Bool
     private let prepare: () async throws -> Void
     private let resume: () async -> Void
     private let terminate: () -> Void
@@ -62,11 +63,13 @@ final class SourceUpgradeCoordinator {
     private var cancelReplies: [Reply] = []
 
     init(timeout: Duration = .seconds(30), canPrepare: @escaping () -> Bool,
+         canTerminate: @escaping () -> Bool = { true },
          prepare: @escaping () async throws -> Void,
          resume: @escaping () async -> Void, terminate: @escaping () -> Void,
          diagnosticRecorder: @escaping DiagnosticRecorder = { _ in }) {
         self.timeout = timeout
         self.canPrepare = canPrepare
+        self.canTerminate = canTerminate
         self.prepare = prepare
         self.resume = resume
         self.terminate = terminate
@@ -100,7 +103,7 @@ final class SourceUpgradeCoordinator {
                 fail("busy", category: .historyCapacity)
                 return
             }
-            guard canPrepare() else { fail("busy", category: .readinessGateDenied); return }
+            guard canPrepare(), canTerminate() else { fail("busy", category: .readinessGateDenied); return }
             usedTokens.insert(request.token)
             owner = candidate
             phase = .preparing
@@ -136,6 +139,13 @@ final class SourceUpgradeCoordinator {
         case .commit:
             guard owner == candidate else { fail(owner == nil ? "invalid_state" : "busy", category: .coordinatorBusy); return }
             guard phase == .prepared else { fail("invalid_state", category: .coordinatorBusy); return }
+            // AppKit can reject quit before calling the delegate. Never acknowledge
+            // an irreversible commit while a protected sheet would veto it.
+            guard canTerminate() else {
+                cancel(candidate, code: "busy")
+                fail("busy", category: .readinessGateDenied)
+                return
+            }
             phase = .committing
             // Once the transport owns the ACK, its bounded write/disconnect
             // arbitration is authoritative. A local deadline must not roll
@@ -230,6 +240,7 @@ final class SourceUpgradeCoordinator {
 
     private func preparationFailureCategory(for code: String?) -> DiagnosticEvent.FailureCategory {
         switch code {
+        case "busy": return .readinessGateDenied
         case "quitting": return .quitting
         case "disconnected": return .disconnected
         case "cancelled": return .cancelled

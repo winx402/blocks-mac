@@ -52,19 +52,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blocks discovers nearby AirPlay and SSH devices and verifies the SSH hosts you select."
+            "value": "Blocks discovers nearby displays, SSH, screen and file sharing services and verifies selected SSH hosts."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "积木工具用于发现附近的 AirPlay 和 SSH 设备，并核对你选定的 SSH 主机。"
+            "value": "积木工具用于发现附近的显示设备、SSH、屏幕和文件共享服务，并核对你选定的 SSH 主机。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "近くの AirPlay・SSH デバイスを検出し、選択した SSH ホストを確認します。"
+            "value": "近くのディスプレイ、SSH、画面共有、ファイル共有サービスを検出し、選択した SSH ホストを確認します。"
           }
         }
       }

@@ -5,6 +5,7 @@ struct DeviceAppearance: Codable, Equatable {
     var icon: String
     var colorHex: String
     var emoji: String? = nil
+    var hardware: HardwareChoice? = nil
 
     static func isValidCustomGlyph(_ glyph: String) -> Bool {
         guard !glyph.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
@@ -31,6 +32,13 @@ struct DeviceProfile: Codable, Equatable, Identifiable {
     let createdAt: Date
     var fallbackName: String? = nil
     var appearance: DeviceAppearance? = nil
+    var linkOptions: [String: LinkOptions]? = nil
+    var suggestedMethods: [String]? = nil
+    var ignoredSuggestions: [String]? = nil
+    var configuredLinks: [ConfiguredLink]? = nil
+    var controlPeer: String? = nil
+    var controlHistory: [ControlHistoryItem]? = nil
+    var handoffSupported: Bool? = nil
 }
 
 struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
@@ -39,6 +47,8 @@ struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
     var observation: DeviceObservation
     let addedSource: String?
     var sshLogin: DeviceSSHLoginRecord?
+    var accounts: [SSHAccount]? = nil
+    var airPlay: AirPlayRecord?
     fileprivate var sshLoginInvalidated: Bool?
     fileprivate(set) var sshAuthenticationFailedAt: Date?
 
@@ -57,7 +67,20 @@ struct DeviceServiceEntry: Codable, Equatable, Identifiable, Sendable {
         sshLoginInvalidated == true ? nil : sshLogin
     }
 
+    fileprivate mutating func remember(_ login: DeviceSSHLoginRecord) {
+        var list = accounts ?? []
+        if let prior = sshLogin, !list.contains(where: { $0.matches(prior) }) {
+            list.append(.init(login: prior, invalid: validSSHLogin == nil))
+        }
+        if let index = list.firstIndex(where: { $0.matches(login) }) {
+            list[index].login = login
+            list[index].invalid = false
+        } else { list.append(.init(login: login)) }
+        accounts = list
+    }
+
     fileprivate mutating func invalidateSSHLogin() {
+        if let accounts { self.accounts = accounts.map { var item = $0; item.invalid = true; return item } }
         sshAuthenticationFailedAt = nil
         if sshLogin != nil { sshLoginInvalidated = true }
     }
@@ -279,6 +302,9 @@ struct DeviceDirectory {
             snapshot = try Snapshot.fromRecords(loaded.records)
             revision = loaded.revision
             self.repository = repository
+            var migrated = snapshot
+            for index in migrated.profiles.indices { migrated.profiles[index].migrateLinks() }
+            try commit(migrated)
         } catch DeviceDirectoryRepositoryError.invalidRecord {
             throw DeviceDirectoryError.invalidDirectory
         }
@@ -548,7 +574,7 @@ struct DeviceDirectory {
             newProfile = profile
         }
 
-        let isLastEntry = !entries.contains { $0.deviceID == sourceDeviceID && $0.id != entryID }
+        let isLastEntry = !profiles[sourceIndex].ownsOtherLinks && !entries.contains { $0.deviceID == sourceDeviceID && $0.id != entryID }
         if isLastEntry && emptyPolicy == nil { throw DeviceDirectoryError.emptyProfilePolicyRequired }
         let appliedPolicy = isLastEntry ? emptyPolicy : nil
         var updated = snapshot
@@ -569,6 +595,8 @@ struct DeviceDirectory {
                                  targetProfileID: targetID, entryIDs: [entryID]))
         }
         updated.entries[index].deviceID = targetID
+        updated.entries[index].airPlay = nil
+        updated.entries[index].invalidateSSHLogin()
         updated.record(.init(.moved, transactionID: transactionID, recordedAt: recordedAt,
                              sourceProfileID: sourceDeviceID, targetProfileID: targetID,
                              entryIDs: [entryID], emptyPolicy: appliedPolicy))
@@ -640,6 +668,13 @@ struct DeviceDirectory {
         return updated.entries[index].deviceID
     }
 
+    mutating func rejectAccount(_ route: SSHRoute, for entry: DeviceServiceEntry) throws {
+        guard let i = entries.firstIndex(of: entry), let index = entry.accounts?.firstIndex(where: { route.matches($0.login) }) else { return }
+        var updated = snapshot
+        updated.entries[i].accounts?[index].invalid = true
+        try commit(updated)
+    }
+
     mutating func recordSSHLogin(_ login: DeviceSSHLoginRecord, for entry: DeviceServiceEntry) throws {
         try Self.validateSSHLogin(login, for: entry.observation)
         try updateSSHLogin(for: entry, login: login)
@@ -657,7 +692,7 @@ struct DeviceDirectory {
         }
         let current = entries[index]
         guard entry.deviceID == current.deviceID, Self.sameSSHLoginTarget(entry.observation, current.observation),
-              entry.sshLogin == current.sshLogin, entry.sshLoginInvalidated == current.sshLoginInvalidated,
+              entry.accounts == current.accounts, entry.sshLogin == current.sshLogin, entry.sshLoginInvalidated == current.sshLoginInvalidated,
               entry.sshAuthenticationFailedAt == current.sshAuthenticationFailedAt else {
             throw DeviceDirectoryError.staleConfirmation
         }
@@ -667,11 +702,21 @@ struct DeviceDirectory {
                   login.verifiedAt > (current.sshLogin?.verifiedAt ?? .distantPast) else {
                 throw DeviceDirectoryError.staleConfirmation
             }
+            updated.entries[index].remember(login)
             updated.entries[index].sshLogin = login
             updated.entries[index].sshLoginInvalidated = nil
             updated.entries[index].sshAuthenticationFailedAt = nil
         } else {
+            if let login = entry.sshLogin { updated.entries[index].remember(login) }
+            let saved = updated.entries[index].accounts
             updated.entries[index].invalidateSSHLogin()
+            if rejectedAt != nil {
+                updated.entries[index].accounts = saved?.map { account in
+                    var result = account
+                    if account.login == entry.sshLogin { result.invalid = true }
+                    return result
+                }
+            }
             updated.entries[index].sshAuthenticationFailedAt = rejectedAt
         }
         try commit(updated)
@@ -698,6 +743,83 @@ struct DeviceDirectory {
         var updated = snapshot
         updated.profiles[index].appearance = normalized
         updated.record(.init(.configured, targetProfileID: deviceID))
+        try commit(updated)
+    }
+
+    mutating func setLinkOptions(_ options: LinkOptions?, method: LinkMethod, profileID: UUID) throws {
+        guard let index = profiles.firstIndex(where: { $0.id == profileID }) else { throw DeviceDirectoryError.deviceNotFound }
+        if let options, method.scheme != nil, LinkDestination.url(method: method, address: options.address) == nil {
+            throw DeviceDirectoryError.invalidDirectory
+        }
+        var updated = snapshot
+        if method.service == nil && method != .control {
+            try updated.profiles[index].editLink(options, method: method, replacing: profiles[index].instances(method).first)
+            return try commit(updated)
+        }
+        var all = profiles[index].linkOptions ?? [:]
+        all[method.rawValue] = options
+        updated.profiles[index].linkOptions = all.isEmpty ? nil : all
+        try commit(updated)
+    }
+
+    mutating func addCustomDevice(name: String, methods: Set<String>) throws -> UUID {
+        guard let name = Self.nonempty(name) else { throw DeviceDirectoryError.newProfileNameRequired }
+        let profile = DeviceProfile(id: UUID(), nickname: name, createdAt: Date(), fallbackName: name,
+                                    suggestedMethods: methods.sorted())
+        var updated = snapshot
+        updated.profiles.append(profile)
+        updated.record(.init(.created, targetProfileID: profile.id))
+        try commit(updated)
+        return profile.id
+    }
+
+    mutating func toggleSuggestion(_ method: LinkMethod, for owner: UUID) throws {
+        guard let i = profiles.firstIndex(where: { $0.id == owner }) else { throw DeviceDirectoryError.deviceNotFound }
+        var updated = snapshot
+        var hidden = Set(profiles[i].ignoredSuggestions ?? [])
+        if !hidden.insert(method.id).inserted { hidden.remove(method.id) }
+        updated.profiles[i].ignoredSuggestions = hidden.sorted()
+        try commit(updated)
+    }
+
+    mutating func changeInstance(_ value: LinkOptions?, method: LinkMethod, owner: UUID, replacing original: ConfiguredLink?, provider: LinkContribution? = nil) throws {
+        guard let index = profiles.firstIndex(where: { $0.id == owner }), method.service == nil, method != .control else {
+            throw DeviceDirectoryError.staleConfirmation
+        }
+        var updated = snapshot
+        try updated.profiles[index].editLink(value, method: method, replacing: original, provider: provider)
+        try commit(updated)
+    }
+
+    mutating func recordControl(_ snapshot: ControlSnapshot) throws {
+        var updated = self.snapshot
+        for index in updated.profiles.indices {
+            guard let peer = updated.profiles[index].controlPeer else { continue }
+            updated.profiles[index].noteControl(snapshot.peers.contains(peer), at: snapshot.observedAt)
+        }
+        try commit(updated)
+    }
+
+    mutating func setContinuity(_ id: UUID, peer: String?, handoff: Bool?) throws {
+        guard let index = profiles.firstIndex(where: { $0.id == id }) else { throw DeviceDirectoryError.deviceNotFound }
+        if let peer {
+            guard !profiles.contains(where: { $0.id != id && $0.controlPeer == peer })
+            else { throw DeviceDirectoryError.conflictingIdentityEvidence }
+        }
+        var updated = snapshot
+        if let peer, profiles[index].controlPeer != peer {
+            updated.profiles[index].noteControl(true, at: .now)
+        }
+        updated.profiles[index].controlPeer = peer
+        updated.profiles[index].handoffSupported = handoff
+        try commit(updated)
+    }
+
+    mutating func updateAirPlay(_ entry: DeviceServiceEntry, _ record: AirPlayRecord) throws {
+        guard entry.observation.kind == .airplay, let index = entries.firstIndex(of: entry)
+        else { throw DeviceDirectoryError.staleConfirmation }
+        var updated = snapshot
+        updated.entries[index].airPlay = record
         try commit(updated)
     }
 
@@ -741,7 +863,10 @@ struct DeviceDirectory {
         if let emoji = appearance.emoji, !DeviceAppearance.isValidCustomGlyph(emoji) {
             throw DeviceDirectoryError.invalidAppearanceEmoji
         }
-        return DeviceAppearance(icon: icon, colorHex: colorHex, emoji: nonempty(appearance.emoji))
+        if let data = appearance.hardware?.png, data.count > HardwareImageImport.limit {
+            throw DeviceDirectoryError.invalidAppearanceIcon
+        }
+        return DeviceAppearance(icon: icon, colorHex: colorHex, emoji: nonempty(appearance.emoji), hardware: appearance.hardware)
     }
 
     private static func validateNewEntry(
@@ -799,6 +924,10 @@ struct DeviceDirectory {
     private static func updateObservation(_ observation: DeviceObservation, in entry: inout DeviceServiceEntry) {
         if entry.sshLogin != nil || entry.sshAuthenticationFailedAt != nil, !sameSSHLoginTarget(entry.observation, observation) {
             entry.invalidateSSHLogin()
+        }
+        if entry.airPlay != nil && (entry.observation.name != observation.name ||
+            Set(entry.observation.evidence) != Set(observation.evidence)) {
+            entry.airPlay = nil
         }
         entry.observation = observation
     }

@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 struct DeviceManagementPane: View {
-    @StateObject private var model = DeviceManagementModel()
+    @StateObject private var model = DeviceManagementModel.shared
     @StateObject private var windowVisibility = DeviceManagementWindowVisibility()
     @State private var sheet: DeviceManagementRoute?
     @State private var isPresented = false
@@ -24,6 +24,7 @@ struct DeviceManagementPane: View {
                     .accessibilityIdentifier("devices.add")
                 }
             }
+            CurrentAirPlayDisplay(monitor: model.airPlay)
             if let error = model.storageError {
                 SettingsInlineFeedback(kind: .error, title: L10n.string("devices.directory.error"), detail: error)
             } else {
@@ -45,14 +46,20 @@ struct DeviceManagementPane: View {
                             .padding(.horizontal, 7).padding(.vertical, 2)
                             .background(.secondary.opacity(0.12), in: Capsule())
                     }
+                    if model.singleUnassignedPeer != nil {
+                        Label(LinkCopy.text("control.notice"), systemImage: "keyboard")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("devices.control.unassigned")
+                    }
                     DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: model.entries)) { now in
                         let conflicts = Set(model.pendingReviews.filter(\.hasSSHIdentityConflict).flatMap(\.candidateEntryIDs))
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 16) {
                             ForEach(model.profiles) { profile in
                                 let entries = model.savedEntries(for: profile.id)
                                 let name = model.displayName(for: profile)
-                                let status = DeviceStatusIndicator(result: model.deviceStatus(for: entries, now: now))
+                                let status = DeviceStatusIndicator(result: model.deviceStatus(for: entries, profileID: profile.id, now: now))
                                 let hasSSHIdentityConflict = entries.contains { conflicts.contains($0.id) }
+                                let activity = model.activities(for: profile).first.map { LinkCopy.text($0.titleKey) }
                                 let summary = hasSSHIdentityConflict
                                     ? L10n.format("devices.entry.fact", status.summary, L10n.string("devices.identity.review"))
                                     : status.summary
@@ -61,13 +68,13 @@ struct DeviceManagementPane: View {
                                 } label: {
                                     DeviceSavedCard(
                                         profile: profile, name: name, entries: entries, status: status,
-                                        hasSSHIdentityConflict: hasSSHIdentityConflict
+                                        hasSSHIdentityConflict: hasSSHIdentityConflict, activity: activity
                                     )
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(L10n.format("devices.details.accessibility", name))
                                 .help(L10n.format("devices.entry.fact", name, summary))
-                                .accessibilityValue(summary)
+                                .accessibilityValue([summary, activity, profile.hasHandoff ? LinkCopy.text("handoff.support") : nil].compactMap { $0 }.joined(separator: " · "))
                                 .accessibilityIdentifier("devices.card." + profile.id.uuidString)
                             }
                         }
@@ -78,25 +85,38 @@ struct DeviceManagementPane: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .sheet(isPresented: isShowingSheet) {
             DeviceManagementFlow(model: model, route: $sheet)
+                .allowsQuitWhenIdle()
         }
         .background {
+            DeviceProviderBridge(model: model)
             MainWindowAttachmentObserver(onAttach: windowVisibility.attach, onDetach: windowVisibility.detach)
                 .frame(width: 0, height: 0)
         }
         .onReceive(DeviceManagementWindowVisibility.notifications) { notification in
             windowVisibility.handle(notification)
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)
+            .merge(with: NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification))) { _ in
+                if isPresented && windowVisibility.isVisible { model.requestSystemRefresh() }
+            }
         .onReceive(windowVisibility.$isVisible) { isVisible in
             model.monitorReachability(in: reachabilityScope(isVisible: isVisible))
         }
         .onChange(of: reachabilityScope(isVisible: windowVisibility.isVisible), initial: true) { _, scope in
             model.monitorReachability(in: scope)
+            if scope != nil { model.requestSystemRefresh() }
+        }
+        .task(id: isPresented && windowVisibility.isVisible) {
+            model.airPlay.showLiveDisplays(isPresented && windowVisibility.isVisible)
+            await model.watchInteractions(visible: isPresented && windowVisibility.isVisible)
         }
         .onAppear {
             isPresented = true
+            model.airPlay.start()
         }
         .onDisappear {
             isPresented = false
+            model.airPlay.showLiveDisplays(false)
             model.monitorReachability(in: nil)
         }
     }
@@ -113,7 +133,7 @@ struct DeviceManagementPane: View {
         case .profile(let id): scope = .profile(id)
         case nil: scope = .directory
         }
-        return model.hasReachabilityTargets(in: scope) ? scope : nil
+        return model.profiles.isEmpty ? nil : scope
     }
 
     private var canCheckStatus: Bool {
@@ -155,7 +175,7 @@ struct DeviceManagementPane: View {
         if model.storageError != nil {
             return L10n.string("devices.status.check.unavailable")
         }
-        if !model.hasReachabilityTargets(in: .directory) {
+        if model.profiles.isEmpty {
             return L10n.string("devices.status.check.noAddresses")
         }
         if model.scanState == .scanning {
@@ -166,6 +186,8 @@ struct DeviceManagementPane: View {
 
     private func checkStatus() {
         guard canCheckStatus else { return }
+        Task { await model.refreshInteractions() }
+        model.airPlay.refresh()
         model.requestReachabilityCheck()
     }
 
@@ -274,6 +296,7 @@ private struct DeviceSavedCard: View {
     let entries: [DeviceServiceEntry]
     let status: DeviceStatusIndicator
     let hasSSHIdentityConflict: Bool
+    let activity: String?
 
     var body: some View {
         let appearance = DeviceCardStyle.appearance(for: profile, entries: entries)
@@ -294,8 +317,8 @@ private struct DeviceSavedCard: View {
                         status.fixedSize(horizontal: true, vertical: false)
                     }
 
-                    Text(observation.map { $0.address ?? $0.name } ?? "")
-                        .font(.caption.monospaced())
+                    Text(activity ?? DeviceCardStyle.product(appearance)?.shortName ?? observation.map { $0.address ?? $0.name } ?? "")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1, reservesSpace: true)
                         .truncationMode(.middle)
@@ -310,6 +333,7 @@ private struct DeviceSavedCard: View {
                         .frame(minHeight: 18)
                         .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: BlocksVisualTokens.CornerRadius.small))
                 }
+                if profile.hasHandoff { CapabilityLabel() }
                 if hasSSHIdentityConflict {
                     Spacer(minLength: 0)
                     Image(systemName: "exclamationmark.triangle")
@@ -355,10 +379,11 @@ struct DeviceReachabilityTimeline<Content: View>: View {
     }
 }
 
-private struct DeviceStatusIndicator: View {
+struct DeviceStatusIndicator: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 
     let result: DeviceStatusResult
+    var showTitle = false
 
     private var appearance: (key: String, color: Color) {
         switch result.kind {
@@ -383,13 +408,14 @@ private struct DeviceStatusIndicator: View {
     var body: some View {
         HStack(spacing: BlocksVisualTokens.Spacing.xs) {
             DeviceStatusDot(color: appearance.color)
-            if differentiateWithoutColor {
+            if differentiateWithoutColor || showTitle {
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
-        .accessibilityHidden(true)
+        .accessibilityHidden(!showTitle)
+        .accessibilityLabel(title)
     }
 }
 
@@ -477,8 +503,7 @@ extension DeviceObservation {
         switch kind {
         case .airplay:
             if let model, !model.isEmpty {
-                let label = model.range(of: #"^Macmini\d+,\d+$"#, options: .regularExpression) == nil
-                    ? model : "Mac mini"
+                let label = HardwareCatalog.shared.product(model)?.shortName ?? model
                 return L10n.format("devices.airplay.summary", label)
             }
             return protocolName

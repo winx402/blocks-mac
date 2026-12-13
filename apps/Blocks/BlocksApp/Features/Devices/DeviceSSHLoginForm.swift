@@ -32,6 +32,11 @@ struct DeviceSSHCredentials: Sendable {
         privateKeyPath = record.privateKeyPath ?? ""
     }
 
+    func hasInput(comparedTo record: DeviceSSHLoginRecord?) -> Bool {
+        username != (record?.username ?? "") || privateKeyPath != (record?.privateKeyPath ?? "") ||
+            method != .automatic || !secret.isEmpty
+    }
+
     var isComplete: Bool {
         method != .privateKey || !privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -198,6 +203,20 @@ struct DeviceSSHVerifyPage: View {
             } else if task != nil || !interaction.loaded {
                 ProgressView(L10n.string("devices.ssh.checking"))
             } else {
+                if let accounts = entry.accounts, accounts.count > 1 {
+                    Menu(GraphText.get("accounts")) {
+                        ForEach(accounts) { account in
+                            let record = account.login
+                            Button(record.username + " · " + (record.alias ?? entry.observation.name)) {
+                                selectedHost = interaction.hosts.first { $0.id == (record.hostID ?? record.alias) }
+                                search = selectedHost?.id ?? ""
+                                credentials = DeviceSSHCredentials(record: record)
+                                credentials.overridesUsername = true
+                            }
+                            .disabled(record.hostID != nil && !interaction.hosts.contains { $0.id == record.hostID })
+                        }
+                    }.fixedSize()
+                }
                 DeviceSSHHostPicker(
                     interaction: interaction, query: $search, selection: $selectedHost,
                     current: entry.observation, preferredID: entry.sshLogin?.hostID ?? entry.sshLogin?.alias
@@ -228,6 +247,7 @@ struct DeviceSSHVerifyPage: View {
                     .accessibilityIdentifier("devices.login.submit")
             }
         }
+        .protectsSheetWork(task != nil || interaction.request != nil || credentials.hasInput(comparedTo: entry.sshLogin))
         .task { await interaction.load() }
         .onChange(of: interaction.loaded) { _, loaded in
             guard loaded, search.isEmpty else { return }
@@ -263,9 +283,12 @@ struct DeviceSSHVerifyPage: View {
                 errorMessage = error.localizedDescription
                 if error is DeviceSSHConfigError || (error as? DeviceSSHProbeError) == .configuredRouteFailed { return }
                 do {
-                    try model.invalidateSSHLogin(
-                        for: entry, authenticationRejected: (error as? DeviceSSHLoginError) == .authenticationFailed
-                    )
+                    let rejected = (error as? DeviceSSHLoginError) == .authenticationFailed
+                    if let route = interaction.attemptedRoute, let current = entry.sshLogin, !route.matches(current) {
+                        if rejected { try model.rejectAccount(route, for: entry) }
+                    } else if interaction.attemptedRoute != nil {
+                        try model.invalidateSSHLogin(for: entry, authenticationRejected: rejected)
+                    }
                     if let updated = model.entries.first(where: { $0.id == entry.id }) {
                         entry = updated
                     }

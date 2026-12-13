@@ -72,6 +72,7 @@ struct SelectionHelperSetupView: View {
             Button(L10n.string("common.close")) { dismiss() }
                 .keyboardShortcut(.cancelAction)
         }
+        .allowsQuitWhenIdle(busy: controller.isPairing)
         .task {
             controller.refresh(allowLaunch: false)
             while !Task.isCancelled {

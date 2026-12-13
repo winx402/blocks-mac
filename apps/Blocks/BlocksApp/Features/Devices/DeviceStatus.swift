@@ -17,9 +17,14 @@ enum DeviceSessionState: Sendable { case disconnected, connecting, connected }
 enum DeviceVerificationState: Sendable { case unverified, succeeded, failed, expired }
 
 struct DeviceConnectionSession: Identifiable, Sendable {
-    let id = UUID()
+    let id: UUID
     let entryID: UUID
     private(set) var connectedAt: Date?
+
+    init(id: UUID = UUID(), entryID: UUID) {
+        self.id = id
+        self.entryID = entryID
+    }
 
     mutating func connected(at date: Date) {
         if connectedAt == nil { connectedAt = date }
@@ -66,7 +71,7 @@ enum DeviceProtocolStatusMapper {
     }
 
     static func map(
-        entry: DeviceServiceEntry, service: DeviceReachabilityResult?, session: DeviceConnectionSession?, now: Date
+        entry: DeviceServiceEntry, service: DeviceReachabilityResult?, session: DeviceConnectionSession?, now: Date, since: Date = .distantPast
     ) -> DeviceConnectionStatus {
         var response = service.flatMap { isRecent($0.at, at: now) ? $0 : nil } ?? DeviceReachabilityResult(.unknown)
         var verification = DeviceVerificationState.unverified
@@ -75,7 +80,7 @@ enum DeviceProtocolStatusMapper {
             // that the pinned server replied. Only the former proves usability.
             let success = entry.validSSHLogin?.verifiedAt
             let failure = entry.sshAuthenticationFailedAt
-            if let date = failure ?? success, date <= now {
+            if let date = failure ?? success, date <= now, date >= since {
                 if isRecent(date, at: now) {
                     verification = failure == nil ? .succeeded : .failed
                     if date > (response.at ?? .distantPast) {

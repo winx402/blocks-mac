@@ -238,6 +238,7 @@ struct PluginInstallationReviewSheet: View {
             .disabled(isProcessing)
             .accessibilityLabel(L10n.string("plugin.center.install.approve"))
         }
+        .allowsQuitWhenIdle(busy: isProcessing)
     }
 
     private func reviewText(_ title: String, _ text: String) -> some View {

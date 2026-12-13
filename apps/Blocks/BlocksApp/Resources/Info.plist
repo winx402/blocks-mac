@@ -52,9 +52,13 @@
 	<array>
 		<string>_airplay._tcp</string>
 		<string>_ssh._tcp</string>
+		<string>_rfb._tcp</string>
+		<string>_smb._tcp</string>
+		<string>_webdavs._tcp</string>
+		<string>_sftp-ssh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Blocks discovers nearby AirPlay and SSH devices and verifies the SSH hosts you select.</string>
+	<string>Blocks discovers nearby displays, SSH, screen and file sharing services and verifies selected SSH hosts.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Blocks for Mac reads screen content only when you explicitly start a capture.</string>
 </dict>

@@ -84,6 +84,7 @@ struct FeedbackSettingsSection: View {
                 .disabled(context.account.isEmpty)
                 .keyboardShortcut(.defaultAction)
             }
+            .allowsQuitWhenIdle(busy: controller.isBusy)
         }
         .sheet(isPresented: $showComposer) { FeedbackComposerView() }
         .sheet(isPresented: $showLatest) {

@@ -569,6 +569,7 @@ private struct ScreenshotEditorConfigurationSheet: View {
             .keyboardShortcut(.defaultAction)
         }
         .frame(maxHeight: 520)
+        .allowsQuitWhenIdle()
         .alert(L10n.string("settings.screenshot.tools.restore"), isPresented: $confirmsRestore) {
             Button(L10n.string("common.cancel"), role: .cancel) {}
                 .keyboardShortcut(.cancelAction)

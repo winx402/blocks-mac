@@ -14,6 +14,19 @@ struct DeviceDiscovery: Sendable {
     var browseDuration: TimeInterval = 3
     var sshTimeout: TimeInterval = 5
 
+    func airPlayReceivers() async throws -> [DeviceObservation] {
+        let result = try await DeviceBonjourBrowse(kind: .airplay).run(duration: browseDuration)
+        try Task.checkCancellation()
+        return result.issue == nil ? result.observations : []
+    }
+
+    func advertisedTargets(_ method: LinkMethod) async throws -> (targets: [String], issue: String?) {
+        guard let type = method.bonjourType else { return ([], nil) }
+        let result = try await DeviceBonjourBrowse(client: method, type: type).run(duration: browseDuration)
+        try Task.checkCancellation()
+        return (result.targets, result.issue)
+    }
+
     func scan() async throws -> DeviceDiscoveryResult {
         async let airPlay = DeviceBonjourBrowse(kind: .airplay).run(duration: browseDuration)
         async let ssh = DeviceBonjourBrowse(kind: .ssh).run(duration: browseDuration)
@@ -22,7 +35,7 @@ struct DeviceDiscovery: Sendable {
         return Self.browseResult(
             observations: results.flatMap(\.observations),
             issues: results.compactMap(\.issue),
-            completedKinds: Set(results.filter { $0.issue == nil }.map(\.kind))
+            completedKinds: Set(results.filter { $0.issue == nil }.compactMap(\.kind))
         )
     }
 
@@ -48,7 +61,8 @@ struct DeviceDiscovery: Sendable {
 /// A single Bonjour browse session. Its DNSServiceRefs and callbacks belong to one serial queue.
 private final class DeviceBonjourBrowse: @unchecked Sendable {
     struct Result: Sendable {
-        let kind: DeviceServiceKind
+        let kind: DeviceServiceKind?
+        let targets: [String]
         let observations: [DeviceObservation]
         let issue: String?
     }
@@ -65,7 +79,10 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
         var locator: String { "\(source)/\(interface)/\(name)" }
     }
 
-    private let kind: DeviceServiceKind
+    private let kind: DeviceServiceKind?
+    private let serviceType: String
+    private let client: LinkMethod?
+    private var advertised: [Instance: String] = [:]
     private let queue = DispatchQueue(label: "blocks.devices.bonjour")
     private var continuation: CheckedContinuation<Result, Error>?
     private var browser: DNSServiceRef?
@@ -73,7 +90,17 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
     private var resolvers: [DNSServiceRef: Instance] = [:]
     private var cancelled = false
 
-    init(kind: DeviceServiceKind) { self.kind = kind }
+    init(kind: DeviceServiceKind) {
+        self.kind = kind
+        client = nil
+        serviceType = kind == .airplay ? "_airplay._tcp" : "_ssh._tcp"
+    }
+
+    init(client: LinkMethod, type: String) {
+        self.client = client
+        kind = nil
+        serviceType = type
+    }
 
     func run(duration: TimeInterval) async throws -> Result {
         try Task.checkCancellation()
@@ -97,7 +124,7 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
     }
 
     private func start(duration: TimeInterval) {
-        let type = kind == .airplay ? "_airplay._tcp" : "_ssh._tcp"
+        let type = serviceType
         var ref: DNSServiceRef?
         let code = DNSServiceBrowse(
             &ref, 0, 0, type, "local.",
@@ -126,6 +153,7 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
 
     private func serviceChanged(_ instance: Instance, added: Bool) {
         guard added else {
+            advertised.removeValue(forKey: instance)
             entries.removeValue(forKey: instance)
             if let ref = resolvers.first(where: { $0.value == instance })?.key {
                 resolvers.removeValue(forKey: ref)
@@ -133,8 +161,8 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
             }
             return
         }
-        guard entries[instance] == nil else { return }
-        entries[instance] = observation(for: instance)
+        guard entries[instance] == nil, advertised[instance] == nil, !resolvers.values.contains(instance) else { return }
+        if let kind { entries[instance] = observation(kind: kind, for: instance) }
         var ref: DNSServiceRef?
         let code = DNSServiceResolve(
             &ref, 0, instance.interface, instance.name, instance.type, instance.domain,
@@ -167,8 +195,14 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
         let target = String(cString: host)
         let address = target.isEmpty || target == "." ? nil : target
         let port = Int(UInt16(bigEndian: port))
+        guard let kind else {
+            if let client, let address {
+                advertised[instance] = client.advertisedAddress(address, port: port)
+            }
+            return
+        }
         entries[instance] = observation(
-            for: instance,
+            kind: kind, for: instance,
             host: address,
             port: port == 0 ? nil : port,
             model: Self.txtValue("model", length: txtLength, record: txtRecord),
@@ -177,7 +211,7 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
     }
 
     private func observation(
-        for instance: Instance,
+        kind: DeviceServiceKind, for instance: Instance,
         host: String? = nil,
         port: Int? = nil,
         model: String? = nil,
@@ -222,7 +256,7 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
             return
         }
 
-        let service = kind == .airplay ? "AirPlay" : "SSH"
+        let service = client?.name ?? (kind == .airplay ? "AirPlay" : "SSH")
         let issue: String?
         switch code.map(Int.init) {
         case kDNSServiceErr_PolicyDenied, kDNSServiceErr_NoAuth:
@@ -255,6 +289,30 @@ private final class DeviceBonjourBrowse: @unchecked Sendable {
                     && entry.model == candidate.model && entry.evidence == candidate.evidence
             }
         }.values.sorted { ($0.name, $0.id) < ($1.name, $1.id) }
-        continuation.resume(returning: Result(kind: kind, observations: observations, issue: issue))
+        continuation.resume(returning: Result(kind: kind, targets: Set(advertised.values).sorted(), observations: observations, issue: issue))
+    }
+}
+
+extension LinkMethod {
+    var bonjourType: String? {
+        switch self {
+        case .vnc: "_rfb._tcp"
+        case .smb: "_smb._tcp"
+        case .webdav: "_webdavs._tcp"
+        case .sftp: "_sftp-ssh._tcp"
+        default: nil
+        }
+    }
+
+    /// Ignore arbitrary TXT parameters. Never treat a service label as an authenticated identity.
+    func advertisedAddress(_ host: String, port: Int) -> String? {
+        guard bonjourType != nil, (1...65535).contains(port) else { return nil }
+        let base = host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        guard !base.isEmpty, base.unicodeScalars.allSatisfy({
+            CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-")).contains($0)
+        }) else { return nil }
+        let target = base + ":" + String(port)
+        guard LinkDestination.url(method: self, address: target + (mountable ? "/check" : "")) != nil else { return nil }
+        return target + (mountable ? "/" : "")
     }
 }

@@ -66,6 +66,7 @@ struct FeedbackComposerView: View {
                     || (report == nil && draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }
+        .allowsQuitWhenIdle(busy: controller.isBusy || (controller.issueURL == nil && (!draft.title.isEmpty || !draft.body.isEmpty)))
         .onAppear {
             controller.prepareComposer()
             if report != nil { showPreview() }

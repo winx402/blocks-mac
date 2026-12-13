@@ -73,6 +73,7 @@ struct PermissionRecoveryView: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
+        .allowsQuitWhenIdle(busy: store.recoveryState?.isInFlight == true)
         .interactiveDismissDisabled(store.recoveryState?.isInFlight == true)
         .task {
             while !Task.isCancelled {

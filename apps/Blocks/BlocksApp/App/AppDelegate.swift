@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindowPresentationCoordinator.applicationDidFinishLaunching()
         guard BlocksRuntimeEnvironment.isUnitTestHost else {
             Self.menuBarController.install()
+            Task { @MainActor in DeviceManagementModel.shared.airPlay.start() }
             return
         }
         // Interactive device verification supplies a separate storage root and

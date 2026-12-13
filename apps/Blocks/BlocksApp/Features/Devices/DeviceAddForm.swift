@@ -40,6 +40,8 @@ struct DeviceAddForm: View {
     let onCancel: () -> Void
     let onSaved: (UUID) -> Void
 
+    @State private var customName = ""
+    @State private var suggestions = Set<String>()
     @State private var method: DeviceAddMethod = .nearby
     @State private var scannedEntryIDs: Set<UUID>?
     @State private var selection: DeviceConnectionSelection?
@@ -125,6 +127,8 @@ struct DeviceAddForm: View {
                     SettingsSection(title: L10n.string("devices.entry.discovered")) {
                         DeviceEntryFacts(observation: selectedNearby.observation)
                     }
+                } else if isChoosingMethod && method == .custom {
+                    CustomDeviceForm(name: $customName, choices: $suggestions)
                 } else if showsManualInput {
                     manualForm
                     DeviceSSHConfigNotice(interaction: interaction)
@@ -173,6 +177,7 @@ struct DeviceAddForm: View {
 
             if interaction.request == nil { primaryAction }
         }
+        .protectsSheetWork(hasPendingInput)
         .task(id: wantsSSH) {
             if wantsSSH { await interaction.load() }
         }
@@ -181,6 +186,21 @@ struct DeviceAddForm: View {
             stopCheck()
             credentials.secret = ""
         }
+    }
+
+    private var hasPendingInput: Bool {
+        if checkTask != nil || interaction.request != nil || !customName.isEmpty || !suggestions.isEmpty ||
+            !nickname.isEmpty || !portText.isEmpty || selectedEntryID != nil || selectedHost != nil ||
+            credentials.hasInput(comparedTo: nil) { return true }
+        if isHub && selectedDeviceID != nil { return true }
+        guard let selection else { return !host.isEmpty }
+        let defaults: DeviceConnectionSelection
+        if case .supplement(_, let initial) = source {
+            defaults = initial
+        } else {
+            defaults = DeviceConnectionSelection(name: selection.name, candidates: selection.candidates)
+        }
+        return host != defaults.host || selection.checked != defaults.checked || selection.manualSSH != defaults.manualSSH
     }
 
     private var candidate: DeviceCandidate? {
@@ -572,7 +592,13 @@ struct DeviceAddForm: View {
 
     @ViewBuilder
     private var primaryAction: some View {
-        if candidate == nil, let selection {
+        if isChoosingMethod && method == .custom {
+            Button(L10n.string("common.save")) {
+                save { try model.addCustomDevice(name: customName, methods: suggestions) }
+            }.keyboardShortcut(.defaultAction)
+                .disabled(customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("devices.custom.save")
+        } else if candidate == nil, let selection {
             let action = includesSSH(selection) ? "devices.login.save" : (isHub ? "common.save" : "devices.connections.add")
             Button(L10n.string(action)) {
                 saveSelection(selection)

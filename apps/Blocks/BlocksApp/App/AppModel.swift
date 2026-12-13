@@ -448,6 +448,8 @@ final class AppModel: ObservableObject {
                 && !ownsPermissionRestartPreparation
                 && !AppUpdateCoordinator.shared.isPreparingInstallation
                 && applicationLifecycle.state == .active
+        }, canTerminate: {
+            !AppTerminationCoordinator.hasBlockingModal(windows: NSApp.windows, modal: NSApp.modalWindow)
         }, prepare: { [weak self] in
             guard let self else { throw CancellationError() }
             try await prepareOwnedApplicationUpdate()

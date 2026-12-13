@@ -7,7 +7,10 @@ struct DeviceDetailsSheet: View {
     @ObservedObject private var model: DeviceManagementModel
     @Binding private var profileID: UUID
     @State private var page: Page = .profile
-    @State private var expandedEntries: Set<UUID> = []
+    @AppStorage("devices.localIdentity.v1") private var localData = Data()
+    @State private var pickingProduct = false
+    @State private var fromCatalog = false
+    @State private var featureError: String?
     @State private var profileOffset: CGFloat = 0
     @State private var returnFocus: ProfileFocus?
     @FocusState private var focusedAction: ProfileFocus?
@@ -15,6 +18,10 @@ struct DeviceDetailsSheet: View {
 
     fileprivate enum ProfileFocus: Hashable {
         case menu
+        case activity
+        case entry(UUID)
+        case history
+        case control
         case addConnection
         case login(UUID)
         case move(UUID)
@@ -23,6 +30,14 @@ struct DeviceDetailsSheet: View {
 
     private enum Page {
         case profile
+        case localAppearance
+        case catalog
+        case method(LinkMethod)
+        case connection(UUID)
+        case technology
+        case capabilities
+        case history
+        case control
         case addConnection(DeviceConnectionSelection)
         case appearance
         case rename
@@ -39,7 +54,7 @@ struct DeviceDetailsSheet: View {
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1024, height: 768)
         size = CGSize(
             width: min(630, max(1, visibleFrame.width - 48)),
-            height: min(548, max(1, visibleFrame.height - 96))
+            height: min(590, max(1, visibleFrame.height - 96))
         )
     }
 
@@ -57,11 +72,29 @@ struct DeviceDetailsSheet: View {
     }
 
     private func handleEscape() {
+        if pickingProduct { pickingProduct = false; return }
         if case .profile = page {
             dismiss()
         } else {
-            showProfile()
+            back()
         }
+    }
+
+    private func back() {
+        if fromCatalog {
+            fromCatalog = false
+            page = .catalog
+        } else { showProfile() }
+    }
+
+    private func openMethod(_ method: LinkMethod, catalog: Bool = false) {
+        fromCatalog = catalog
+        if method == .control { page = .control }
+        else if let kind = method.service {
+            let matches = model.savedEntries(for: profileID).filter { $0.observation.kind == kind }
+            if matches.count == 1 { page = .connection(matches[0].id) }
+            else { page = .method(method) }
+        } else { page = .method(method) }
     }
 
     @ViewBuilder
@@ -74,6 +107,105 @@ struct DeviceDetailsSheet: View {
         switch page {
         case .profile:
             profilePage(profile: profile, entries: entries, name: name, appearance: appearance)
+        case .localAppearance:
+            let local = LocalDeviceIdentity.displayed(localData)
+            DeviceAppearanceEditor(name: local.name, appearance: local.appearance, canSave: true,
+                                   onCancel: showProfile, isLocal: true,
+                                   detected: HardwareCatalog.shared.product(HardwareCatalog.localModel),
+                                   pickingProduct: $pickingProduct) { style, displayName in
+                localData = try JSONEncoder().encode(LocalDeviceIdentity(name: displayName, appearance: style))
+                showProfile()
+            }
+        case .catalog:
+            subpage(GraphText.get("catalog"), appearance) {
+                LinkSuggestionsView(model: model, profile: profile) { openMethod($0, catalog: true) }
+                ForEach(model.providers, id: \.definition.methodID) { provider in
+                    let saved = profile.configuredLinks?.first { $0.methodID == provider.definition.methodID }
+                    Button(provider.definition.displayName) {
+                        openMethod(.provided(provider.definition), catalog: true)
+                    }.help(saved == nil ? GraphText.get("add") : GraphText.get("manage"))
+                }
+                DeviceMethodCatalog(configured: profile.methods(entries: entries),
+                                    suggestions: ConnectionSuggestions.suggested(profile, entries: entries)) {
+                    openMethod($0, catalog: true)
+                }
+            }
+        case .method(let method):
+            subpage(method.name, appearance) {
+                if case .provided(let definition) = method {
+                    PluginConnectionEditor(model: model, profile: profile, definition: definition, onExit: showProfile)
+                } else if let kind = method.service {
+                    let matches = entries.filter { $0.observation.kind == kind }
+                    if matches.isEmpty {
+                        DeviceAvailableConnections(model: model, profileID: profile.id, name: name, entries: entries,
+                                                   requested: kind, onSelect: { page = .addConnection($0) })
+                    } else {
+                        ForEach(matches) { entry in entryView(entry, presentation: .summary) }
+                    }
+                } else {
+                    ConfiguredLinkEditor(model: model, profile: profile, method: method, onExit: showProfile)
+                        .id(method)
+                }
+            }
+        case .control:
+            subpage(LinkCopy.text("control"), appearance) {
+                ControlDetail(model: model, profile: profile)
+                DeviceLinkOptionsView(model: model, profileID: profile.id, method: .control, onExit: showProfile)
+            }
+        case .history:
+            subpage(L10n.string("devices.airplay.history"), appearance) {
+                DeviceHistoryView(entries: entries, controls: profile.controlHistory ?? [])
+            }
+        case .capabilities:
+            subpage(LinkCopy.text("capabilities"), appearance) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(LinkCopy.text("handoff.support"), isOn: Binding(
+                        get: { profile.hasHandoff },
+                        set: { value in
+                            do { try model.setHandoff(value, for: profile.id); featureError = nil }
+                            catch { featureError = error.localizedDescription }
+                        }
+                    )).toggleStyle(.switch).accessibilityIdentifier("devices.handoff.support")
+                    Text(LinkCopy.text("handoff.help")).font(.callout).foregroundStyle(.secondary)
+                    if let featureError { Text(featureError).foregroundStyle(.red) }
+                }.padding(16).blocksSurface(.section)
+                FeatureRow(icon: "keyboard", tint: .purple, title: LinkCopy.text("control"),
+                           value: LinkCopy.text(profile.controlPeer == nil ? "control.unbound" : "control.bound")) {
+                    showPage(.control, from: .menu)
+                }.blocksSurface(.section)
+            }
+        case .technology:
+            subpage(LinkCopy.text("technical"), appearance) {
+                if let product = DeviceCardStyle.product(appearance) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        LabeledContent(HardwareText.label("model"), value: product.displayName)
+                        LabeledContent(HardwareText.label("source"), value: HardwareText.label(appearance.hardware?.source == .product ? "manual" : "auto"))
+                        LabeledContent(HardwareText.label("identifier"), value: product.id).textSelection(.enabled)
+                    }.padding(16).blocksSurface(.section)
+                }
+                ForEach(entries) { entry in
+                    entryView(entry, presentation: .technical)
+                }
+                if entries.isEmpty {
+                    LabeledContent(L10n.string("devices.details.createdAt"),
+                                   value: profile.createdAt.formatted(date: .abbreviated, time: .shortened))
+                }
+            }
+        case .connection(let id):
+            let entry = entries.first { $0.id == id }
+            subpage(entry?.observation.kind == .ssh ? L10n.string("devices.profile.connections.ssh") : "AirPlay", appearance) {
+                if let entry {
+                    entryView(entry, presentation: .details)
+                    DeviceLinkOptionsView(model: model, profileID: profile.id,
+                                          method: entry.observation.kind == .airplay ? .airplay : .ssh,
+                                          onExit: showProfile)
+                    if entry.observation.kind == .airplay {
+                        Button { showPage(.history, from: .history) } label: {
+                            Label(L10n.string("devices.airplay.history"), systemImage: "clock.arrow.circlepath")
+                        }.buttonStyle(.link)
+                    }
+                }
+            }
         case .addConnection(let selection):
             DeviceAddForm(
                 model: model,
@@ -91,8 +223,11 @@ struct DeviceDetailsSheet: View {
                 name: name,
                 appearance: appearance,
                 canSave: canSave,
-                onCancel: showProfile
-            ) { appearance in
+                onCancel: showProfile,
+                fallbackIcon: DeviceCardStyle.fallback(entries.map(\.observation)),
+                detected: DeviceCardStyle.detected(entries),
+                pickingProduct: $pickingProduct
+            ) { appearance, _ in
                 try model.setAppearance(appearance, for: profile.id)
                 showProfile()
             }
@@ -139,19 +274,64 @@ struct DeviceDetailsSheet: View {
         }
     }
 
+    private func subpage<Content: View>(_ title: String, _ appearance: DeviceAppearance,
+                                        @ViewBuilder content: @escaping () -> Content) -> some View {
+        DeviceProfilePage(title: title, colorHex: appearance.colorHex, navigation: .back(back)) {
+            EmptyView()
+        } content: { content() } actions: { EmptyView() }
+    }
+
+    private func entryView(_ entry: DeviceServiceEntry, presentation: DeviceConnectionRow.Presentation) -> some View {
+        DeviceConnectionRow(
+            model: model,
+            entry: entry,
+            status: model.connectionStatus(for: entry),
+            identityReviews: model.pendingReviews.filter {
+                $0.hasSSHIdentityConflict && $0.candidateEntryIDs.contains(entry.id)
+            },
+            presentation: presentation,
+            canMove: model.storageError == nil,
+            onToggle: { showPage(.connection(entry.id), from: .entry(entry.id)) },
+            onLogin: { showPage(.login(entry), from: .entry(entry.id)) },
+            onMove: { showPage(.move(entry), from: .menu) },
+            onReview: { showPage(.review($0, entryID: entry.id), from: .entry(entry.id)) },
+            profileFocus: $focusedAction
+        )
+    }
+
     private func profilePage(
         profile: DeviceProfile,
         entries: [DeviceServiceEntry],
         name: String,
         appearance: DeviceAppearance
     ) -> some View {
-        DeviceProfilePage(
-            title: L10n.string("devices.profile.title"),
+        let local = LocalDeviceIdentity.displayed(localData)
+        let count = model.connectionLines(for: profile).filter { $0.phase == .connected }.count
+        return DeviceProfilePage(
+            title: name,
             colorHex: appearance.colorHex,
             navigation: .close { dismiss() },
             scrollRestoration: ("devices.details.profile.\(profile.id)", $profileOffset)
         ) {
+            if profile.hasHandoff { CapabilityLabel() }
+            DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: entries)) { now in
+                DeviceStatusIndicator(result: model.deviceStatus(for: entries, profileID: profile.id, now: now), showTitle: true)
+            }
+            if count > 1 { Text("· \(count)").font(.callout).foregroundStyle(.secondary) }
             Menu {
+                Button { showPage(.localAppearance, from: .menu) } label: {
+                    Label(GraphText.get("editLocal"), systemImage: "desktopcomputer")
+                }.accessibilityIdentifier("devices.details.localAppearance")
+                Button { showPage(.catalog, from: .menu) } label: {
+                    Label(GraphText.get("catalog"), systemImage: "point.3.connected.trianglepath.dotted")
+                }
+                Button { showPage(.capabilities, from: .menu) } label: {
+                    Label(LinkCopy.text("capabilities"), systemImage: "square.grid.2x2")
+                }.accessibilityIdentifier("devices.details.capabilities")
+                Button { showPage(.technology, from: .menu) } label: {
+                    Label(LinkCopy.text("technical"), systemImage: "info.circle")
+                }.accessibilityIdentifier("devices.details.technical")
+                Divider()
                 Button {
                     showPage(.appearance, from: .menu)
                 } label: {
@@ -189,58 +369,14 @@ struct DeviceDetailsSheet: View {
             .accessibilityIdentifier("devices.details.menu")
             .focused($focusedAction, equals: .menu)
         } content: {
-            DeviceProfileBanner(name: name, appearance: appearance)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.string("devices.profile.connections"))
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-
-                if entries.isEmpty {
-                    Text(L10n.string("devices.profile.connections.empty"))
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .blocksSurface(.section)
-                        .accessibilityIdentifier("devices.details.entries.empty")
-                    LabeledContent(L10n.string("devices.details.createdAt"),
-                                   value: profile.createdAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: entries)) { now in
-                        VStack(spacing: 0) {
-                            ForEach(entries) { entry in
-                                let isExpanded = expandedEntries.contains(entry.id)
-                                if entry.id != entries.first?.id {
-                                    Divider()
-                                }
-                                DeviceConnectionRow(
-                                    entry: entry,
-                                    status: model.connectionStatus(for: entry, now: now),
-                                    identityReviews: model.pendingReviews.filter {
-                                        $0.hasSSHIdentityConflict && $0.candidateEntryIDs.contains(entry.id)
-                                    },
-                                    isExpanded: isExpanded,
-                                    canMove: model.storageError == nil,
-                                    onToggle: { toggleEntry(entry.id) },
-                                    onLogin: { showPage(.login(entry), from: .login(entry.id)) },
-                                    onMove: { showPage(.move(entry), from: .move(entry.id)) },
-                                    onReview: { showPage(.review($0, entryID: entry.id), from: .review(entryID: entry.id, candidateID: $0.id)) },
-                                    profileFocus: $focusedAction
-                                )
-                            }
-                        }
-                    }
-                    .blocksSurface(.section)
-                }
+            DeviceReachabilityTimeline(expirations: model.reachabilityExpirationDates(for: entries)) { now in
+                DeviceOverview(model: model, profile: profile, local: local, appearance: appearance,
+                               lines: model.connectionLines(for: profile, now: now),
+                               onEdit: { showPage($0 ? .localAppearance : .appearance, from: .menu) },
+                               onOpen: { openMethod($0) },
+                               onAdd: { showPage(.catalog, from: .addConnection) },
+                               history: { showPage(.history, from: .history) })
             }
-
-            DeviceAvailableConnections(
-                model: model, profileID: profile.id, name: name, entries: entries,
-                onSelect: { showPage(.addConnection($0), from: .addConnection) }
-            )
-            .focused($focusedAction, equals: .addConnection)
         } actions: {
             EmptyView()
         }
@@ -257,20 +393,15 @@ struct DeviceDetailsSheet: View {
         page = nextPage
     }
 
-    private func toggleEntry(_ id: UUID) {
-        if !expandedEntries.insert(id).inserted {
-            expandedEntries.remove(id)
-        }
-    }
-
     private func showProfile() {
+        fromCatalog = false
         page = .profile
     }
 
     private func openProfile(_ id: UUID) {
         if profileID != id {
             profileID = id
-            expandedEntries.removeAll()
+            featureError = nil
             profileOffset = 0
             returnFocus = .menu
         }
@@ -283,6 +414,7 @@ private struct DeviceAvailableConnections: View {
     let profileID: UUID
     let name: String
     let entries: [DeviceServiceEntry]
+    let requested: DeviceServiceKind
     let onSelect: (DeviceConnectionSelection) -> Void
 
     @State private var observations: [DeviceCandidate] = []
@@ -291,16 +423,18 @@ private struct DeviceAvailableConnections: View {
 
     var body: some View {
         let saved = Set(entries.map(\.observation.kind))
-        let missing = Set(DeviceServiceKind.allCases).subtracting(saved)
-        let available = model.availableConnections(for: profileID, from: observations)
+        let missing = Set([requested]).subtracting(saved)
+        let available = (entries.isEmpty ? observations.filter { $0.matchedEntryID == nil && $0.candidateEntryIDs.isEmpty } : model.availableConnections(for: profileID, from: observations))
             .filter { missing.contains($0.observation.kind) }
         let manual = missing.contains(.ssh) && !available.contains { $0.observation.kind == .ssh }
-        let shouldDiscover = !entries.isEmpty && !missing.isEmpty
+        let shouldDiscover = !missing.isEmpty
         VStack(alignment: .leading, spacing: 0) {
             if isScanning {
                 ProgressView(L10n.string("devices.connections.searching"))
                     .controlSize(.small)
                     .frame(maxWidth: .infinity, alignment: .leading)
+            } else if available.isEmpty && !manual {
+                Text(GraphText.get("notFound")).foregroundStyle(.secondary)
             } else if !available.isEmpty || manual || discoveryFailed {
                 VStack(alignment: .leading, spacing: BlocksVisualTokens.Spacing.sm) {
                     Text(L10n.string("devices.connections.available"))
@@ -437,6 +571,7 @@ struct DeviceProfilePage<HeaderActions: View, Content: View, Actions: View>: Vie
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
+                        .lineLimit(1).truncationMode(.middle)
                         .font(.title2.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle {
@@ -515,10 +650,12 @@ struct DeviceProfilePage<HeaderActions: View, Content: View, Actions: View>: Vie
 }
 
 private struct DeviceConnectionRow: View {
+    enum Presentation { case summary, details, technical }
+    @ObservedObject var model: DeviceManagementModel
     let entry: DeviceServiceEntry
     let status: DeviceConnectionStatus
     let identityReviews: [DeviceCandidate]
-    let isExpanded: Bool
+    let presentation: Presentation
     let canMove: Bool
     let onToggle: () -> Void
     let onLogin: () -> Void
@@ -539,71 +676,22 @@ private struct DeviceConnectionRow: View {
         let appearance = statusAppearance
         let title = L10n.string(appearance.key)
         let summary = identityWarning.map { L10n.format("devices.entry.fact", title, $0) } ?? title
-        let expansion = L10n.string(isExpanded ? "devices.profile.expanded" : "devices.profile.collapsed")
-
-        VStack(alignment: .leading, spacing: 0) {
-            Button(action: onToggle) {
-                HStack(spacing: 10) {
-                    Image(systemName: observation.kind == .ssh ? "terminal" : "link")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: BlocksVisualTokens.CornerRadius.control))
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(serviceTitle)
-                            .font(.callout.weight(.semibold))
-                        Text(address)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(address)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if let identityWarning {
-                        Label(identityWarning, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .accessibilityHidden(true)
-                    }
-
-                    HStack(spacing: BlocksVisualTokens.Spacing.xs) {
-                        DeviceStatusDot(color: appearance.color)
-                        Text(title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityHidden(true)
-
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.format("devices.entry.fact", serviceTitle, address))
-            .help(summary)
-            .accessibilityValue(L10n.format("devices.entry.fact", summary, expansion))
-            .accessibilityIdentifier("devices.details.entry")
-
-            if isExpanded {
-                Divider()
-                    .padding(.horizontal, 10)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    fact("devices.profile.serviceName", value: observation.name)
-                    fact("devices.address", value: address)
-                    fact("devices.profile.addedSource", value: addedSourceLabel)
-                    fact("devices.status.serviceReachability", value: serviceReachability)
-                    fact("devices.status.session", value: L10n.string(sessionKey))
-                    if observation.kind == .ssh {
+        switch presentation {
+        case .summary:
+            let detail = model.savedEntries(for: entry.deviceID).filter { $0.observation.kind == observation.kind }.count > 1
+            FeatureRow(icon: observation.kind == .ssh ? "terminal" : "airplayvideo",
+                       tint: observation.kind == .ssh ? .gray : .blue,
+                       title: serviceTitle, value: identityWarning ?? title,
+                       detail: detail ? observation.name : nil,
+                       active: status.session == .connected, action: onToggle)
+                .help(summary)
+                .accessibilityIdentifier("devices.details.entry")
+        case .details:
+            VStack(alignment: .leading, spacing: 12) {
+                if observation.kind == .airplay {
+                    AirPlayDetails(model: model, monitor: model.airPlay, entry: entry)
+                } else {
+                        fact("devices.status.session", value: L10n.string(sessionKey))
                         fact("devices.login.verification", value: L10n.string(verificationKey))
                         if let login = entry.sshLogin {
                             if let alias = login.alias { fact("devices.config.host", value: alias) }
@@ -628,16 +716,25 @@ private struct DeviceConnectionRow: View {
                         .focused(profileFocus, equals: .review(entryID: entry.id, candidateID: review.id))
                         .accessibilityIdentifier("devices.details.reviewSSHIdentity")
                     }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).blocksSurface(.section)
+        case .technical:
+            VStack(alignment: .leading, spacing: 10) {
+                    Text(serviceTitle).font(.headline)
+                    fact("devices.profile.serviceName", value: observation.name)
+                    fact("devices.address", value: address)
+                    if entry.addedSource != nil { fact("devices.profile.addedSource", value: addedSourceLabel) }
+                    fact("devices.status.serviceReachability", value: serviceReachability)
                     DeviceEntryEvidence(observation: observation)
                     Button(L10n.string("devices.profile.changeAssignment"), action: onMove)
                         .disabled(!canMove)
                         .accessibilityLabel(L10n.format("devices.ownership.move.accessibility", observation.name))
                         .accessibilityIdentifier("devices.details.moveEntry")
-                    .focused(profileFocus, equals: .move(entry.id))
-                        .padding(.top, 2)
-                }
-                .padding(12)
+                        .focused(profileFocus, equals: .move(entry.id))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16).blocksSurface(.section)
         }
     }
 
@@ -670,7 +767,7 @@ private struct DeviceConnectionRow: View {
         switch status.session {
         case .connected: "devices.status.connected"
         case .connecting: "devices.status.connecting"
-        case .disconnected: "devices.status.disconnected"
+        case .disconnected: observation.kind == .ssh ? "devices.status.unknown" : "devices.status.disconnected"
         }
     }
 
@@ -717,10 +814,8 @@ private struct DeviceConnectionRow: View {
     }
 
     private func fact(_ key: String, value: String) -> some View {
-        Text(L10n.format("devices.entry.fact", L10n.string(key), value))
+        LabeledContent(L10n.string(key)) { Text(value).textSelection(.enabled) }
             .font(.callout)
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
     }
 }
 
@@ -757,6 +852,7 @@ private struct DeviceProfileRenamePage: View {
                 .disabled(!canSave || normalizedNickname == profile.nickname)
                 .accessibilityIdentifier("devices.details.save")
         }
+        .protectsSheetWork(normalizedNickname != profile.nickname)
         .onAppear {
             nickname = profile.nickname ?? ""
             nameFocused = true
@@ -843,7 +939,7 @@ private struct DeviceEntryOwnershipPage: View {
     }
 
     private var alternatives: [DeviceProfile] { model.profiles.filter { $0.id != owner.id } }
-    private var isLastEntry: Bool { model.savedEntries(for: owner.id).count == 1 }
+    private var isLastEntry: Bool { !owner.ownsOtherLinks && model.savedEntries(for: owner.id).count == 1 }
     private var normalizedName: String { nickname.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var destination: DeviceOwnershipDestination? {
@@ -924,6 +1020,7 @@ private struct DeviceEntryOwnershipPage: View {
             .disabled(destination == nil || (isLastEntry && emptyPolicy == nil) || model.storageError != nil)
             .accessibilityIdentifier("devices.move.confirm")
         }
+        .protectsSheetWork(selectedID != nil || emptyPolicy != nil || nickname != entry.observation.name)
         .onAppear {
             mode = alternatives.isEmpty ? .new : .existing
             nickname = entry.observation.name

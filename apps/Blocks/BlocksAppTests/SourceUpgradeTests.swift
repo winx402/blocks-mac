@@ -474,3 +474,35 @@ final class SourceUpgradeTests: XCTestCase {
         XCTAssertNil(gate.begin())
     }
 }
+
+extension SourceUpgradeTests {
+    func testModalWorkBeforePreparationDoesNotDrainServices() async {
+        let coordinator = SourceUpgradeCoordinator(canPrepare: { true }, canTerminate: { false },
+            prepare: { XCTFail("Unexpected prepare") }, resume: { XCTFail("Unexpected resume") },
+            terminate: { XCTFail("Unexpected quit") })
+        let response = await send(coordinator, .prepare, session: UUID(), token: UUID())
+        XCTAssertEqual(response.errorCode, "busy")
+        XCTAssertFalse(coordinator.hasTransaction)
+        XCTAssertEqual(coordinator.phase, .idle)
+    }
+
+    func testModalWorkBeforeCommitRollsBackAndAllowsRetry() async {
+        var idle = true
+        var resumes = 0
+        let coordinator = SourceUpgradeCoordinator(canPrepare: { true }, canTerminate: { idle },
+            prepare: {}, resume: { resumes += 1 }, terminate: { XCTFail("Unexpected quit") })
+        let session = UUID(), token = UUID()
+        let prepared = await send(coordinator, .prepare, session: session, token: token)
+        XCTAssertEqual(prepared.status, .prepared)
+        idle = false
+        let blocked = await send(coordinator, .commit, session: session, token: token)
+        XCTAssertEqual(blocked.errorCode, "busy")
+        await waitFor { coordinator.phase == .idle }
+        XCTAssertEqual(resumes, 1)
+        idle = true
+        let retry = UUID()
+        let next = await send(coordinator, .prepare, session: session, token: retry)
+        XCTAssertEqual(next.status, .prepared)
+        _ = await send(coordinator, .cancel, session: session, token: retry)
+    }
+}

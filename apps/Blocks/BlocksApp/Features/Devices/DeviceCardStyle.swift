@@ -6,22 +6,51 @@ enum DeviceCardStyle {
         case panel
     }
 
-    static let icons = ["macmini", "tv", "laptopcomputer", "externaldrive", "wifi",
+    static let icons = ["macmini", "tv", "laptopcomputer", "externaldrive", "server.rack", "wifi",
                         "hifispeaker", "projector", "iphone", "desktopcomputer", "ipad"]
     static let palette = ["#187B70", "#4C6BB0", "#AB6041", "#865D97", "#B17B24", "#52616D", "#B94C71"]
 
+    static func detected(_ entries: [DeviceServiceEntry]) -> HardwareProduct? {
+        HardwareCatalog.shared.match(entries.compactMap { $0.observation.model })
+    }
+
     static func appearance(for profile: DeviceProfile, entries: [DeviceServiceEntry]) -> DeviceAppearance {
-        if let appearance = profile.appearance { return appearance }
-        let icon: String
-        if entries.contains(where: { $0.observation.model?.lowercased().hasPrefix("macmini") == true }) {
-            icon = "macmini"
-        } else if entries.contains(where: { $0.observation.kind == .airplay }) {
-            icon = "tv"
-        } else {
-            icon = "desktopcomputer"
+        let index = Int(profile.id.uuid.0)
+        let product = detected(entries)
+        var result = profile.appearance ?? DeviceAppearance(icon: fallback(entries.map(\.observation)),
+                                                             colorHex: palette[index % palette.count])
+        if product == nil && result.hardware?.source == .automatic {
+            result.icon = fallback(entries.map(\.observation))
         }
-        let index = Int(profile.id.uuid.0) % palette.count
-        return DeviceAppearance(icon: icon, colorHex: palette[index], emoji: nil)
+        let replacesOldTV = result.icon == "tv" && product?.brand == "Apple" &&
+            (product?.category == .desktop || product?.category == .laptop || product?.category == .tablet || product?.category == .phone)
+        return resolve(result, product: product, legacyDefault: profile.appearance == nil || replacesOldTV)
+    }
+
+    static func product(_ appearance: DeviceAppearance) -> HardwareProduct? {
+        guard let choice = appearance.hardware, choice.source == .automatic || choice.source == .product else { return nil }
+        return HardwareCatalog.shared.product(choice.productID)
+    }
+
+    static func resolve(_ saved: DeviceAppearance, product: HardwareProduct?, legacyDefault: Bool) -> DeviceAppearance {
+        var result = saved
+        // Old releases saved the inferred TV glyph when changing only the card tint.
+        // A deliberate selection in the new editor always carries an explicit source.
+        let choice = saved.hardware ?? HardwareChoice(source: saved.emoji == nil && legacyDefault ? .automatic : .symbol)
+        let resolved = choice.resolved(with: product)
+        result.hardware = resolved
+        if let selected = HardwareCatalog.shared.product(resolved.productID), resolved.source != .symbol {
+            result.icon = selected.icon
+        }
+        return result
+    }
+
+    static func fallback(_ observations: [DeviceObservation]) -> String {
+        let models = observations.compactMap { $0.model?.lowercased() }
+        if models.contains(where: { $0.hasPrefix("macmini") }) { return "macmini" }
+        if models.contains(where: { $0.hasPrefix("macbook") }) { return "laptopcomputer" }
+        if models.contains(where: { $0.hasPrefix("appletv") || $0.hasPrefix("tv") }) { return "tv" }
+        return "network"
     }
 
     static func color(hex: String) -> Color {
@@ -65,19 +94,7 @@ struct DeviceCardEmblem: View {
     let size: CGFloat
 
     var body: some View {
-        Group {
-            if let emoji = appearance.emoji, !emoji.isEmpty {
-                Text(verbatim: emoji)
-                    .font(.system(size: size * 0.52))
-            } else {
-                Image(systemName: appearance.icon)
-                    .font(.system(size: size * 0.48, weight: .medium))
-            }
-        }
-        .foregroundStyle(DeviceCardStyle.foreground(hex: appearance.colorHex))
-        .frame(width: size, height: size)
-        .background(DeviceCardStyle.color(hex: appearance.colorHex),
-                    in: RoundedRectangle(cornerRadius: size * 0.25, style: .continuous))
-        .accessibilityHidden(true)
+        DeviceIllustration(appearance: appearance)
+            .frame(width: size * 1.24, height: size)
     }
 }
