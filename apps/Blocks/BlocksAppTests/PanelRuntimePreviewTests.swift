@@ -164,6 +164,59 @@ final class PanelRuntimePreviewTests: XCTestCase {
         second.complete("Done")
     }
 
+    func testResultStatusFollowsDraggableNameWithoutCoveringActions() throws {
+        let coordinator = TranslationServiceOrderDragCoordinator()
+        let states = TranslationResultState.allCases
+        for (width, appearance) in [(420, NSAppearance.Name.darkAqua), (520, .aqua)] {
+            let window = fixtureWindow(NSSize(width: width, height: 620))
+            defer { window.close() }
+            window.appearance = NSAppearance(named: appearance)
+            var frames: [String: CGRect] = [:]
+            let host = NSHostingView(rootView: VStack(spacing: 0) {
+                ForEach(states, id: \.self) { state in
+                    let name = state == .succeeded ? "MyMemory"
+                        : "翻译服务 · " + String(repeating: "Long Name ", count: 8) + state.rawValue
+                    TranslationResultCard(
+                        result: .init(service: .init(id: state.rawValue, displayName: name, kind: .plugin),
+                                      state: state, translatedText: "示例译文", errorMessage: "请求超时",
+                                      diagnostics: .init(auditID: "fixture", durationMS: 10, route: "test", status: "test")),
+                        isSpeaking: false, isPreparingLanguage: false, canRetry: state == .failed,
+                        onCopy: { true }, onSpeak: {}, onRetry: {}, onPrepareAppleLanguage: nil,
+                        onOpenSettings: nil, canMoveUp: true, canMoveDown: true, onMoveUp: {},
+                        onMoveDown: {}, onPerformDrop: { _ in }, dragCoordinator: coordinator,
+                        activeDropPlacement: nil, isBeingDragged: false
+                    )
+                    Divider()
+                }
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+            .blocksInteractionGeometryProbeReporter { id, rect in frames[id] = rect })
+            window.contentView = host
+            window.orderFront(nil)
+            settle(host)
+            try capture(host, name: "Result-headers-\(width)")
+            XCTAssertEqual(host.bounds.width, CGFloat(width), accuracy: 1)
+            let handles = descendants(host).compactMap { $0 as? TranslationServiceOrderNativeDragSource.DragSourceView }
+            XCTAssertEqual(handles.count, states.count)
+            for state in states {
+                let id = state.rawValue
+                let name = try XCTUnwrap(frames["translation.result.name.\(id)"])
+                let icon = try XCTUnwrap(frames["translation.result.status.\(id)"])
+                let actions = try XCTUnwrap(frames["translation.result.actions.\(id)"])
+                XCTAssertEqual(icon.minX - name.maxX, BlocksVisualTokens.Spacing.xs, accuracy: 1)
+                XCTAssertEqual(name.midY, icon.midY, accuracy: 1)
+                XCTAssertEqual(icon.width, TranslationResultHeaderStatusLayout.visualSize, accuracy: 1)
+                XCTAssertLessThan(icon.maxX, actions.minX)
+                XCTAssertEqual(actions.width, TranslationResultHeaderActionLayout.reservedWidth, accuracy: 1)
+                if state == .succeeded { XCTAssertLessThan(name.width, 90) }
+                let handle = try XCTUnwrap(handles.first { $0.serviceID == id })
+                let center = window.convertPoint(fromScreen: CGPoint(x: name.midX, y: name.midY))
+                XCTAssertTrue(host.hitTest(center) === handle, id)
+                XCTAssertTrue(handle.accessibilityLabel()?.contains(L10n.string("translation.result.state.\(id)")) == true)
+            }
+        }
+    }
+
     private func fixtureWindow(_ size: NSSize) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(origin: .init(x: -4000, y: -4000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)

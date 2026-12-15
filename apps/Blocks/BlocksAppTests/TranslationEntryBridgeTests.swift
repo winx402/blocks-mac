@@ -7930,15 +7930,13 @@ final class TranslationEntryBridgeTests: XCTestCase {
         )
         XCTAssertEqual(inactive.backgroundOpacity, 0)
 
-        XCTAssertFalse(
-            TranslationResultHeaderStatusLayout.usesPrimaryText(
-                increasesContrast: false
-            )
+        XCTAssertEqual(
+            TranslationResultHeaderStatusLayout.color(for: .succeeded, increasesContrast: false),
+            .secondary
         )
-        XCTAssertTrue(
-            TranslationResultHeaderStatusLayout.usesPrimaryText(
-                increasesContrast: true
-            )
+        XCTAssertEqual(
+            TranslationResultHeaderStatusLayout.color(for: .succeeded, increasesContrast: true),
+            .primary
         )
         let panel = TranslationSessionPanel(
             contentRect: .zero,
@@ -8088,27 +8086,17 @@ final class TranslationEntryBridgeTests: XCTestCase {
         dismissalController.shutdown()
     }
 
-    func testTranslationResultHeaderRetainsLifecycleStatusAndLimitsRetryToFailure() {
-        // The compact result header retains a readable status for completed
-        // and interrupted runs, not just the activity spinner. Retry stays a
-        // failure-only affordance rather than becoming a manual run control.
-        for state in [
-            TranslationResultState.waiting,
-            .running,
-            .streaming,
-            .succeeded,
-            .failed,
-            .cancelled,
-        ] {
-            XCTAssertTrue(
-                TranslationResultHeaderStatusLayout.showsStateTitle(for: state),
-                "Every lifecycle state needs its compact status text: \(state)"
-            )
-            XCTAssertEqual(
-                TranslationResultHeaderStatusLayout.showsRetryControl(for: state),
-                state == .failed,
-                "Only a failed result offers retry: \(state)"
-            )
+    func testTranslationResultHeaderDistinguishesEveryLifecycleState() {
+        let states = TranslationResultState.allCases
+        let indicators = states.map { TranslationResultHeaderStatusLayout.indicator(for: $0) }
+        for (state, indicator) in zip(states, indicators) {
+            XCTAssertEqual(indicators.filter { $0 == indicator }.count, 1, "\(state)")
+            switch indicator {
+            case .progress:
+                XCTAssertEqual(state, .running)
+            case .symbol(let name):
+                XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), name)
+            }
         }
     }
 

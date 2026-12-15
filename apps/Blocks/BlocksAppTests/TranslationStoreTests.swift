@@ -889,28 +889,16 @@ final class TranslationStoreTests: XCTestCase {
             TranslationResultHeaderActionLayout.reservedWidth,
             86
         )
-        XCTAssertTrue(
-            TranslationResultHeaderStatusLayout
-                .showsStateTitle(for: .succeeded)
-        )
-        XCTAssertTrue(
-            TranslationResultHeaderStatusLayout
-                .showsRetryControl(for: .failed)
-        )
-        XCTAssertFalse(
-            TranslationResultHeaderStatusLayout
-                .showsRetryControl(for: .succeeded)
+        XCTAssertEqual(
+            TranslationResultHeaderStatusLayout.indicator(for: .succeeded),
+            .symbol("checkmark.circle")
         )
         XCTAssertEqual(SettingsLayout.rowMinHeight, 40)
         XCTAssertEqual(SettingsLayout.trailingColumnWidth, 240)
         XCTAssertEqual(SettingsLayout.trailingColumnMaximumWidth, 300)
-        XCTAssertEqual(
-            TranslationResultHeaderStatusLayout.hitTarget,
-            TranslationPanelMetrics.compactIconHitTarget
-        )
         XCTAssertLessThan(
             TranslationResultHeaderStatusLayout.visualSize,
-            TranslationResultHeaderStatusLayout.hitTarget
+            TranslationPanelMetrics.compactIconHitTarget
         )
     }
 

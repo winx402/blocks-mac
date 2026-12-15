@@ -255,22 +255,25 @@ struct TranslationServiceOrderDragSource: View {
     let onMoveDown: () -> Void
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            HStack(spacing: BlocksVisualTokens.Spacing.xs) {
+        Group {
+            if displayName.isEmpty {
+                // Settings supplies a separate title and needs its handle.
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                    .frame(width: 12, height: 16)
-
-                if !displayName.isEmpty {
-                    TranslationServiceName(
-                        name: displayName,
-                        font: .subheadline.weight(.semibold)
-                    )
-                }
+                    .frame(width: TranslationPanelMetrics.compactIconHitTarget)
+            } else {
+                TranslationServiceName(
+                    name: displayName,
+                    font: .subheadline.weight(.semibold)
+                )
             }
-            .accessibilityHidden(true)
-
+        }
+        .frame(height: TranslationPanelMetrics.compactIconHitTarget)
+        .accessibilityHidden(true)
+        // The label determines the drag surface, not the flexible space
+        // between the title and trailing actions.
+        .overlay {
             TranslationServiceOrderNativeDragSource(
                 serviceID: serviceID,
                 displayName: displayName,
@@ -292,10 +295,6 @@ struct TranslationServiceOrderDragSource: View {
                 )
             )
         }
-        .frame(
-            minHeight: TranslationPanelMetrics.compactIconHitTarget,
-            alignment: .leading
-        )
         .contentShape(Rectangle())
     }
 }
@@ -322,6 +321,7 @@ struct TranslationServiceOrderNativeDragSource: NSViewRepresentable {
     }
 
     private func update(_ view: DragSourceView) {
+        let wasMovable = view.canMoveUp || view.canMoveDown
         view.serviceID = serviceID
         view.displayName = displayName
         view.accessibilityName = accessibilityName
@@ -331,6 +331,9 @@ struct TranslationServiceOrderNativeDragSource: NSViewRepresentable {
         view.canMoveDown = canMoveDown
         view.onMoveUp = onMoveUp
         view.onMoveDown = onMoveDown
+        if wasMovable != (canMoveUp || canMoveDown) {
+            view.window?.invalidateCursorRects(for: view)
+        }
         view.refreshAccessibilityConfiguration()
     }
 
@@ -382,8 +385,12 @@ struct TranslationServiceOrderNativeDragSource: NSViewRepresentable {
             true
         }
 
-        override func hitTest(_ point: NSPoint) -> NSView? {
-            bounds.contains(point) ? self : nil
+        override func resetCursorRects() {
+            super.resetCursorRects()
+            let rect = bounds.intersection(visibleRect)
+            if !rect.isEmpty, canMoveUp || canMoveDown {
+                addCursorRect(rect, cursor: .openHand)
+            }
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -407,9 +414,11 @@ struct TranslationServiceOrderNativeDragSource: NSViewRepresentable {
 
         func refreshAccessibilityConfiguration() {
             setAccessibilityLabel(accessibilityName)
-            setAccessibilityHelp(
-                L10n.string("translation.services.resultOrder.dragHint")
-            )
+            let hint = L10n.string("translation.services.resultOrder.dragHint")
+            if !displayName.isEmpty {
+                toolTip = canMoveUp || canMoveDown ? "\(displayName)\n\(hint)" : displayName
+            }
+            setAccessibilityHelp(hint)
             var actions: [NSAccessibilityCustomAction] = []
             if canMoveUp {
                 actions.append(
@@ -745,26 +754,31 @@ enum TranslationResultHeaderActionLayout {
 }
 
 enum TranslationResultHeaderStatusLayout {
-    static let hitTarget: CGFloat =
-        TranslationPanelMetrics.compactIconHitTarget
-    static let visualSize: CGFloat = 20
+    static let visualSize: CGFloat = 16
 
-    static func showsStateTitle(
-        for state: TranslationResultState
-    ) -> Bool {
-        true
+    enum Indicator: Equatable {
+        case progress
+        case symbol(String)
     }
 
-    static func showsRetryControl(
-        for state: TranslationResultState
-    ) -> Bool {
-        state == .failed
+    static func indicator(for state: TranslationResultState) -> Indicator {
+        switch state {
+        case .waiting: .symbol("clock")
+        case .running: .progress
+        case .streaming: .symbol("ellipsis.bubble")
+        case .succeeded: .symbol("checkmark.circle")
+        case .failed: .symbol("exclamationmark.triangle")
+        case .cancelled: .symbol("slash.circle")
+        }
     }
 
-    static func usesPrimaryText(
-        increasesContrast: Bool
-    ) -> Bool {
-        increasesContrast
+    static func color(for state: TranslationResultState, increasesContrast: Bool) -> Color {
+        if increasesContrast { return .primary }
+        return switch state {
+        case .failed: .orange
+        case .running, .streaming: .accentColor
+        default: .secondary
+        }
     }
 }
 
@@ -878,96 +892,36 @@ struct TranslationResultCard: View {
                 onMoveUp: onMoveUp,
                 onMoveDown: onMoveDown
             )
-            .frame(
-                minWidth: 72,
-                maxWidth: .infinity,
-                minHeight:
-                    TranslationPanelMetrics.compactIconHitTarget,
-                maxHeight:
-                    TranslationPanelMetrics.compactIconHitTarget,
-                alignment: .leading
-            )
+            .blocksInteractionGeometryProbe("translation.result.name.\(result.service.id)")
             .accessibilityIdentifier(
                 "translation.panel.result.\(result.service.id)"
             )
 
-            if TranslationResultHeaderStatusLayout
-                .showsStateTitle(for: result.state) {
-                HStack(spacing: BlocksVisualTokens.Spacing.xs) {
-                    if isActive {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .accessibilityHidden(true)
-                    }
-                    Text(stateTitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(stateTextColor)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
+            statusIndicator
+                .frame(width: TranslationResultHeaderStatusLayout.visualSize,
+                       height: TranslationResultHeaderStatusLayout.visualSize)
+                .help(stateTitle)
+                .accessibilityHidden(true) // Already part of the draggable name's AX label.
+                .blocksInteractionGeometryProbe("translation.result.status.\(result.service.id)")
 
             Spacer(minLength: BlocksVisualTokens.Spacing.xs)
             headerActions
+                .blocksInteractionGeometryProbe("translation.result.actions.\(result.service.id)")
         }
     }
 
     @ViewBuilder
-    private var resultStatusControl: some View {
-        if isActive {
+    private var statusIndicator: some View {
+        switch TranslationResultHeaderStatusLayout.indicator(for: result.state) {
+        case .progress:
             ProgressView()
-                .controlSize(.small)
-                .frame(
-                    width:
-                        TranslationResultHeaderStatusLayout
-                            .visualSize,
-                    height:
-                        TranslationResultHeaderStatusLayout
-                            .visualSize
-                )
-                .frame(
-                    width:
-                        TranslationResultHeaderStatusLayout
-                            .hitTarget,
-                    height:
-                        TranslationResultHeaderStatusLayout
-                            .hitTarget
-                )
-                .accessibilityLabel(stateTitle)
-        } else if TranslationResultHeaderStatusLayout
-            .showsRetryControl(for: result.state),
-                  canRetry {
-            BlocksCompactIconButton(
-                systemImage: "arrow.clockwise",
-                label: L10n.format(
-                    "translation.result.retryService",
-                    result.service.displayName
-                ),
-                emphasis: .accent,
-                density: .micro,
-                action: onRetry
-            )
-            .accessibilityHint(result.errorMessage ?? stateTitle)
-        } else {
-            Image(systemName: stateSystemImage)
-                .foregroundStyle(stateColor)
-                .frame(
-                    width:
-                        TranslationResultHeaderStatusLayout
-                            .visualSize,
-                    height:
-                        TranslationResultHeaderStatusLayout
-                            .visualSize
-                )
-                .frame(
-                    width:
-                        TranslationResultHeaderStatusLayout
-                            .hitTarget,
-                    height:
-                        TranslationResultHeaderStatusLayout
-                            .hitTarget
-                )
-                .accessibilityHidden(true)
+                .controlSize(.mini)
+        case .symbol(let name):
+            Image(systemName: name)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(TranslationResultHeaderStatusLayout.color(
+                    for: result.state, increasesContrast: colorSchemeContrast == .increased
+                ))
         }
     }
 
@@ -1210,35 +1164,6 @@ struct TranslationResultCard: View {
         return L10n.string(
             "translation.result.state.\(result.state.rawValue)"
         )
-    }
-
-    private var stateSystemImage: String {
-        switch result.state {
-        case .waiting, .running, .streaming: "clock"
-        case .succeeded: "checkmark.circle.fill"
-        case .failed: "exclamationmark.triangle.fill"
-        case .cancelled: "slash.circle"
-        }
-    }
-
-    private var stateColor: Color {
-        switch result.state {
-        case .succeeded:
-            Color(nsColor: .systemGreen)
-        case .failed:
-            Color(nsColor: .systemOrange)
-        case .cancelled: .secondary
-        case .waiting, .running, .streaming: .accentColor
-        }
-    }
-
-    private var stateTextColor: Color {
-        TranslationResultHeaderStatusLayout.usesPrimaryText(
-            increasesContrast:
-                colorSchemeContrast == .increased
-        )
-            ? .primary
-            : .secondary
     }
 
     private func announceTerminalState(_ state: TranslationResultState) {
