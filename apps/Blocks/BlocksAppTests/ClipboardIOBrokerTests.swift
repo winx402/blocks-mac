@@ -2763,6 +2763,57 @@ final class ClipboardPasteboardWriterBrokerTests: XCTestCase {
 
 @MainActor
 final class ClipboardLiveCaptureBackpressureTests: XCTestCase {
+    func testFailedPollStaysSilentWithHistoryAndOnPanelOpen() async throws {
+        let suite = "ClipboardSilentPoll.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let database = try AppDatabase.open(environment: StorageEnvironment(rootDirectory: root))
+        defer {
+            database.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let repository = ClipboardRepository(database: database)
+        let record = ClipboardRecorderRecord(
+            id: "fixture", createdAt: Date(), changeCount: 1, kind: .text,
+            formatSummary: .init(itemCount: 1, types: ["public.utf8-plain-text"]),
+            sourceApp: nil, signatureSHA256: String(repeating: "a", count: 64),
+            signatureSHA256_12: String(repeating: "a", count: 12),
+            fixtureOwned: true, restorable: true, summary: "fixture"
+        )
+        _ = try repository.insert(record: record, payload: .init(recordID: record.id, kind: .text, text: "fixture"))
+        let store = ClipboardStore(repository: repository)
+        XCTAssertTrue(store.loadRepositoryState(limit: 10))
+        await waitUntil { store.records.count == 1 }
+        let broker = ControlledObservationBroker()
+        let service = ClipboardLiveCaptureService(pollInterval: 60, broker: broker)
+        let coordinator = ClipboardFeatureCoordinator(
+            clipboardStore: store, privacyStore: PrivacyStore(repository: nil),
+            featureAvailabilityStore: FeatureAvailabilityStore(defaults: defaults),
+            screenSharingClipboardIsActive: { false }, liveCaptureService: service
+        )
+        defer { coordinator.disableRuntime() }
+        let notices = coordinator.notificationCoordinator
+        notices.setHostVisible(true)
+        coordinator.startLiveCapture()
+        await waitUntil { await broker.observationCount() == 1 }
+        _ = await broker.failNext(.brokerTerminated)
+        service.pollPasteboard()
+        // The next request starts only after the failed observation has settled.
+        await waitUntil { await broker.observationCount() == 2 }
+        XCTAssertNil(notices.presentationState.current)
+        notices.setHostVisible(false)
+        coordinator.showFloatingPanel(openMainWindow: {}, openSettings: {})
+        XCTAssertTrue(coordinator.clipboardHistoryPanelPresenter.isVisible)
+        XCTAssertNil(notices.presentationState.current)
+        _ = await broker.failNext(.temporarilyUnavailable)
+        await waitUntil { await broker.observationCount() == 3 }
+        _ = await broker.completeNext(with: Self.noChangeResult(12))
+        await waitUntil { service.observedChangeCount == 12 }
+        XCTAssertNil(notices.presentationState.current)
+        XCTAssertEqual(store.records.map(\.id), [record.id])
+    }
+
     func testCaptureAvailabilityReportsFailureOnceAndClearsOnlyAfterHealthyObservation() async {
         let broker = ControlledObservationBroker()
         let service = ClipboardLiveCaptureService(pollInterval: 60, broker: broker)

@@ -633,6 +633,61 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertFalse(parent.childWindows?.contains(where: { $0 === replacementHUD }) == true)
     }
 
+    func testClipboardPlainTextFeedbackRequiresValidatedWriteAndExpiresWithoutHUD() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let database = try AppDatabase.open(environment: StorageEnvironment(rootDirectory: root))
+        defer {
+            database.close()
+            try? FileManager.default.removeItem(at: root)
+        }
+        let repository = ClipboardRepository(database: database)
+        let id = "plain-copy-feedback"
+        try insertClipboardCleanupFixture(repository, id: id, timestamp: 7_100)
+        let store = ClipboardStore(repository: repository)
+        XCTAssertTrue(store.loadRepositoryState(limit: 10))
+        try await waitForClipboardRecords(store, expectedCount: 1)
+        let broker = ControlledPlainTextCopyBroker(blockValidation: true)
+        let coordinator = ClipboardFeatureCoordinator(
+            clipboardStore: store, privacyStore: PrivacyStore(repository: nil),
+            featureAvailabilityStore: FeatureAvailabilityStore(defaults: testDefaults()),
+            autoPasteCoordinator: ClipboardAutoPasteCoordinator(broker: broker)
+        )
+        defer { coordinator.disableRuntime() }
+        coordinator.showFloatingPanel(openMainWindow: {}, openSettings: {})
+        XCTAssertTrue(coordinator.clipboardHistoryPanelPresenter.isVisible)
+        coordinator.copyRecordAsPlainText(recordID: id)
+        try await broker.waitUntilValidationStarted()
+        XCTAssertNil(store.plainTextCopiedRecordID)
+        await broker.releaseValidation()
+        await coordinator.plainTextCopyTask?.value
+        XCTAssertEqual(store.plainTextCopiedRecordID, id)
+        XCTAssertNil(coordinator.notificationCoordinator.presentationState.current)
+        try await Task.sleep(for: .milliseconds(1400))
+        XCTAssertNil(store.plainTextCopiedRecordID)
+
+        var completedActions = 0
+        coordinator.configure(
+            statusRecorder: { _ in completedActions += 1 },
+            sectionSelector: { _ in }, closeTranslationPanel: {}, translateRecord: { _ in },
+            refreshPermissionState: {}, dispatchPluginEvent: { .allowed($0) },
+            stagePluginTextResource: { _, _, _, _ in nil }, removePluginResources: { _ in },
+            accessibilityGranted: { false }, presentAccessibilityAssist: { _ in }
+        )
+        for expectedFavorite in [true, false] {
+            let previousCount = completedActions
+            coordinator.toggleFavorite(recordID: id)
+            for _ in 0..<200 where completedActions == previousCount {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(completedActions, previousCount + 1)
+            XCTAssertEqual(store.tagStore.isFavorite(recordID: id), expectedFavorite)
+            XCTAssertNil(coordinator.notificationCoordinator.presentationState.current)
+        }
+        let deleted = await coordinator.deleteHistoryItem(recordID: id)
+        XCTAssertTrue(deleted)
+        XCTAssertNil(coordinator.notificationCoordinator.presentationState.current)
+    }
+
     func testClipboardPlainTextCopyInvalidLeaseReportsFailureWithoutRecencyOrSuccessNotification()
         async throws
     {
@@ -700,11 +755,7 @@ final class ScreenshotAppStateTests: XCTestCase {
                 .descriptor.deduplicationKey,
             "clipboard.copy-plain-text.failed"
         )
-        XCTAssertNotEqual(
-            coordinator.notificationCoordinator.presentationState.current?
-                .descriptor.deduplicationKey,
-            "clipboard.copy-plain-text.succeeded"
-        )
+        XCTAssertNil(store.plainTextCopiedRecordID)
     }
 
     func testClipboardPlainTextCopyDisableDuringPayloadReadSuppressesAllEffects()
@@ -4444,9 +4495,8 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertFalse(presenter.isVisible)
         XCTAssertNil(presenter.invocationID)
         XCTAssertFalse(presenter.isApplicationObservationActive)
-        coordinator.notificationCoordinator.favoriteChanged(
-            recordID: "suppressed-open",
-            isFavorite: true
+        coordinator.notificationCoordinator.presentationState.present(
+            BlocksNotificationDescriptor(level: .success, title: "suppressed-open")
         )
         XCTAssertNil(
             coordinator.notificationCoordinator.presentationState.current,
@@ -4464,9 +4514,8 @@ final class ScreenshotAppStateTests: XCTestCase {
         XCTAssertTrue(presenter.isVisible)
         XCTAssertNotNil(presenter.invocationID)
         XCTAssertTrue(presenter.isApplicationObservationActive)
-        coordinator.notificationCoordinator.favoriteChanged(
-            recordID: "normal-open",
-            isFavorite: true
+        coordinator.notificationCoordinator.presentationState.present(
+            BlocksNotificationDescriptor(level: .success, title: "normal-open")
         )
         XCTAssertNotNil(coordinator.notificationCoordinator.presentationState.current)
 

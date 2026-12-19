@@ -185,8 +185,8 @@ extension ClipboardFeatureCoordinator {
                 }
                 self.recordStatus(
                     .failed,
-                    title: "status.clipboardPolicyApplyFailed.title",
-                    detail: L10n.string("status.clipboardPolicyApplyFailed.detail")
+                    title: "status.clipboardHistorySaveFailed.title",
+                    detail: L10n.string("status.clipboardHistorySaveFailed.detail")
                 )
                 self.notificationCoordinator.capturePersistenceFailed()
             } else if result.duplicate, self.screenSharingClipboardIsActive() {

@@ -290,15 +290,14 @@ final class ClipboardNativeFilterTests: XCTestCase {
     func testEmptyRecoveryIsOffDuringLoadingFailureOrIndexingAndNeverAutomaticallyMutatesFilters() {
         let result = ClipboardSearchResultSet(query: "synthetic", records: [], state: .empty)
         func allowed(_ result: ClipboardSearchResultSet, query: String = "synthetic", loading: Bool = false,
-                     unavailable: Bool = false, captureUnavailable: Bool = false, empty: Bool = false) -> Bool {
+                     unavailable: Bool = false, empty: Bool = false) -> Bool {
             ClipboardEmptyFilterRecoveryPolicy.canOfferRecovery(result: result, query: query,
                 hasActiveFilters: true, recordsAreEmpty: empty, isLoading: loading,
-                repositoryUnavailable: unavailable, captureServiceUnavailable: captureUnavailable)
+                repositoryUnavailable: unavailable)
         }
         XCTAssertTrue(allowed(result))
         XCTAssertFalse(allowed(result, loading: true))
         XCTAssertFalse(allowed(result, unavailable: true))
-        XCTAssertFalse(allowed(result, captureUnavailable: true))
         XCTAssertFalse(allowed(result, empty: true))
         XCTAssertFalse(allowed(result, query: "a newer query"))
         for state in [ClipboardSearchResultState.failed, .emptyIndexing, .partialIndexing, .results] {
@@ -309,7 +308,7 @@ final class ClipboardNativeFilterTests: XCTestCase {
         XCTAssertTrue(allowed(.idle(records: []), query: ""))
         XCTAssertFalse(ClipboardEmptyFilterRecoveryPolicy.canOfferRecovery(result: .idle(records: []), query: "",
             hasActiveFilters: false, recordsAreEmpty: false, isLoading: false,
-            repositoryUnavailable: false, captureServiceUnavailable: false))
+            repositoryUnavailable: false))
     }
 
     func testExternalDismissProtectionEndsWhenLastFilterMenuFinishes() {

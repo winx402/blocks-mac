@@ -20,6 +20,7 @@ enum ClipboardPanelVisualPolicy {
 
 struct ClipboardPanelRecordValues {
     let record: ClipboardRecorderRecord
+    let showsCopySuccess: Bool
     let preview: ClipboardRecordPreview
     let ocrState: ClipboardOCRState
     let tagStore: ClipboardTagStore
@@ -57,6 +58,7 @@ struct ClipboardPanelBottomRecord: View {
     var body: some View {
         ClipboardFloatingRecordCard(
             record: values.record,
+            showsCopySuccess: values.showsCopySuccess,
             preview: values.preview,
             ocrState: values.ocrState,
             tagStore: values.tagStore,
@@ -95,6 +97,7 @@ struct ClipboardPanelSideRecord: View {
     var body: some View {
         ClipboardFloatingRecordRow(
             record: values.record,
+            showsCopySuccess: values.showsCopySuccess,
             preview: values.preview,
             ocrState: values.ocrState,
             tagStore: values.tagStore,

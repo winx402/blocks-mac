@@ -56,6 +56,7 @@ struct ClipboardPanelRecordContent {
     ) -> ClipboardPanelRecordValues {
         ClipboardPanelRecordValues(
             record: record,
+            showsCopySuccess: clipboardStore.plainTextCopiedRecordID == record.id,
             preview: clipboardStore.preview(for: record),
             ocrState: clipboardStore.ocrState(for: record),
             tagStore: clipboardStore.tagStore,

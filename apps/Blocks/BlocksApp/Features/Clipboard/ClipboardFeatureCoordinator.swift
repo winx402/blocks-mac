@@ -172,6 +172,7 @@ final class ClipboardFeatureCoordinator {
         pasteboardChangeCount: (() -> Int)? = nil,
         screenSharingClipboardIsActive: (() -> Bool)? = nil,
         autoPasteCoordinator: ClipboardAutoPasteCoordinator? = nil,
+        liveCaptureService: ClipboardLiveCaptureService? = nil,
         clipboardHistoryPanelPresenter: ClipboardHistoryPanelPresenter? = nil
     ) {
         self.clipboardStore = clipboardStore
@@ -181,7 +182,7 @@ final class ClipboardFeatureCoordinator {
             clipboardHistoryPanelPresenter ?? ClipboardHistoryPanelPresenter()
         self.autoPasteCoordinator =
             autoPasteCoordinator ?? ClipboardAutoPasteCoordinator()
-        self.liveCaptureService = ClipboardLiveCaptureService(
+        self.liveCaptureService = liveCaptureService ?? ClipboardLiveCaptureService(
             applicationUpdateGate: clipboardStore.applicationUpdateGate
         )
         plainTextCopyPayloadReader = { [clipboardStore] recordID in
@@ -283,13 +284,8 @@ final class ClipboardFeatureCoordinator {
                     screenSharingActive: self.screenSharingClipboardIsActive()
                 )
             },
-            onAvailabilityChange: { [weak self] unavailable in
-                guard let self else { return }
-                self.clipboardStore.captureServiceUnavailable = unavailable
-                if unavailable && !self.clipboardStore.records.isEmpty {
-                    self.notificationCoordinator.captureUnavailable()
-                }
-            },
+            // A failed poll does not establish that a copy was missed.
+            // Keep observation health in the service, separate from history UI.
             onCapture: { [weak self] in self?.ingestLiveCapture($0) }
         )
     }
@@ -373,6 +369,7 @@ final class ClipboardFeatureCoordinator {
             },
             onClosed: { [weak self] pasteInitiatedSessionID in
                 guard let self else { return }
+                self.clipboardStore.clearPlainTextCopyFeedback()
                 self.notificationCoordinator.setHostVisible(false)
                 self.scheduleFilterClearAfterPanelClose()
                 Self.transactionLogger.info(
@@ -385,8 +382,6 @@ final class ClipboardFeatureCoordinator {
             notificationCoordinator.setHostVisible(true)
             if clipboardStore.repositoryUnavailable {
                 notificationCoordinator.repositoryUnavailable()
-            } else if clipboardStore.captureServiceUnavailable && !clipboardStore.records.isEmpty {
-                notificationCoordinator.captureUnavailable()
             }
         case .suppressed:
             notificationCoordinator.setHostVisible(false)
@@ -560,7 +555,6 @@ final class ClipboardFeatureCoordinator {
                     nextFavorite ? "status.clipboardFavorite.detail" : "status.clipboardFavoriteRemoved.detail"
                 )
             )
-            notificationCoordinator.favoriteChanged(recordID: recordID, isFavorite: nextFavorite)
         }
     }
 
@@ -573,7 +567,6 @@ final class ClipboardFeatureCoordinator {
             title: "status.clipboardRemoved.title",
             detail: L10n.format("status.clipboardRemoved.detail", clipboardStore.records.count)
         )
-        notificationCoordinator.recordRemoved()
         return true
     }
 

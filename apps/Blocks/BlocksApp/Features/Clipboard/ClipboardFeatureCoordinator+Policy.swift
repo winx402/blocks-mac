@@ -163,7 +163,7 @@ extension ClipboardFeatureCoordinator {
                 self.recordStatus(
                     .failed,
                     title: "clipboard.policy.clearUnfavorited",
-                    detail: L10n.string("status.clipboardPolicyApplyFailed.detail")
+                    detail: L10n.string("status.clipboardClearFailed.detail")
                 )
             }
         }

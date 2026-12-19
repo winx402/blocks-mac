@@ -265,19 +265,11 @@ struct ClipboardFloatingPanelView: View {
             hasActiveFilters: displayFilterState.hasActiveFilters,
             recordsAreEmpty: clipboardStore.records.isEmpty,
             isLoading: awaitingSearchRefresh || session.paginationRequestInFlight,
-            repositoryUnavailable: clipboardStore.repositoryUnavailable,
-            captureServiceUnavailable: clipboardStore.captureServiceUnavailable
+            repositoryUnavailable: clipboardStore.repositoryUnavailable
         )
     }
 
     private var emptyStatePresentation: ClipboardSearchStatusPresentation {
-        if clipboardStore.captureServiceUnavailable && !clipboardStore.repositoryUnavailable {
-            return ClipboardSearchStatusPresentation(
-                title: L10n.string("clipboard.captureUnavailable.title"),
-                detail: L10n.string("clipboard.captureUnavailable.detail"),
-                systemImage: "exclamationmark.triangle"
-            )
-        }
         return ClipboardSearchCoordinator.presentation(
             for: searchResult,
             repositoryUnavailable: clipboardStore.repositoryUnavailable,
@@ -661,12 +653,11 @@ enum ClipboardEmptyFilterRecoveryPolicy {
         hasActiveFilters: Bool,
         recordsAreEmpty: Bool,
         isLoading: Bool,
-        repositoryUnavailable: Bool,
-        captureServiceUnavailable: Bool
+        repositoryUnavailable: Bool
     ) -> Bool {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard result.records.isEmpty, !recordsAreEmpty, !isLoading,
-              !repositoryUnavailable, !captureServiceUnavailable,
+              !repositoryUnavailable,
               result.query == trimmedQuery,
               hasActiveFilters || !trimmedQuery.isEmpty else { return false }
         switch result.state {

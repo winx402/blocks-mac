@@ -2048,24 +2048,17 @@ final class AppAppearanceTests: XCTestCase {
         )
     }
 
-    func testClipboardSuccessFeedbackUsesOneLocalizedLine() throws {
+    func testClipboardSaveFailureIsDistinctFromCleanupSettings() throws {
         let coordinator = ClipboardNotificationCoordinator()
         coordinator.setHostVisible(true)
         defer { coordinator.shutdown() }
-        func check(_ key: String) throws {
-            let notification = try XCTUnwrap(coordinator.presentationState.current?.descriptor)
-            XCTAssertNotEqual(notification.title, key)
-            XCTAssertEqual(notification.title, L10n.string(key))
-            XCTAssertNil(notification.detail)
-        }
-        coordinator.favoriteChanged(recordID: "item", isFavorite: true)
-        try check("status.clipboardFavorite.title")
-        coordinator.favoriteChanged(recordID: "item", isFavorite: false)
-        try check("status.clipboardFavoriteRemoved.title")
-        coordinator.plainTextCopied()
-        try check("status.clipboardPlainTextCopied.title")
-        coordinator.recordRemoved()
-        try check("status.clipboardRemoved.title")
+        coordinator.capturePersistenceFailed()
+        let notice = try XCTUnwrap(coordinator.presentationState.current?.descriptor)
+        XCTAssertEqual(notice.level, .error)
+        XCTAssertEqual(notice.title, L10n.string("status.clipboardHistorySaveFailed.title"))
+        XCTAssertEqual(notice.detail, L10n.string("status.clipboardHistorySaveFailed.detail"))
+        XCTAssertNotEqual(notice.title, L10n.string("status.clipboardPolicyApplyFailed.title"))
+        XCTAssertNotEqual(notice.title, "status.clipboardHistorySaveFailed.title")
     }
 
     func testNotificationLevelsUseStableDefaultDismissPolicies() {

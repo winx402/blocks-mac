@@ -70,12 +70,13 @@ private extension ClipboardRecorderItemKind {
 struct ClipboardRecordFormatIcon: View {
     let recordKind: ClipboardRecorderItemKind
     let size: CGFloat
+    var showsCopySuccess = false
     var foregroundContext: ClipboardCardForegroundContext = .content
 
     var body: some View {
-        Image(systemName: recordKind.formatFilterIcon)
+        Image(systemName: showsCopySuccess ? "checkmark" : recordKind.formatFilterIcon)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(foregroundContext.color(opacity: 0.62))
+            .foregroundStyle(foregroundContext.color(opacity: showsCopySuccess ? 1 : 0.62))
             .frame(width: size + 3, height: size + 3)
             .accessibilityHidden(true)
     }

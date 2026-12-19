@@ -346,8 +346,6 @@
     "feedback.status.unknown": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"尚未确认提交结果。重试时会先检查已有的 Issue。"}},"en":{"stringUnit":{"state":"translated","value":"Submission not confirmed. Retrying checks for an existing issue first."}},"ja":{"stringUnit":{"state":"translated","value":"送信結果を確認できません。再試行時に既存の Issue を先に確認します。"}}}},
     "feedback.status.credential": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"请移除标题或正文中的密钥、令牌等凭据后重试。"}},"en":{"stringUnit":{"state":"translated","value":"Remove credentials such as API keys or tokens from the title and body, then retry."}},"ja":{"stringUnit":{"state":"translated","value":"タイトルや本文からキーやトークンなどの認証情報を削除して再試行してください。"}}}},
     "feedback.status.error": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"反馈暂不可用（%@），请检查后重试。"}},"en":{"stringUnit":{"state":"translated","value":"Feedback is unavailable (%@). Check the status and try again."}},"ja":{"stringUnit":{"state":"translated","value":"フィードバックを利用できません（%@）。状態を確認してください。"}}}},
-    "clipboard.captureUnavailable.title": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"剪贴板采集暂不可用"}},"en":{"stringUnit":{"state":"translated","value":"Clipboard capture unavailable"}},"ja":{"stringUnit":{"state":"translated","value":"クリップボードの記録を一時的に利用できません"}}}},
-    "clipboard.captureUnavailable.detail": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"已有历史会保留。新的复制内容可能漏记。若持续出现，请重新打开积木工具。"}},"en":{"stringUnit":{"state":"translated","value":"Existing history stays. Some new copies may be missed. Reopen Blocks if this keeps happening."}},"ja":{"stringUnit":{"state":"translated","value":"既存の履歴は残ります。新しいコピーを記録できない場合があります。繰り返し発生する場合は Blocks を開き直してください。"}}}},
     "updates.preparation.title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Preparing to Install"}},"ja":{"stringUnit":{"state":"translated","value":"インストールの準備中"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在准备安装更新"}}}},
     "updates.preparation.paused": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Update Paused"}},"ja":{"stringUnit":{"state":"translated","value":"アップデートを一時停止しました"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"更新已暂停"}}}},
     "updates.preparation.retry": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Retry Installation"}},"ja":{"stringUnit":{"state":"translated","value":"インストールを再試行"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"重试安装"}}}},
@@ -18985,24 +18983,27 @@
         }
       }
     },
+    "status.clipboardHistorySaveFailed.title": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未能保存到剪贴板历史"}},"en":{"stringUnit":{"state":"translated","value":"Couldn’t save to clipboard history"}},"ja":{"stringUnit":{"state":"translated","value":"クリップボード履歴に保存できませんでした"}}}},
+    "status.clipboardHistorySaveFailed.detail": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"如果需要保留这条记录，请重新复制原内容。"}},"en":{"stringUnit":{"state":"translated","value":"To keep this item in history, copy the original again."}},"ja":{"stringUnit":{"state":"translated","value":"履歴に残すには、元の内容をもう一度コピーしてください。"}}}},
+    "status.clipboardClearFailed.detail": {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"未能清除未收藏的记录，请稍后重试。"}},"en":{"stringUnit":{"state":"translated","value":"Couldn’t clear non-favorites. Try again later."}},"ja":{"stringUnit":{"state":"translated","value":"お気に入り以外の履歴を消去できませんでした。しばらくしてからもう一度お試しください。"}}}},
     "status.clipboardPolicyApplyFailed.detail": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The policy could not be saved or applied. Existing clipboard history was left unchanged."
+            "value": "Your clipboard history hasn’t changed. Try saving again later."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ポリシーを保存または適用できませんでした。既存のクリップボード履歴は変更されていません。"
+            "value": "クリップボード履歴に変更はありません。しばらくしてからもう一度保存してください。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "策略无法保存或应用，现有剪贴板历史未被修改。"
+            "value": "已有剪贴板历史未变，请稍后重新保存。"
           }
         }
       }
@@ -19012,19 +19013,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clipboard policy failed"
+            "value": "Couldn’t apply clipboard cleanup settings"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "クリップボードポリシーを適用できませんでした"
+            "value": "クリップボードの整理設定を適用できませんでした"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "剪贴板策略应用失败"
+            "value": "未能应用剪贴板清理设置"
           }
         }
       }

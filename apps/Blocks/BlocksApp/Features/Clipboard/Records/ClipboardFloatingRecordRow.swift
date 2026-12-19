@@ -6,6 +6,7 @@ struct ClipboardFloatingRecordRow: View {
     @State private var isHovered = false
 
     let record: ClipboardRecorderRecord
+    var showsCopySuccess = false
     let preview: ClipboardRecordPreview
     let ocrState: ClipboardOCRState
     let tagStore: ClipboardTagStore
@@ -76,7 +77,8 @@ struct ClipboardFloatingRecordRow: View {
             clipboardRecordAccessibilityValue(
                 record: record,
                 preview: preview,
-                quickPasteIndex: quickPasteIndex
+                quickPasteIndex: quickPasteIndex,
+                showsCopySuccess: showsCopySuccess
             )
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -190,6 +192,7 @@ struct ClipboardFloatingRecordRow: View {
             ClipboardRecordFormatIcon(
                 recordKind: record.kind,
                 size: 9,
+                showsCopySuccess: showsCopySuccess,
                 foregroundContext: foregroundContext
             )
 

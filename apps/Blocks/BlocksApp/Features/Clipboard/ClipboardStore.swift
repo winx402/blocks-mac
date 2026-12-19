@@ -1047,8 +1047,9 @@ final class ClipboardStore: ObservableObject {
     }
     @Published var pasteAttempt: ClipboardPasteAttempt?
     @Published var floatingSelectedRecordID: String?
+    @Published private(set) var plainTextCopiedRecordID: String?
+    private var plainTextFeedbackTask: Task<Void, Never>?
     @Published private(set) var repositoryUnavailable = false
-    @Published var captureServiceUnavailable = false
     @Published private(set) var cleanupMutationState: ClipboardCleanupMutationState = .idle
     @Published private(set) var cleanupSettingsDraft: ClipboardCleanupSettings?
     @Published private(set) var cleanupConfirmation: ClipboardCleanupConfirmation?
@@ -1197,6 +1198,23 @@ final class ClipboardStore: ObservableObject {
                 .store(in: &cancellables)
         }
         scheduleIndexMaintenance()
+    }
+
+    func showPlainTextCopyFeedback(recordID: String) {
+        plainTextFeedbackTask?.cancel()
+        plainTextCopiedRecordID = recordID
+        plainTextFeedbackTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(1200)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.clearPlainTextCopyFeedback()
+        }
+    }
+
+    func clearPlainTextCopyFeedback() {
+        plainTextFeedbackTask?.cancel()
+        plainTextFeedbackTask = nil
+        if plainTextCopiedRecordID != nil { plainTextCopiedRecordID = nil }
     }
 
     func configureScreenshotRecognition(privacy: PrivacyPolicySnapshot, admission: PrivacyCaptureAdmissionToken?) {

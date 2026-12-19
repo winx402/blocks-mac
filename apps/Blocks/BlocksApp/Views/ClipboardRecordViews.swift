@@ -26,9 +26,13 @@ func clipboardRecordAccessibilityLabel(preview: ClipboardRecordPreview) -> Strin
 func clipboardRecordAccessibilityValue(
     record: ClipboardRecorderRecord,
     preview: ClipboardRecordPreview,
-    quickPasteIndex: Int?
+    quickPasteIndex: Int?,
+    showsCopySuccess: Bool = false
 ) -> String {
     var components: [String] = []
+    if showsCopySuccess {
+        components.append(L10n.string("status.clipboardPlainTextCopied.title"))
+    }
     let trimmedBody = preview.body
         .replacingOccurrences(of: "\n", with: " ")
         .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -70,6 +74,7 @@ struct ClipboardFloatingRecordCard: View {
     @State private var diagnosticControlID = UUID()
 
     let record: ClipboardRecorderRecord
+    var showsCopySuccess = false
     let preview: ClipboardRecordPreview
     let ocrState: ClipboardOCRState
     let tagStore: ClipboardTagStore
@@ -197,7 +202,8 @@ struct ClipboardFloatingRecordCard: View {
             clipboardRecordAccessibilityValue(
                 record: record,
                 preview: preview,
-                quickPasteIndex: quickPasteIndex
+                quickPasteIndex: quickPasteIndex,
+                showsCopySuccess: showsCopySuccess
             )
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -246,7 +252,7 @@ struct ClipboardFloatingRecordCard: View {
 
             VStack(alignment: .leading, spacing: ClipboardRecordDensityMetrics.cardContentSpacing) {
                 HStack(alignment: .center, spacing: 8) {
-                    ClipboardRecordFormatIcon(recordKind: record.kind, size: 9)
+                    ClipboardRecordFormatIcon(recordKind: record.kind, size: 9, showsCopySuccess: showsCopySuccess)
 
                     ClipboardCardMetaLabel(
                         text: preview.title,
@@ -326,6 +332,7 @@ struct ClipboardFloatingRecordCard: View {
                     ClipboardRecordFormatIcon(
                         recordKind: record.kind,
                         size: 9,
+                        showsCopySuccess: showsCopySuccess,
                         foregroundContext: .imageOverlay
                     )
 

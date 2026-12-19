@@ -7,9 +7,11 @@ extension ClipboardFeatureCoordinator {
     func copyRecordAsPlainText(recordID: String) {
         invalidatePlainTextCopy()
         let owner = UUID()
+        let panelID = clipboardHistoryPanelPresenter.invocationID
         guard let task = clipboardStore.applicationUpdateGate.task({ @MainActor [weak self] in
             await self?.copyRecordAsPlainTextAsync(
                 recordID: recordID,
+                panelID: panelID,
                 owner: owner
             )
         }) else {
@@ -132,6 +134,7 @@ extension ClipboardFeatureCoordinator {
 
     private func copyRecordAsPlainTextAsync(
         recordID: String,
+        panelID: UUID?,
         owner: UUID
     ) async {
         defer { finishPlainTextCopy(owner: owner) }
@@ -241,7 +244,11 @@ extension ClipboardFeatureCoordinator {
             title: "status.clipboardPlainTextCopied.title",
             detail: L10n.string("status.clipboardPlainTextCopied.detail")
         )
-        notificationCoordinator.plainTextCopied()
+        if let panelID, panelID == clipboardHistoryPanelPresenter.invocationID,
+           clipboardHistoryPanelPresenter.isVisible {
+            notificationCoordinator.presentationState.dismiss(deduplicationKey: "clipboard.copy-plain-text.failed")
+            clipboardStore.showPlainTextCopyFeedback(recordID: recordID)
+        }
     }
 
     private func isCurrentPlainTextCopy(owner: UUID) -> Bool {
@@ -265,6 +272,7 @@ extension ClipboardFeatureCoordinator {
     }
 
     func invalidatePlainTextCopy() {
+        clipboardStore.clearPlainTextCopyFeedback()
         plainTextCopyTask?.cancel()
         plainTextCopyTask = nil
         plainTextCopyTaskOwner = nil
